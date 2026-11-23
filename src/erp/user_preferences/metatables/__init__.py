@@ -9,6 +9,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    ForeignKey,
     MetaData,
     String,
     Text,
@@ -218,12 +219,125 @@ class ConnectorRegistryRevision(Owned, PlatformManagedMetaTable, Base):
     )
 
 
+class IntakeReceipt(Owned, ScopeFields, PlatformManagedMetaTable, Base):
+    __metatable_description__ = "Short-lived upstream evidence accepted for one ERP workflow, person and installation."
+    uid: Mapped[str] = field("Receipt", "Scoped content reference.", String(64), primary_key=True)
+    installation_uid: Mapped[UUID] = field("Installation", "Approved connector installation.", Uuid())
+    binding_key: Mapped[str] = field("Binding", "Authorized ERP workflow binding.", String(128))
+    generation: Mapped[int] = field("Generation", "Binding generation at acceptance.", BigInteger())
+    actor_uid: Mapped[UUID] = field("Person", "Person who selected this evidence.", Uuid())
+    reference: Mapped[UUID] = field("Reference", "Source or selected review reference.", Uuid())
+    kind: Mapped[str] = field("Purpose", "Purpose of this receipt.", String(16))
+    evidence: Mapped[dict] = field("Evidence", "Accepted snapshot for ERP review.", JSON())
+    expires_at: Mapped[datetime] = field("Expires at", "End of the review window.", DateTime(timezone=True))
+
+
+class ConnectorInstallation(Owned, ScopeFields, UpdatedFields, PlatformManagedMetaTable, Base):
+    __metatable_description__ = (
+        "One row per ERP connector installation. Records publisher enrollment and approved "
+        "configuration site, MCP server and Agent."
+    )
+    __table_args__ = (
+        UniqueConstraint("environment_uid", "connector_key", name="uq_erp_connector_installation"),
+        CheckConstraint("version > 0", name="ck_erp_connector_installation_version"),
+    )
+    uid: Mapped[UUID] = field("Installation", "Stable ERP connector installation UID.", Uuid(), primary_key=True)
+    connector_key: Mapped[str] = field("Connector key", "Connector slug in the Environment.", String(48))
+    repository_branch_uid: Mapped[UUID | None] = field(
+        "Repository branch", "Platform branch authorized to publish this installation.", Uuid()
+    )
+    publisher_workload_uids: Mapped[list[str]] = field(
+        "Publishers", "Enrolled deployment job workload UIDs.", JSON()
+    )
+    site_resource_name: Mapped[str | None] = field(
+        "Site resource name", "Name identifying the configuration Static Site on the enrolled branch.", String(160)
+    )
+    approved_site_release_uid: Mapped[UUID | None] = field(
+        "Approved site release", "Static Site release approved for embedding by ERP.", Uuid()
+    )
+    approved_mcp_resource_release_uid: Mapped[UUID | None] = field(
+        "Approved MCP release", "Release approved for discovery as an MCP server by ERP.", Uuid()
+    )
+    approved_agent_uid: Mapped[UUID | None] = field(
+        "Approved Agent", "Main Sequence Agent approved for discovery by ERP.", Uuid()
+    )
+
+
+class ConnectorDeployment(Owned, ScopeFields, PlatformManagedMetaTable, Base):
+    __metatable_description__ = (
+        "One row per registered ERP connector installation. Stores the latest verified configuration "
+        "site release and revision with optional MCP server and Main Sequence Agent references."
+    )
+    __table_args__ = (CheckConstraint("version > 0", name="ck_erp_connector_deployment_version"),)
+    installation_uid: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey("erp_user_preferences__connectorinstallation.uid"),
+        primary_key=True,
+        info={"label": "Installation", "description": "ERP installation this deployment updates."},
+    )
+    site_release_uid: Mapped[UUID] = field(
+        "Site release", "Stable platform release UID of the verified configuration Static Site.", Uuid()
+    )
+    site_revision_uid: Mapped[UUID] = field(
+        "Site revision", "Active site revision UID verified at registration.", Uuid()
+    )
+    site_origin: Mapped[str] = field(
+        "Site origin", "Verified platform origin for the registered configuration site.", String(2048)
+    )
+    mcp_resource_release_uid: Mapped[UUID | None] = field(
+        "MCP release", "Release UID exposing the connector's optional MCP server.", Uuid()
+    )
+    agent_uid: Mapped[UUID | None] = field(
+        "Agent", "Main Sequence Agent UID offered by the connector.", Uuid()
+    )
+    registered_by_workload_uid: Mapped[UUID] = field(
+        "Registered by", "Verified connector identity responsible for this registration.", Uuid()
+    )
+    registered_at: Mapped[datetime] = field(
+        "Registered at", "UTC time ERP committed the registration change.", DateTime(timezone=True)
+    )
+    version: Mapped[int] = field(
+        "Registration version", "Installation version at the last deployment change.", BigInteger()
+    )
+
+
+class ConnectorCatalogChange(Owned, ScopeFields, PlatformManagedMetaTable, Base):
+    __metatable_description__ = (
+        "One row per committed ERP connector registration, enrollment or approval change. "
+        "Records the verified actor and affected catalog state."
+    )
+    __table_args__ = (
+        UniqueConstraint("installation_uid", "version", name="uq_erp_connector_change_version"),
+        CheckConstraint("version > 0", name="ck_erp_connector_change_version"),
+    )
+    uid: Mapped[UUID] = field("Change", "Unique identity of this catalog audit change.", Uuid(), primary_key=True)
+    installation_uid: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey("erp_user_preferences__connectorinstallation.uid"),
+        info={"label": "Installation", "description": "ERP installation affected by this audit change."},
+    )
+    actor_uid: Mapped[UUID] = field(
+        "Actor", "Verified ERP administrator or connector identity making the change.", Uuid()
+    )
+    version: Mapped[int] = field("Version", "Installation version committed by this change.", BigInteger())
+    kind: Mapped[str] = field(
+        "Change kind", "Enrollment, registration or approval operation committed by ERP.", String(24)
+    )
+    occurred_at: Mapped[datetime] = field(
+        "Occurred at", "UTC time ERP committed this audit change.", DateTime(timezone=True)
+    )
+    details: Mapped[dict] = field(
+        "Change details", "Selected previous and new catalog metadata for the committed operation.", JSON()
+    )
+
+
+CATALOG_MODELS = (ConnectorInstallation, ConnectorDeployment, ConnectorCatalogChange)
 MODELS = (
+    IntakeReceipt,
     UserPreference,
     EnvironmentModuleActivation,
     ModuleActivationChange,
     ModuleAdmissionLock,
     IntegrationActivationChange,
     ConnectorRegistryRevision,
+    *CATALOG_MODELS,
 )
 ADMISSION_MODELS = (EnvironmentModuleActivation, ModuleAdmissionLock)

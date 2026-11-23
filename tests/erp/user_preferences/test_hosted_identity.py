@@ -69,13 +69,12 @@ def test_hosted_bootstrap_requires_exact_active_human_proof(
 
     monkeypatch.setattr(User, "get_by_uid", profile)
     monkeypatch.setattr(User, "filter", filtered)
-    monkeypatch.setattr(settings_api, "configured_store", lambda **kwargs: object())
-    monkeypatch.setattr(settings_api, "ready_modules", lambda *args, **kwargs: frozenset())
-    monkeypatch.setattr(
-        settings_api.Service,
-        "bootstrap",
-        lambda self, *_: {"actor": str(self.actor), "can_manage": self.can_manage},
-    )
+    async def assistant(*_args, **_kwargs):
+        return {"enabled": False, "runtime": None, "agent_uid": None, "environment_uid": None}
+
+    monkeypatch.setattr(settings_api, "configured_store", lambda **kwargs: SimpleNamespace(one=lambda _: None))
+    monkeypatch.setattr(settings_api, "module_overview", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(settings_api, "resolve_assistant", assistant)
 
     with TestClient(create_app(), headers=ASSERTION) as client:
         response = client.get("/api/erp/v1/bootstrap/")
@@ -83,6 +82,26 @@ def test_hosted_bootstrap_requires_exact_active_human_proof(
     assert response.status_code == status
     assert calls == ([actor] if profile_type is None else [])
     if status == 200:
-        assert response.json() == {"actor": actor, "can_manage": False}
+        assert response.json()["current_user"]["uid"] == actor
+        assert response.json()["can_manage"] is False
     else:
         assert response.json()["error"]["code"] == "person_required"
+
+
+def test_connector_registration_uses_enrolled_direct_workload(monkeypatch, hosted_caller):
+    path = "/api/erp/v1/connector-catalog/google-workspace/deployment/"
+    installation = {"version": 3, "publisher_workload_uids": [hosted_caller.user_uid]}
+    store = SimpleNamespace(one=lambda _: installation)
+    monkeypatch.setattr(settings_api, "configured_store", lambda: store)
+
+    with TestClient(create_app(), headers=ASSERTION) as client:
+        assert client.get(path).json() == {"version": 3}
+        hosted_caller._requester = SimpleNamespace(user_uid=str(uuid4()), is_organization_admin=True)
+        response = client.get(path)
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "connector_publisher_required"
+        hosted_caller._requester = None
+        hosted_caller.user_uid = str(uuid4())
+        response = client.get(path)
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "connector_publisher_required"

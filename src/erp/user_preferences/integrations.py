@@ -21,6 +21,16 @@ RELEASE_SETTING = "ERP_GOOGLE_CONTACTS_CONNECTOR_RELEASE_UID"
 LOCAL_TOKEN_SETTING = "ERP_GOOGLE_CONTACTS_LOCAL_TOKEN"
 LOCAL_TOKEN_HEADER = "X-ERP-Connector-Local-Token"
 
+# Keep the pre-registry Google installation identity available during enrollment.
+LEGACY = {
+    GOOGLE_KEY: {
+        "legacy_release_setting": RELEASE_SETTING,
+        "legacy_installation_setting": INSTALLATION_SETTING,
+        "legacy_origin_setting": "ERP_GOOGLE_CONTACTS_CONNECTOR_LOCAL_ORIGIN",
+        "legacy_token_setting": LOCAL_TOKEN_SETTING,
+    },
+}
+
 
 @dataclass(frozen=True)
 class Workflow:
@@ -68,6 +78,8 @@ GOOGLE_TITLES = {
 
 
 class Binding(WorkflowSettings):
+    frontend_release_uid: UUID | None = None
+    frontend_origin: str | None = None
     key: str
     connector_key: str
     workflow_key: str

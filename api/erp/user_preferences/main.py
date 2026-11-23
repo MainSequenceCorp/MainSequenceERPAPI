@@ -16,19 +16,30 @@ from mainsequence.server.fastapi import install_request_identity
 from src.agents.assistant_contracts import AssistantMetadata
 from src.agents.crm.discovery import resolve_assistant
 from src.erp.catalog_bindings import load_active_catalog
+from src.erp.modules import REQUIRED_MODULES, module_closure
+from src.erp.user_preferences import connector_catalog
 from src.erp.user_preferences.admission import require_integration
-from src.erp.user_preferences.connector_registry import local_target, publish, read_bindings
+from src.erp.user_preferences.connector_registry import (
+    local_target,
+    publish_bindings,
+    read_bindings,
+)
 from src.erp.user_preferences.errors import UserPreferencesError
 from src.erp.user_preferences.identity import (
     active_hosted_person,
-    request_person as _person,
     require_workflow_admin,
+)
+from src.erp.user_preferences.identity import (
+    request_person as _person,
 )
 from src.erp.user_preferences.integrations import LOCAL_TOKEN_HEADER, integration_overview
 from src.erp.user_preferences.schemas import (
     ActivationInput,
     ActivationProposal,
-    ConnectorRegistryPublication,
+    ConnectorApprovalInput,
+    ConnectorBindingInput,
+    ConnectorDeploymentInput,
+    ConnectorEnrollmentInput,
     IntegrationActivationInput,
     IntegrationAdmissionInput,
     PreferenceInput,
@@ -303,11 +314,64 @@ def create_app(*, local=False, install_identity=True):
         bindings = read_bindings(current.store, current.scope, revision)
         return {"revision": revision, "bindings": list(bindings.values())}
 
-    @app.post(PREFIX + "/connector-registry/revisions/", status_code=201)
-    def publish_registry(request: Request, payload: ConnectorRegistryPublication):
+    @app.put(PREFIX + "/connector-bindings/{key}/")
+    def save_connector_bindings(request: Request, key: str, payload: ConnectorBindingInput):
         current = service(request)
-        revision = publish(current, payload, local=local)
+        current.require_manager()
+        installation = connector_catalog.require_installation(current.store, current.scope, key)
+        revision = publish_bindings(current, key, installation, payload, local=local)
         return {"revision": revision}
+
+    @app.get(PREFIX + "/connector-catalog/")
+    def connector_catalog_overview(request: Request):
+        current = service(request)
+        if current.can_manage:
+            return connector_catalog.catalog(current, may_access=lambda _key: True, local=local)
+        policy = current.integration_policy()
+        active_modules = (frozenset(policy["active_module_keys"]) | REQUIRED_MODULES) & provisioned_module_keys()
+        bindings = read_bindings(current.store, current.scope, policy["connector_registry_revision"])
+        bound = {binding.connector_key for binding in bindings.values()}
+        permitted = {
+            binding.connector_key for binding in bindings.values()
+            if not binding.admin_only and module_closure((binding.workflow.module,)) <= active_modules
+            and _workflow_access(current.actor, binding.workflow, local=local)
+        }
+        # An approved catalog-only connector is Environment-wide at the ERP layer.
+        return connector_catalog.catalog(
+            current, may_access=lambda key: key not in bound or key in permitted, local=local,
+        )
+
+    @app.put(PREFIX + "/connector-catalog/{key}/enrollment/")
+    def enroll_connector(request: Request, key: str, payload: ConnectorEnrollmentInput):
+        return connector_catalog.enroll(service(request), key, payload, local=local)
+
+    @app.put(PREFIX + "/connector-catalog/{key}/approval/")
+    def approve_connector(request: Request, key: str, payload: ConnectorApprovalInput):
+        return connector_catalog.approve(service(request), key, payload, local=local)
+
+    def catalog_publisher(request):
+        if request.query_params:
+            raise UserPreferencesError(422, "invalid_query", "Connector publications accept no query fields")
+        if local:
+            current = service(request)
+            current.require_manager()
+            return current.store, current.scope, current.actor
+        if User.get_requester() is not None:
+            raise UserPreferencesError(403, "connector_publisher_required", "Connector publication requires a direct workload caller")
+        scope = scope_for_request(request, local=False)
+        actor = UUID(str(User.get_logged_user().uid))
+        return configured_store(), scope, actor
+
+    @app.get(PREFIX + "/connector-catalog/{key}/deployment/")
+    def connector_deployment_version(request: Request, key: str):
+        store, scope, actor = catalog_publisher(request)
+        installation = connector_catalog.authorize_publisher(store, scope, key, actor)
+        return {"version": installation["version"]}
+
+    @app.put(PREFIX + "/connector-catalog/{key}/deployment/")
+    def publish_connector_deployment(request: Request, key: str, payload: ConnectorDeploymentInput):
+        store, scope, actor = catalog_publisher(request)
+        return connector_catalog.register(store, scope, key, actor, payload, local=local)
 
     @app.put(PREFIX + "/integrations/{key}/")
     def save_integration(request: Request, key: str, payload: IntegrationActivationInput):

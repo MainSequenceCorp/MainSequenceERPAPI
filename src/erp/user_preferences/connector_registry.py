@@ -1,16 +1,14 @@
-"""Validate and atomically publish the Environment-scoped connector catalog."""
+"""Resolve and publish ERP-owned connector workflow bindings."""
 
 import json
 import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import ClassVar
 from urllib.parse import urlsplit
-from uuid import UUID, uuid4
+from uuid import UUID
 
-import httpx
-import yaml
-from pydantic import ValidationError
 from sqlalchemy import insert, select, update
 
 from mainsequence.client import CodeRepositoryBranch, ResourceRelease
@@ -19,58 +17,23 @@ from metatables.compiled_sql.v1 import GuardedStatement
 
 from .errors import UserPreferencesError
 from .integrations import (
-    GOOGLE_KEY,
-    INSTALLATION_SETTING,
-    LOCAL_TOKEN_HEADER,
-    LOCAL_TOKEN_SETTING,
-    RELEASE_SETTING,
+    LEGACY,
     WORKFLOWS,
     Binding,
 )
-from .metatables import ConnectorRegistryRevision, EnvironmentModuleActivation
-from .schemas import ConnectorRegistryDocument, WorkflowSettings
+from .metatables import (
+    ConnectorInstallation,
+    ConnectorRegistryRevision,
+    EnvironmentModuleActivation,
+)
+from .schemas import WorkflowSettings
 
 KEY = re.compile(r"[a-z][a-z0-9-]{0,47}")
-MANIFEST_PATH = "/api/connector/v1/manifest/"
 LOCAL_TARGETS_SETTING = "ERP_CONNECTOR_LOCAL_TARGETS"
-
-
-class RegistryLoader(yaml.SafeLoader):
-    def compose_node(self, parent, index):
-        # Registry documents are small and self-contained. Reject aliases before
-        # composition so validation cannot walk an expanded or cyclic document.
-        if self.check_event(yaml.AliasEvent):
-            raise yaml.YAMLError("YAML aliases are not accepted")
-        return super().compose_node(parent, index)
-
-    def construct_mapping(self, node, deep=False):
-        mapping = super().construct_mapping(node, deep=deep)
-        if len(mapping) != len(node.value):
-            raise yaml.YAMLError("Duplicate YAML key")
-        return mapping
 
 
 def invalid(message, code="invalid_connector_registry", status=422):
     return UserPreferencesError(status, code, message)
-
-
-def parse_registry(source, scope):
-    try:
-        document = ConnectorRegistryDocument.model_validate(yaml.load(source, Loader=RegistryLoader))
-    except (ValidationError, yaml.YAMLError, RecursionError) as exc:
-        raise invalid(
-            "Invalid registry YAML. Supply a release UID and unique workflow keys. "
-            "V2 settings may specify admin_only and placement for listed workflows."
-        ) from exc
-    if document.environment_uid != scope:
-        raise invalid("Registry YAML belongs to a different Environment", "environment_mismatch")
-    for key, entry in document.connectors.items():
-        if not KEY.fullmatch(key):
-            raise invalid("Connector keys must be lowercase slugs")
-        for workflow in entry.workflows:
-            if workflow not in WORKFLOWS:
-                raise invalid("An ERP workflow in the registry is unsupported", "unknown_workflow")
-    return document
 
 
 @dataclass(frozen=True)
@@ -84,11 +47,12 @@ def local_target(release_uid):
     try:
         targets = json.loads(os.environ.get(LOCAL_TARGETS_SETTING, "{}"))
         configured = targets.get(release)
-        if configured is None and release == os.environ.get(RELEASE_SETTING):
-            configured = {
-                "origin": os.environ.get("ERP_GOOGLE_CONTACTS_CONNECTOR_LOCAL_ORIGIN"),
-                "token": os.environ.get(LOCAL_TOKEN_SETTING),
-            }
+        if configured is None:
+            for legacy in LEGACY.values():
+                if release == os.environ.get(legacy["legacy_release_setting"]):
+                    configured = {"origin": os.environ.get(legacy["legacy_origin_setting"]),
+                                  "token": os.environ.get(legacy["legacy_token_setting"])}
+                    break
         origin = urlsplit(configured["origin"])
         token = configured.get("token")
         if (
@@ -102,39 +66,32 @@ def local_target(release_uid):
         raise invalid("The connector has no approved loopback target", "connector_unavailable", 503) from exc
 
 
-def verified_release(release_uid, scope, *, local):
+class SiteReleaseMetadata(ResourceRelease):
+    # ResourceRelease.get drops extra platform fields unless they are declared.
+    CLASS_NAME: ClassVar[str] = "ResourceRelease"
+    public_url: str
+
+
+def verified_release(release_uid, scope, *, branch_uid, local):
+    if local:
+        local_target(release_uid)
+        return None
     try:
-        if local:
-            target = local_target(release_uid)
-            with httpx.Client(timeout=5, trust_env=False) as client:
-                response = client.get(
-                    target.origin + MANIFEST_PATH,
-                    headers={LOCAL_TOKEN_HEADER: target.token} if target.token else None,
-                )
-            workload = None
-        else:
-            release = ResourceRelease.get(pk=str(release_uid))
-            branch = CodeRepositoryBranch.get(pk=release.code_repository_branch_uid)
-            if (
-                str(release.uid) != str(release_uid) or release.release_kind != "fastapi"
-                or str(branch.uid) != str(release.code_repository_branch_uid)
-                or str(branch.organization_environment_uid) != str(scope)
-            ):
-                raise invalid("Connector release must be a FastAPI release in this Environment")
-            workload = UUID(release.workload_user_uid)
-            response = release.request(
-                "GET", MANIFEST_PATH, timeout=5, ready_timeout=10, allow_redirects=False
-            )
-        if response.status_code != 200:
+        release = ResourceRelease.get(pk=str(release_uid))
+        branch = CodeRepositoryBranch.get(pk=release.code_repository_branch_uid)
+        if (
+            str(release.uid) != str(release_uid) or release.release_kind != "fastapi"
+            or str(branch.uid) != str(release.code_repository_branch_uid)
+            or str(branch.uid) != str(branch_uid)
+            or str(branch.organization_environment_uid) != str(scope)
+        ):
             raise ValueError
-        manifest = response.json()
-        if not isinstance(manifest, dict) or not isinstance(manifest.get("capabilities"), dict):
-            raise ValueError
-        return workload, manifest
-    except UserPreferencesError:
-        raise
+        return UUID(str(release.workload_user_uid))
     except Exception as exc:
-        raise invalid("The approved connector manifest could not be read", "connector_unavailable", 503) from exc
+        raise invalid(
+            "The registered API is unavailable on the connector branch",
+            "connector_unavailable", 503,
+        ) from exc
 
 
 def read_bindings(store, scope, revision):
@@ -168,95 +125,89 @@ def cleanup_registrations(store, scope, connector_key, installation_uid, *, work
         for row in rows:
             for entry in row["bindings"]:
                 if (
-                    entry["connector_key"] != connector_key
+                    (connector_key is not None and entry["connector_key"] != connector_key)
                     or entry["installation_uid"] != str(installation_uid)
                     or (workload_uid is not None and entry["workload_uid"] != str(workload_uid))
                 ):
                     continue
                 release = entry["release_uid"]
-                if release not in seen:
-                    seen.add(release)
+                identity = (release, entry["key"]) if connector_key is None else release
+                if identity not in seen:
+                    seen.add(identity)
                     yield Binding.model_validate(entry)
         before = rows[-1]["revision"]
 
-
-def _installation(key, release_uid, previous, revision):
-    if previous:
-        return previous[0].installation_uid
-    # Adopt an existing Google installation only on the first publication
-    # and only when the published target matches the former approved target.
-    if revision == 1 and key == GOOGLE_KEY and str(release_uid) == os.environ.get(RELEASE_SETTING):
-        try:
-            return UUID(os.environ[INSTALLATION_SETTING])
-        except KeyError:
-            pass
-        except ValueError as exc:
-            raise invalid("Existing Google installation identity is invalid") from exc
-    return uuid4()
-
-
-def _resolve(document, scope, previous, revision, *, local):
-    resolved = {}
-    for key, entry in document.connectors.items():
-        workload, manifest = verified_release(entry.release_uid, scope, local=local)
-        if manifest.get("connector_key") != key:
-            raise invalid("The connector manifest identity does not match its registry key")
-        installations = [binding for binding in previous.values() if binding.connector_key == key]
-        uid = _installation(key, entry.release_uid, installations, revision)
-        for workflow_key in entry.workflows:
-            workflow = WORKFLOWS[workflow_key]
-            available = manifest["capabilities"]
-            if (
-                manifest.get("contract_version") != workflow.contract
-                or not all(capability in available for capability in workflow.manifest_capabilities)
-            ):
-                raise invalid("The connector manifest does not support a selected workflow", "incompatible_connector")
-            name = workflow.binding_key(key)
-            settings = entry.workflow_settings.get(workflow_key, WorkflowSettings())
-            binding = Binding(
-                key=name, connector_key=key, workflow_key=workflow_key,
-                installation_uid=uid, release_uid=entry.release_uid, workload_uid=workload,
-                generation=revision, **settings.model_dump(),
-            )
-            old = previous.get(name)
-            if old and binding.model_copy(update={
-                "generation": old.generation, "admin_only": old.admin_only,
-                "placement": old.placement,
-            }) == old:
-                binding = binding.model_copy(update={"generation": old.generation})
-            resolved[name] = binding
+def _replacement_bindings(connector_key, payload, installation_uid, workload_uid, previous, revision):
+    resolved = {name: binding for name, binding in previous.items() if binding.connector_key != connector_key}
+    for workflow_key in payload.workflows:
+        workflow = WORKFLOWS[workflow_key]
+        name = workflow.binding_key(connector_key)
+        if name in resolved:
+            raise invalid("Workflow conflicts with another connector binding", "binding_key_conflict")
+        settings = payload.workflow_settings.get(workflow_key, WorkflowSettings())
+        old = previous.get(name)
+        binding = Binding(
+            key=name, connector_key=connector_key, workflow_key=workflow_key,
+            installation_uid=installation_uid, release_uid=payload.release_uid,
+            workload_uid=workload_uid, generation=revision, **settings.model_dump(),
+        )
+        if old and binding.model_copy(update={
+            "generation": old.generation, "admin_only": old.admin_only, "placement": old.placement,
+            "frontend_release_uid": old.frontend_release_uid, "frontend_origin": old.frontend_origin,
+        }) == old:
+            binding = binding.model_copy(update={"generation": old.generation})
+        resolved[name] = binding
     return resolved
 
 
-def publish(service, payload, *, local):
+def publish_bindings(service, connector_key, installation, payload, *, local):
+    """Change one connector's business workflow authority without touching deployment approval."""
     from .admission import lock_admission
 
     service.require_manager()
-    document = parse_registry(payload.yaml, service.scope)
+    if set(payload.workflows) - WORKFLOWS.keys():
+        raise invalid("An ERP workflow in this binding update is unsupported", "unknown_workflow")
     policy = service.integration_policy()
     current = policy["connector_registry_revision"]
     if current != payload.expected_revision:
-        raise invalid("Connector registry changed. Reload and try again.", "registry_revision_changed", 409)
+        raise invalid("Connector bindings changed. Reload and try again.", "registry_revision_changed", 409)
     if not policy["version"]:
-        raise invalid("Initialize the ERP module policy before publishing connectors", "module_policy_unavailable", 409)
+        raise invalid("Initialize ERP policy before publishing bindings", "module_policy_unavailable", 409)
     previous = read_bindings(service.store, service.scope, current)
     revision = current + 1
-    resolved = _resolve(document, service.scope, previous, revision, local=local)
+    installation_uid = UUID(str(installation["uid"]))
+    workload_uid = None
+    if payload.workflows:
+        workload_uid = verified_release(
+            payload.release_uid, service.scope, branch_uid=installation["repository_branch_uid"], local=local,
+        )
+    resolved = _replacement_bindings(
+        connector_key, payload, installation_uid, workload_uid, previous, revision,
+    )
+    if previous == resolved:
+        return current
     active_keys = [
         key for key in policy["active_integration_keys"]
-        if key in resolved and (
-            (key in previous and resolved[key].generation == previous[key].generation)
-            or (
-                current == 0 and resolved[key].connector_key == GOOGLE_KEY
-                and str(resolved[key].installation_uid) == os.environ.get(INSTALLATION_SETTING)
-            )
-        )
+        if key in previous and key in resolved and resolved[key].generation == previous[key].generation
     ]
-    now = datetime.now(timezone.utc)
+    stamp = datetime.now(timezone.utc)
     state = EnvironmentModuleActivation.__table__
+    installations = ConnectorInstallation.__table__
+    publication = {
+        "kind": "workflow_bindings", "connector_key": connector_key,
+        "installation_uid": str(installation_uid),
+        **payload.model_dump(mode="json", exclude={"expected_revision"}),
+    }
     try:
         service.store.write([
             lock_admission(service.scope),
+            GuardedStatement(
+                update(installations).where(
+                    installations.c.uid == installation_uid,
+                    installations.c.version == installation["version"],
+                ).values(version=installations.c.version).returning(installations.c.uid),
+                expect_rows=1, label="erp_connector_binding_installation_version",
+            ),
             GuardedStatement(
                 update(state).where(
                     state.c.environment_uid == service.scope,
@@ -264,17 +215,16 @@ def publish(service, payload, *, local):
                     state.c.version == policy["version"],
                 ).values(
                     connector_registry_revision=revision, version=policy["version"] + 1,
-                    active_integration_keys=active_keys, updated_at=now, actor_uid=service.actor,
+                    active_integration_keys=active_keys, updated_at=stamp, actor_uid=service.actor,
                 ).returning(state.c.environment_uid),
-                expect_rows=1,
-                label="erp_connector_registry_version",
+                expect_rows=1, label="erp_connector_registry_version",
             ),
             insert(ConnectorRegistryRevision.__table__).values(
                 environment_uid=service.scope, revision=revision, published_by_uid=service.actor,
-                published_at=now, document_yaml=payload.yaml,
+                published_at=stamp, document_yaml=json.dumps(publication, sort_keys=True),
                 bindings=[binding.model_dump(mode="json") for binding in resolved.values()],
             ),
         ])
     except MetaTableTransactionGuardError as exc:
-        raise invalid("Connector registry or module policy changed. Reload and try again.", "registry_revision_changed", 409) from exc
+        raise invalid("Connector bindings or policy changed. Reload and try again.", "registry_revision_changed", 409) from exc
     return revision

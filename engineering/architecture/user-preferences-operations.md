@@ -37,6 +37,38 @@ Start the frontend with `npm run dev`. Internal ERP API paths proxy to port
 38641 by default. Set `ERP_LOCAL_API_ORIGIN` when using a different loopback
 port. Existing CRM OAuth routes use this API. Tau uses its own listener.
 
+## Publish connectors at runtime
+
+[ERP ADR 0008](adr/0008-connector-self-registration.md) defines the catalog.
+The ERP migration job applies the User Preferences schema and carries prior
+installation identities and site approvals forward. Each connector deployment
+hook reports its current site through the ERP API. Set
+`ERP_CONNECTOR_CATALOG_RELEASE_UID` on the connector's registration jobs and
+grant their workloads permission to invoke that exact ERP FastAPI release.
+Allow the ERP workload to verify the enrolled connector's platform branch,
+registration jobs, and advertised releases or Agent. An ERP administrator
+enrolls the connector with its repository branch, the exact site resource name,
+and its registration job workload UIDs.
+
+| Operation | Endpoint | Actor |
+| --- | --- | --- |
+| Read the catalog and available approved surfaces | `GET /api/erp/v1/connector-catalog/` | Person |
+| Enroll the connector's publishers | `PUT /api/erp/v1/connector-catalog/{key}/enrollment/` | ERP administrator |
+| Read the current registration version | `GET /api/erp/v1/connector-catalog/{key}/deployment/` | Enrolled connector deployment job |
+| Register the deployed site and optional resources | `PUT /api/erp/v1/connector-catalog/{key}/deployment/` | Enrolled connector deployment job |
+| Approve or revoke a site, MCP server, or Agent | `PUT /api/erp/v1/connector-catalog/{key}/approval/` | ERP administrator |
+
+The local ERP launcher can register an active loopback site through the catalog API. In verified local
+mode the authorized local administrator acts as publisher. Approve new sites
+under **Settings → Connectors**. For Google, keep the connector and ERP on the
+same scope and installation UID so its saved OAuth and account state remains
+associated with the installation.
+
+Manage ERP workflow bindings separately with
+`PUT /api/erp/v1/connector-bindings/{key}/`. The active legacy snapshot and its
+audit history remain available through `GET /api/erp/v1/connector-registry/`
+to administrators, and the deployment hook changes catalog state only.
+
 ## Local verification
 
 Revision `0001` was applied and catalog metadata synchronized on ready SQLite,
@@ -69,6 +101,14 @@ covers privilege review and rollout approval. Before opening the site, a
 verified administrator provisions and checks Base defaults and the required
 reference data. The migration Job applies the schema, and Base readiness
 requires its singleton settings record.
+
+During the connector catalog cutover, suspend writes to the legacy registry
+publisher before User Preferences revision `0005` imports the active
+installations. Check that the old active revision stayed fixed through the
+read-path switch, then compare the imported installation UIDs and site
+approvals before enrolling the connector publishers. If a legacy revision
+changed during the cutover, reconcile the affected approval before exposing
+the new catalog.
 
 After migration, an authorized administrator uses the authenticated
 `/api/erp/v1/modules/` management route to read version `0`, preflights the

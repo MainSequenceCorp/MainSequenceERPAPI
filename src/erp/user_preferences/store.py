@@ -9,9 +9,11 @@ from metatables.compiled_sql.v1 import compile_sqlalchemy_statement, compile_sql
 from .errors import UserPreferencesError
 from .metatables import (
     ADMISSION_MODELS,
+    CATALOG_MODELS,
     MODELS,
     OWNER_NAMESPACE,
     ConnectorRegistryRevision,
+    IntakeReceipt,
     IntegrationActivationChange,
 )
 from .scope import configured_source, require_local_runtime
@@ -40,9 +42,11 @@ class Store:
     def _matches_binding(self, row, model):
         expected_namespaces = {OWNER_NAMESPACE, *getattr(model, "__metatable_namespaces__", ())}
         revisions = {
-            ConnectorRegistryRevision: {"0003"},
-            IntegrationActivationChange: {"0002", "0003"},
-        }.get(model, {"0001", "0002", "0003"})
+            IntakeReceipt: {"0004", "0005"},
+            ConnectorRegistryRevision: {"0003", "0004", "0005"},
+            IntegrationActivationChange: {"0002", "0003", "0004", "0005"},
+            **{catalog_model: {"0005"} for catalog_model in CATALOG_MODELS},
+        }.get(model, {"0001", "0002", "0003", "0004", "0005"})
         return (
             row.physical_table_name == model.__tablename__
             and row.physical_schema in (None, "", "public")
