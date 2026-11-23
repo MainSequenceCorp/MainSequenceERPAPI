@@ -5,11 +5,12 @@ import os
 from typing import Literal
 from uuid import UUID
 
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
 from api.erp.base.identity import actor_and_capabilities as base_identity
+from api.erp.collections import PageIndex, PageSize, SearchText, collection_get
 from mainsequence.server.fastapi import install_request_identity
 from src.erp.base.service import BaseError
 from src.erp.base.service import Service as BaseService
@@ -29,9 +30,12 @@ from src.erp.finance.schemas import (
     VoidInput,
 )
 from src.erp.finance.service import Service
-from src.erp.finance.store import Store
+from src.erp.finance.store import SCHEMA_REVISION, Store
+from src.erp.module_access import module_available
+from src.erp.module_access.http import install_module_admission
 from src.erp.modules import resolve_modules
 
+from .banking_routes import FENCE_PATH, banking_routes
 from .identity import actor_and_capabilities
 
 PREFIX = "/api/finance/v1"
@@ -90,25 +94,29 @@ def discovery(resource):
     }
 
 
-def create_app(*, enabled=True, local=False):
+def service_for(app: FastAPI, *, local: bool) -> Service:
+    actor, caps = actor_and_capabilities(local=local)
+    base_actor, base_caps = base_identity(local=local)
+
+    def sales():
+        from src.erp.finance.sales_integration import configured_sales
+
+        return configured_sales(local=local)
+
+    dependencies = Dependencies(
+        BaseService(BaseStore(local_only=local), base_actor, base_caps),
+        sales if os.environ.get("FINANCE_SALES_ENABLED", "true") != "false" else None,
+    )
+    return Service(app.state.finance_store, actor, caps, dependencies)
+
+
+def create_app(*, enabled=True, local=False, install_identity=True):
     resolve_modules(["base", "finance"] if enabled else [])
     app = FastAPI(title="Finance API", version="0.1.0")
     app.state.finance_store = Store(local_only=local)
 
     def service():
-        actor, caps = actor_and_capabilities(local=local)
-        base_actor, base_caps = base_identity(local=local)
-
-        def sales():
-            from src.erp.finance.sales_integration import configured_sales
-
-            return configured_sales(local=local)
-
-        dependencies = Dependencies(
-            BaseService(BaseStore(local_only=local), base_actor, base_caps),
-            sales if os.environ.get("FINANCE_SALES_ENABLED", "true") != "false" else None,
-        )
-        return Service(app.state.finance_store, actor, caps, dependencies)
+        return service_for(app, local=local)
 
     async def domain_error(_request, error):
         return JSONResponse(
@@ -145,19 +153,19 @@ def create_app(*, enabled=True, local=False):
                 "status": "ready",
                 "module": "finance",
                 "local": local,
-                "schema_revision": "0002",
+                "schema_revision": SCHEMA_REVISION,
                 "data_source_uid": current.store.data_source_uid,
                 "dependencies": current.dependencies.ready(),
                 "capabilities": sorted(current.capabilities),
-                "sales_enabled": current.dependencies.sales_factory is not None,
+                "sales_enabled": module_available("sales") and current.dependencies.sales_factory is not None,
             }
 
         @app.get(PREFIX + "/references/{resource}/")
         def references(
             resource: str,
-            page_index: int = Query(0, ge=0, le=100000),
-            page_size: int = Query(25, ge=1, le=100),
-            search: str = Query("", max_length=200),
+            page_index: PageIndex = 0,
+            page_size: PageSize = 25,
+            search: SearchText = "",
         ):
             current = service()
             current.require("finance.read")
@@ -196,9 +204,9 @@ def create_app(*, enabled=True, local=False):
                 )
             }
 
-        @app.get(PREFIX + "/inventory-valuations/")
+        @collection_get(app, PREFIX + "/inventory-valuations/")
         def inventory_valuations(
-            page_index: int = Query(0, ge=0, le=100000), page_size: int = Query(25, ge=1, le=100)
+            page_index: PageIndex = 0, page_size: PageSize = 25
         ):
             return service().inventory_valuations(page_index=page_index, page_size=page_size)
 
@@ -214,12 +222,12 @@ def create_app(*, enabled=True, local=False):
                 service().require("finance.read")
                 return discovery(resource)
 
-            @app.get(prefix + "/", name=resource + "-list")
+            @collection_get(app, prefix + "/", name=resource + "-list")
             def collection(
                 request: Request,
-                page_index: int = Query(0, ge=0, le=100000),
-                page_size: int = Query(25, ge=1, le=100),
-                search: str = Query("", max_length=200),
+                page_index: PageIndex = 0,
+                page_size: PageSize = 25,
+                search: SearchText = "",
                 state: Literal["draft", "posted", "void"] | None = None,
             ):
                 if set(request.query_params) - {"page_index", "page_size", "search", "state"}:
@@ -236,11 +244,11 @@ def create_app(*, enabled=True, local=False):
                     request_uid=payload.request_uid,
                 )
 
-            @app.get(prefix + "/{uid}/allocations/", name=resource + "-allocations")
+            @collection_get(app, prefix + "/{uid}/allocations/", name=resource + "-allocations")
             def allocations(
                 uid: UUID,
-                page_index: int = Query(0, ge=0, le=100000),
-                page_size: int = Query(25, ge=1, le=100),
+                page_index: PageIndex = 0,
+                page_size: PageSize = 25,
             ):
                 return service().allocation_collection(
                     resource, uid, page_index=page_index, page_size=page_size
@@ -271,7 +279,12 @@ def create_app(*, enabled=True, local=False):
 
         mount("invoices", InvoiceCreate, InvoiceUpdate)
         mount("payments", PaymentCreate, PaymentUpdate)
-    install_request_identity(app)
+        banking = banking_routes(service, app.state.finance_store, local=local)
+        app.state.erp_mcp_banking_routes = tuple(banking.routes)
+        app.include_router(banking)
+    install_module_admission(app, "finance", policy_exempt=(("POST", FENCE_PATH),))
+    if install_identity:
+        install_request_identity(app)
     return app
 
 

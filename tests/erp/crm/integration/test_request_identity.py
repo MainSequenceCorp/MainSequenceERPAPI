@@ -24,10 +24,7 @@ from src.erp.crm.platform.runtime import authenticated_actor
 
 ACTOR = uuid.UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 OTHER = uuid.UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
-GOOGLE_PUBLIC_INGRESS = (
-    ("GET", "/extensions/google/oauth/callback/"),
-    ("GET", "/extensions/google/oauth/done/"),
-)
+
 
 
 class Policy:
@@ -57,7 +54,7 @@ def principals(headers=()):
 
 
 def test_deployed_app_declares_what_the_launcher_requires(signed_caller, deployment_public_ingress):
-    assert deployment_public_ingress == GOOGLE_PUBLIC_INGRESS
+    assert deployment_public_ingress == ()
     assert create_app().state.mainsequence_request_identity == {
         "installed": True,
         "mode": "assertion",
@@ -76,6 +73,7 @@ def test_public_ingress_routes_are_mounted_where_the_launcher_looks(deployment_p
         ), (method, path)
     with TestClient(app) as client:  # Building the middleware stack checks them again.
         assert client.get("/extensions/google/oauth/done/").status_code == 401
+    assert "/extensions/google/oauth/done/" not in app.openapi()["paths"]
 
 
 def test_deployment_markers_alone_select_assertion_mode(signed_caller, monkeypatch):

@@ -1,0 +1,11 @@
+# Stable, pre-registry identifiers for existing installations and historical records.
+google-workspace:
+  adapter: google-workspace-v1
+  legacy_release_setting: ERP_GOOGLE_CONTACTS_CONNECTOR_RELEASE_UID
+  legacy_installation_setting: ERP_GOOGLE_CONTACTS_INSTALLATION_UID
+  legacy_origin_setting: ERP_GOOGLE_CONTACTS_CONNECTOR_LOCAL_ORIGIN
+  legacy_token_setting: ERP_GOOGLE_CONTACTS_LOCAL_TOKEN
+  workflows:
+    crm.contacts-import: crm.google-contacts
+    crm.calendar-import: crm.google-calendar
+    crm.gmail-review-and-sync: crm.google-gmail

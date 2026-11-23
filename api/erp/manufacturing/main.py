@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 
+from api.erp.collections import PageIndex, PageSize, SearchText, collection_get
 from api.erp.base.identity import actor_and_capabilities as base_identity
 from api.erp.catalog.identity import actor_and_capabilities as catalog_identity
 from api.erp.inventory.identity import actor_and_capabilities as inventory_identity
@@ -33,6 +34,8 @@ from src.erp.manufacturing.schemas import (
 )
 from src.erp.manufacturing.service import Service
 from src.erp.manufacturing.store import Store
+from src.erp.module_access import module_available
+from src.erp.module_access.http import install_module_admission
 from src.erp.modules import resolve_modules
 
 from .identity import actor_and_capabilities
@@ -94,7 +97,7 @@ def discovery(resource):
     }
 
 
-def create_app(*, enabled=True, local=False):
+def create_app(*, enabled=True, local=False, install_identity=True):
     resolve_modules(["base", "catalog", "inventory", "manufacturing"] if enabled else [])
     app = FastAPI(title="Manufacturing API", version="0.1.0")
     app.state.manufacturing_store = Store(local_only=local)
@@ -163,7 +166,7 @@ def create_app(*, enabled=True, local=False):
                 "data_source_uid": s.store.data_source_uid,
                 "dependencies": s.dependencies.ready(),
                 "capabilities": sorted(s.capabilities),
-                "finance_enabled": finance_enabled,
+                "finance_enabled": module_available("finance") and finance_enabled,
             }
 
         @app.get(PREFIX + "/{resource}/discovery/")
@@ -171,13 +174,13 @@ def create_app(*, enabled=True, local=False):
             service().require("manufacturing.read")
             return discovery(resource)
 
-        @app.get(PREFIX + "/{resource}/")
+        @collection_get(app, PREFIX + "/{resource}/")
         def collection(
             resource: Resource,
             request: Request,
-            page_index: int = Query(0, ge=0, le=100000),
-            page_size: int = Query(25, ge=1, le=100),
-            search: str = Query("", max_length=200),
+            page_index: PageIndex = 0,
+            page_size: PageSize = 25,
+            search: SearchText = "",
             state: str | None = None,
         ):
             if (
@@ -236,8 +239,8 @@ def create_app(*, enabled=True, local=False):
         def references(
             resource: str,
             page_index: int = Query(0, ge=0),
-            page_size: int = Query(25, ge=1, le=100),
-            search: str = Query("", max_length=200),
+            page_size: PageSize = 25,
+            search: SearchText = "",
         ):
             s = service()
             s.require("manufacturing.read")
@@ -263,7 +266,9 @@ def create_app(*, enabled=True, local=False):
         def detail(resource: Resource, uid: UUID):
             return service().get(resource, uid)
 
-    install_request_identity(app)
+    install_module_admission(app, "manufacturing")
+    if install_identity:
+        install_request_identity(app)
     return app
 
 

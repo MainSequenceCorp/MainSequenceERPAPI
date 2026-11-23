@@ -1,25 +1,28 @@
 """Email capture on owned disposable PostgreSQL, with no live account or CRM data."""
-import base64
+import copy
 import shutil
 import subprocess
 import time
 import uuid
 from datetime import UTC, datetime
+from hashlib import sha256
 from types import SimpleNamespace
 
-import httpx
 import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from api.erp.crm.main import create_app
 from metatables import MetaTableCompiledSQLOperation
-from src.erp.crm.emails.gmail import GmailEmails
-from src.erp.crm.google_workspace.security import Sealer
-from src.erp.crm.metatables import Base, MODELS
+from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
+from src.erp.crm.emails.gmail import BINDING, ConnectorGmail
+from src.erp.crm.intake.connector_intake import fence_uid
+from src.erp.crm.metatables import MODELS, Base
 from src.erp.crm.repositories.errors import ResourceConflict
 from src.erp.crm.repositories.records import VersionedRecordStore
 from src.erp.crm.repositories.resources.store import GovernedResourceStore
+from src.erp.user_preferences.metatables import EnvironmentModuleActivation
+from tests.erp.crm.conftest import ENVIRONMENT_UID
 
 SOURCE = str(uuid.UUID(int=99001))
 
@@ -45,73 +48,177 @@ def email_postgres():
                     raise
                 time.sleep(.2)
         Base.metadata.create_all(engine)
+        EnvironmentModuleActivation.__table__.create(engine)
         yield engine
         engine.dispose()
     finally:
         subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=40)
 
 def raw_email(uid='m1', thread='th1', text='Reviewed proposal body', timestamp=1000):
-    return {'id': uid, 'threadId': thread, 'internalDate': str(timestamp), 'payload': {
-        'mimeType': 'text/plain', 'headers': [{'name': k, 'value': v} for k, v in {
-            'From': 'Eric Example <eric@example.com>', 'To': 'Mailbox <owner@example.com>',
-            'Subject': 'Proposal', 'Date': 'Tue, 10 Nov 2026 09:00:00 +0100', 'Message-ID': f'<{uid}@example.test>',
-        }.items()], 'body': {'data': base64.urlsafe_b64encode(text.encode()).decode().rstrip('=')}}}
+    return {
+        "provider_message_id": uid,
+        "provider_thread_id": thread,
+        "internal_date_ms": timestamp,
+        "rfc_message_id": f"<{uid}@example.test>",
+        "sender": {"email": "eric@example.com", "name": "Eric Example"},
+        "to": [{"email": "owner@example.com", "name": "Mailbox"}],
+        "cc": [],
+        "subject": "Proposal",
+        "sent_at": "2026-11-10T08:00:00Z",
+        "body_text": text,
+        "body_state": "complete",
+        "original_url": f"https://mail.google.com/mail/#all/{thread}",
+    }
+
+
+class ConnectorFixture:
+    def __init__(self, source, calls):
+        self.installation_uid = uuid.uuid4()
+        self.source, self.calls = source, calls
+        self.reviews, self.grants = {}, {}
+        self.after_read = lambda operation: None
+
+    def review(self, actor, command, messages, *, conversation):
+        token = uuid.uuid4().hex
+        result = {
+            "grant": dict(self.grants[actor]), "audience": command["audience"],
+            "context": dict(command["context"]), "conversation": conversation,
+            "messages": {view["provider_message_id"]: copy.deepcopy(view) for view in messages},
+        }
+        self.reviews[actor, token] = result
+        return token
+
+    def read(self, actor, binding, operation, arguments, *, environment_uid, grant=None):
+        assert binding == BINDING and environment_uid == uuid.UUID(ENVIRONMENT_UID)
+        current = self.grants.get(actor)
+        if current is None:
+            raise ResourceConflict("Reconnect Gmail")
+        document = {key: str(value) if isinstance(value, uuid.UUID) else value for key, value in current.items()}
+        if operation == "grant":
+            assert grant is None
+            return {"grant": document}
+        assert grant == {key: value for key, value in document.items() if key != "installation_uid"}
+        self.calls.append((operation, arguments.copy()))
+        if operation == "search":
+            return {"items": [
+                {"message_id": uid, "subject": view["subject"], "from": view["sender"]["email"],
+                 "date": view["sent_at"]} for uid, view in self.source.items()
+            ],
+                    "next_page_token": None}
+        if operation == "message.preview":
+            message = self.source[arguments["message_id"]]
+            return {"message": message, "preview_token": self.review(actor, arguments, [message], conversation=False)}
+        if operation == "conversation.preview":
+            thread = self.source[arguments["message_id"]]["provider_thread_id"]
+            matches = sorted((view for view in self.source.values() if view["provider_thread_id"] == thread),
+                             key=lambda view: (view["internal_date_ms"], view["provider_message_id"]))
+            offset = arguments["offset"]
+            page = matches[offset:offset + 25]
+            return {
+                "items": page, "review_token": self.review(actor, arguments, page, conversation=True),
+                "total_messages": len(matches),
+                "next_offset": offset + len(page) if offset + len(page) < len(matches) else None,
+            }
+        if operation in {"message.redeem", "conversation.redeem"}:
+            conversation = operation == "conversation.redeem"
+            token = arguments["review_token"] if conversation else arguments["preview_token"]
+            review = self.reviews.get((actor, token))
+            if (not review or review["conversation"] != conversation or review["grant"] != current
+                or review["context"] != arguments["context"] or review["audience"] != arguments["audience"]):
+                raise ResourceConflict("Review changed")
+            identifiers = arguments["message_ids"] if conversation else list(review["messages"])
+            messages = []
+            for identifier in identifiers:
+                message = self.source.get(identifier)
+                if message is None or message != review["messages"].get(identifier):
+                    raise ResourceConflict("Selected message changed")
+                messages.append(message)
+            return {"messages": messages, "grant": document}
+        if operation == "sync.metadata":
+            result = {"items": [
+                {"message_id": view["provider_message_id"], "internal_date_ms": view["internal_date_ms"]}
+                for view in self.source.values() if view["provider_thread_id"] == arguments["thread_id"]
+            ], "grant": document}
+        else:
+            assert operation == "sync.message"
+            result = {"message": self.source[arguments["message_id"]], "grant": document}
+        self.after_read(operation)
+        return result
+
 
 @pytest.fixture
 def email_api(email_postgres, monkeypatch, signed_caller, config_file):
     def no_network(*args, **kwargs):
         pytest.fail('Email tests must not call platform or external services')
     monkeypatch.setattr('requests.sessions.Session.request', no_network)
-    config_file(solution_selling=True, google_workspace=True)
+    config_file(solution_selling=True)
     with email_postgres.connect() as db:
         transaction = db.begin()
         calls, source_calls = [], []
         actor = uuid.uuid4()
         grants = {'crm.read', 'crm.create', 'crm.edit', 'crm.archive', 'crm.transfer.import'}
         def execute(payload):
-            MetaTableCompiledSQLOperation.model_validate(payload)
+            operation = MetaTableCompiledSQLOperation.model_validate(payload)
+            if not isinstance(payload, dict):
+                payload = operation.model_dump(mode="json")
             assert payload['data_source_uid'] == SOURCE
             calls.append(payload)
             return {'rows': [dict(row) for row in db.exec_driver_sql(payload['statement']['sql'], payload['statement']['parameters']).mappings()]}
         monkeypatch.setattr('src.erp.crm.repositories.gateway.MetaTable.execute_operation', execute)
+        monkeypatch.setattr(
+            'src.erp.crm.repositories.records.compile_sqlalchemy_statement',
+            lambda *args, **options: compile_sqlalchemy_statement(
+                *args, **options, dialect="postgresql", paramstyle="pyformat"
+            ),
+        )
         registry = SimpleNamespace(data_source_uid=SOURCE)
+        policy = EnvironmentModuleActivation.__table__
+        db.execute(policy.insert().values(
+            environment_uid=uuid.UUID(ENVIRONMENT_UID),
+            active_module_keys=["crm"],
+            actor_uid=actor,
+            updated_at=datetime.now(UTC),
+            version=1,
+        ))
+        monkeypatch.setattr(
+            "src.erp.user_preferences.store.configured_store",
+            lambda **_: SimpleNamespace(data_source_uid=uuid.UUID(SOURCE)),
+        )
         store = GovernedResourceStore(registry)
-        source_uid, grant_uid = uuid.uuid4(), uuid.uuid4()
-        now = datetime.now(UTC)
-        db.execute(sa.insert(MODELS['source_connection']), {'uid': source_uid, 'created_at': now, 'updated_at': now, 'version': 1,
-            'name': 'Disposable Google source', 'adapter_id': 'google-workspace-v1', 'source_account_key': 'fixture', 'configuration': {}})
-        grant = {'uid': grant_uid, 'actor_uid': actor, 'source_connection_uid': source_uid, 'google_sub': 'fixture-sub',
-                 'display_email': 'owner@example.com', 'granted_scopes': ['https://www.googleapis.com/auth/gmail.readonly'],
-                 'refresh_ciphertext': 'fixture-not-a-token', 'status': 'connected', 'version': 1, 'created_at': now, 'updated_at': now}
-        db.execute(sa.insert(MODELS['google_oauth_connection']), grant)
-        source = {'m1': raw_email()}
-        def google(request):
-            source_calls.append(request)
-            if request.url.path.endswith('/messages'):
-                return httpx.Response(200, json={'messages': [{'id': key} for key in source], 'nextPageToken': None})
-            if '/threads/' in request.url.path:
-                tid = request.url.path.rsplit('/', 1)[1]
-                return httpx.Response(200, json={'id': tid, 'messages': [m for m in source.values() if m['threadId'] == tid]})
-            return httpx.Response(200, json=source[request.url.path.rsplit('/', 1)[1]])
-        class OAuth:
-            http = httpx.Client(transport=httpx.MockTransport(google))
-            sealer = Sealer(b'e' * 32)
-            def access_token(self, user, source_name):
-                if user != actor or grant['status'] != 'connected':
-                    raise ResourceConflict('Reconnect Google')
-                assert source_name == 'gmail'
-                return 'fixture-access', grant
-        oauth = OAuth()
-        monkeypatch.setattr('src.erp.crm.emails.service.configured_google', lambda: oauth)
+        source = {"m1": raw_email()}
+        connector = ConnectorFixture(source, source_calls)
+        environment = uuid.UUID(ENVIRONMENT_UID)
+
+        def set_grant(owner, subject):
+            account_key = sha256(f"{owner}:{subject}".encode()).hexdigest()
+            connection_uid = uuid.uuid4()
+            grant = {
+                "installation_uid": connector.installation_uid, "connection_uid": connection_uid,
+                "account_key": account_key, "generation": 1,
+            }
+            connector.grants[owner] = grant
+            db.execute(sa.insert(MODELS["connector_grant_fence"]), {
+                **grant, "uid": fence_uid(environment, connector.installation_uid, connection_uid, BINDING),
+                "scope_uid": environment, "binding": BINDING, "actor_uid": owner,
+                "state": "open", "updated_at": datetime.now(UTC),
+            })
+            return grant
+
+        grant = set_grant(actor, "fixture-sub")
+        binding = SimpleNamespace(workflow=SimpleNamespace(module="crm"), admin_only=False)
+        monkeypatch.setattr(
+            "src.erp.user_preferences.admission.require_integration",
+            lambda *args, **kwargs: {"version": 1, "connector_binding": binding},
+        )
+        monkeypatch.setattr('src.erp.crm.emails.service.configured_gmail', lambda: ConnectorGmail(connector, environment))
         app = create_app()
         app.state.crm_policy = SimpleNamespace(capabilities=lambda uid: grants if uid == actor else {'crm.read'})
         app.state.crm_directory = SimpleNamespace(is_selectable=lambda uid: uid == actor)
         app.state.crm_resources = store
         app.state.crm_record_store = VersionedRecordStore(registry)
-        app.state.crm_google_service = oauth
         with TestClient(app, headers=signed_caller(actor)) as client:
             yield SimpleNamespace(client=client, db=db, actor=actor, grants=grants, calls=calls, source_calls=source_calls,
-                                  source=source, grant=grant, oauth=oauth, store=store)
+                                  source=source, grant=grant, connector=connector, set_grant=set_grant, store=store)
         transaction.rollback()
 
 def contact(env):
@@ -173,9 +280,8 @@ def test_sync_only_selected_thread_and_new_messages(email_api):
         response = env.client.post(f'/extensions/google/email-threads/{tid}/sync/', json={})
         assert response.status_code == 200, response.text
     assert set(env.db.exec_driver_sql('SELECT provider_message_id FROM mainsequence_crm__email_message').scalars()) == {'m1', 'm2'}
-    assert all(request.url.path.endswith(('/threads/th1', '/messages/m2')) for request in env.source_calls)
-    assert all(request.url.params.get('format') == 'metadata' for request in env.source_calls if '/threads/' in request.url.path)
-    assert not any('/messages/older' in request.url.path or '/messages/unrelated' in request.url.path for request in env.source_calls)
+    assert all(arguments["thread_id"] == "th1" for _, arguments in env.source_calls)
+    assert [arguments["message_id"] for operation, arguments in env.source_calls if operation == "sync.message"] == ["m2"]
     assert env.client.post(f'/extensions/google/email-threads/{tid}/selection/', json={'expected_version': 1, 'enabled': False}).status_code == 409
     latest = env.client.get(f"/api/crm/v1/email-messages/{saved['uid']}/").json()
     assert env.client.post(f'/extensions/google/email-threads/{tid}/selection/', json={'expected_version': latest['thread']['version'], 'enabled': False}).status_code == 200
@@ -213,40 +319,32 @@ def test_audit_failure_rolls_back_conversation_and_message(email_api):
     for table in ('email_message', 'email_thread', 'interaction'):
         assert env.db.exec_driver_sql(f'SELECT count(*) FROM mainsequence_crm__{table}').scalar_one() == 0
 
-def test_html_fallback_is_text_without_active_content():
-    raw = raw_email(text="<p>Hello &amp; welcome</p><script>steal()</script><img src='https://tracking.invalid/pixel'>")
-    raw['payload']['mimeType'] = 'text/html'
-    parsed = GmailEmails(None).parse('unused', raw, {'display_email': 'owner@example.com'})
-    assert parsed['body_text'] == 'Hello & welcome'
-
 def test_account_change_permission_revocation_and_commit_selection_fence(email_api):
     env = email_api
     saved, _ = import_one(env)
     tid = saved['thread_uid']
     selection = env.client.post(f'/extensions/google/email-threads/{tid}/selection/', json={'expected_version': 1, 'enabled': True})
     assert selection.status_code == 200
-    env.grant['google_sub'] = 'different-account'
+    original_account = env.grant["account_key"]
+    env.grant["account_key"] = "0" * 64
     count = len(env.source_calls)
     assert env.client.post(f'/extensions/google/email-threads/{tid}/sync/', json={}).status_code == 409
     assert len(env.source_calls) == count
-    env.grant['google_sub'] = 'fixture-sub'
+    env.grant["account_key"] = original_account
     env.source['m2'] = raw_email('m2', timestamp=selection.json()['sync_after_ms'] + 1000)
-    original_get = env.oauth.http.get
-    def pause_during_read(*args, **kwargs):
-        response = original_get(*args, **kwargs)
-        env.db.exec_driver_sql('UPDATE mainsequence_crm__email_thread SET sync_enabled=false, version=version+1 WHERE uid=%s::uuid', (tid,))
-        return response
-    env.oauth.http.get = pause_during_read
+    def pause_during_read(operation):
+        if operation == "sync.message":
+            env.db.exec_driver_sql('UPDATE mainsequence_crm__email_thread SET sync_enabled=false, version=version+1 WHERE uid=%s::uuid', (tid,))
+    env.connector.after_read = pause_during_read
     assert env.client.post(f'/extensions/google/email-threads/{tid}/sync/', json={}).status_code == 409
     assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm__email_message').scalar_one() == 1
-    env.oauth.http.get = original_get
+    env.connector.after_read = lambda operation: None
     latest = env.client.get(f"/api/crm/v1/email-messages/{saved['uid']}/").json()['thread']
     assert env.client.post(f'/extensions/google/email-threads/{tid}/selection/', json={'expected_version': latest['version'], 'enabled': True}).status_code == 200
-    def revoke_during_read(*args, **kwargs):
-        response = original_get(*args, **kwargs)
-        env.grants.discard('crm.create')
-        return response
-    env.oauth.http.get = revoke_during_read
+    def revoke_during_read(operation):
+        if operation == "sync.message":
+            env.grants.discard("crm.create")
+    env.connector.after_read = revoke_during_read
     assert env.client.post(f'/extensions/google/email-threads/{tid}/sync/', json={}).status_code == 403
     assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm__email_message').scalar_one() == 1
 
@@ -279,7 +377,9 @@ def test_additive_provider_migration_and_email_read_in_fresh_process(email_postg
     """Apply the actual provider history on a separate private database, then restart the reader."""
     import json
     import sys
+
     from alembic import command
+
     from metatables.migrations import alembic_config_for_provider
     from src.erp.crm.migrations import migration
     database = 'crm_email_migration_' + uuid.uuid4().hex
@@ -292,7 +392,7 @@ def test_additive_provider_migration_and_email_read_in_fresh_process(email_postg
                 config.attributes['connection'] = db
                 command.upgrade(config, 'head')
                 db.commit()
-                assert db.exec_driver_sql('SELECT version_num FROM mainsequence_crm__alembic_version').scalar_one() == '0016'
+                assert db.exec_driver_sql('SELECT version_num FROM mainsequence_crm__alembic_version').scalar_one() == '0017'
                 stamp = datetime.now(UTC)
                 cid, iid, tid, mid, actor = (uuid.uuid4() for _ in range(5))
                 def version(uid):
@@ -325,6 +425,7 @@ with engine.connect() as db:
 def test_email_wire_collections_and_discovery_match_pinned_sdk(email_api):
     import json
     from pathlib import Path
+
     from jsonschema import Draft202012Validator
     from referencing import Registry, Resource
     env = email_api
@@ -363,6 +464,7 @@ def review_conversation(env, context, **extra):
 
 def test_selected_conversation_history_has_explicit_lead_and_shared_reader(email_api, signed_caller):
     import json
+
     from tests.erp.crm.agent.test_mcp_tools import call
     env = email_api
     env.source.update(m2=raw_email('m2'), m3=raw_email('m3'))
@@ -456,11 +558,8 @@ def test_two_mailbox_owners_keep_separate_sources_and_sync_authority(email_api, 
     command = {**context, 'review_token': first_review['review_token'], 'message_ids': ['m1'], 'audience': 'shared_crm_readers'}
     first = env.client.post('/extensions/google/email-conversation-imports/', json=command).json()
     second_actor = uuid.uuid4()
-    second_grant = {**env.grant, 'uid': uuid.uuid4(), 'actor_uid': second_actor, 'google_sub': 'second-mailbox', 'display_email': 'second@example.com'}
-    env.db.execute(sa.insert(MODELS['google_oauth_connection']), second_grant)
+    env.set_grant(second_actor, "second-mailbox")
     env.client.app.state.crm_policy = SimpleNamespace(capabilities=lambda uid: env.grants)
-    owner_access = env.oauth.access_token
-    env.oauth.access_token = lambda actor, name: ('fixture-access', second_grant) if actor == second_actor else owner_access(actor, name)
     second_headers = signed_caller(second_actor)
     response = env.client.post('/extensions/google/email-conversation-previews/', json={**context, 'message_id': 'm1'}, headers=second_headers)
     assert response.status_code == 200, response.text

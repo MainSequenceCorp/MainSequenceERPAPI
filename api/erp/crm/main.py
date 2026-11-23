@@ -8,10 +8,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from api.erp.crm.affiliation_routes import router as affiliation_router
-from api.erp.crm.email_routes import router as email_router
+from api.erp.crm.calendar_intake_routes import router as calendar_intake_router
+from api.erp.crm.campaign_routes import mount_campaign_compatibility
 from api.erp.crm.campaign_routes import router as campaign_router
-from api.erp.crm.google_routes import mount_public_routes as mount_google_public_routes
-from api.erp.crm.google_routes import router as google_router
+from api.erp.crm.email_routes import router as email_router
+from api.erp.crm.email_selection_routes import SELECTION_PATH, email_selection_router
+from api.erp.crm.intake_routes import router as intake_router
 from api.erp.crm.mcp_server import install_crm_mcp
 from api.erp.crm.record_routes import core_router, module_router
 from api.erp.crm.resource_routes import router as resource_router
@@ -21,19 +23,20 @@ from mainsequence.server.fastapi import install_request_identity
 from src.agents.crm.discovery import resolve_assistant
 from src.erp.crm.campaigns.config import campaigns_enabled
 from src.erp.crm.config import crm_config
-from src.erp.crm.google_workspace.config import google_workspace_enabled
+from src.erp.crm.intake.connector import FENCE_PATH
 from src.erp.crm.models.bootstrap import Bootstrap
 from src.erp.crm.platform.hosted_runtime import install_platform_services
 from src.erp.crm.platform.readiness_errors import report_readiness_failure
 from src.erp.crm.platform.runtime import authenticated_actor, readiness, request_port
 from src.erp.crm.solution_selling.config import solution_selling_enabled
+from src.erp.module_access.http import install_module_admission
 
 BOOTSTRAP_STAGE_TIMEOUT_SECONDS = 75
 
 
-def create_app() -> FastAPI:
+def install_crm_http(application: FastAPI, *, policy_exempt=(), policy_exempt_paths=()) -> None:
+    """Register the CRM HTTP routes and admission inside the host's SDK identity."""
     crm_config()  # Fail before route mounting if the persisted configuration is invalid.
-    application = FastAPI(title="Main Sequence CRM", version="0.1.0")
     application.state.crm_local_tau_origin = None
     install_platform_services(application)
 
@@ -64,26 +67,36 @@ def create_app() -> FastAPI:
             status_code=422,
         )
 
-    application.add_api_route("/healthz", healthz, methods=["GET"])
     application.add_api_route("/api/crm/v1/readiness/", crm_readiness, methods=["GET"])
     application.add_api_route("/api/crm/v1/bootstrap/", bootstrap, methods=["GET"])
     application.include_router(crm_router)
     application.include_router(resource_router)
     application.include_router(email_router)
+    application.include_router(intake_router)
     application.include_router(affiliation_router)
     application.include_router(transfer_router)
-    if google_workspace_enabled():
-        mount_google_public_routes(application)
-        application.include_router(google_router)
+    application.include_router(calendar_intake_router)
+    application.include_router(email_selection_router)
     application.include_router(core_router)
     if solution_selling_enabled():
         application.include_router(module_router)
     if campaigns_enabled():
         application.include_router(campaign_router)
-    # Once, after every route is mounted, so the deployment's public ingress
-    # routes can be checked and caller verification runs before any CRM
-    # middleware or route: a platform-signed caller assertion when deployed, a
-    # direct Bearer token locally. authenticated_actor() reads the result.
+        mount_campaign_compatibility(application)
+    # The host adds SDK identity outside this middleware. These connector routes
+    # perform their own binding and authorization checks.
+    install_module_admission(
+        application,
+        "crm",
+        policy_exempt=(("POST", FENCE_PATH), ("POST", SELECTION_PATH), *policy_exempt),
+        policy_exempt_paths=policy_exempt_paths,
+    )
+
+
+def create_app() -> FastAPI:
+    application = FastAPI(title="Main Sequence CRM", version="0.1.0")
+    application.add_api_route("/healthz", healthz, methods=["GET"])
+    install_crm_http(application)
     install_request_identity(application)
     install_crm_mcp(application)
     return application
@@ -167,7 +180,10 @@ async def bootstrap(request: Request, actor_uid=Depends(authenticated_actor)):
         document["assistant"] = await resolve_assistant(
             request.app.state.crm_local_tau_origin
         )
-        return Bootstrap.model_validate(document).model_dump(mode="json")
+        payload = Bootstrap.model_validate(document).model_dump(mode="json")
+        if "outreach_sequences" in payload["modules"]:
+            payload["modules"]["campaigns"] = payload["modules"]["outreach_sequences"]
+        return payload
     except TimeoutError as exc:
         return JSONResponse(
             _error(request, "CRM_NOT_READY", report_readiness_failure(

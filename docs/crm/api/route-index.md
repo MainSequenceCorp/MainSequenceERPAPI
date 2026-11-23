@@ -1,10 +1,10 @@
 # Mounted route index
 
 This is the exact core method/path inventory exposed by `api.erp.crm.main:app`.
-All three optional extensions are active in `config/erp/crm/settings.yaml`; their additional
-routes are described in [Solution Selling](solution-selling.md),
-[Google Workspace](google-workspace.md) and [Campaigns](campaigns.md). All optional extension API routes use
-`/extensions/<module>/`; core CRM routes use `/api/crm/v1/`. The grouped pages explain payloads and behavior. Updating a mounted route also
+[Solution Selling](solution-selling.md) and [Outreach Sequences](outreach-sequences.md) are active
+in `config/erp/crm/settings.yaml`. ERP Settings controls access to the
+[GoogleConnector workflows](google-workspace.md). The grouped pages explain
+payloads and behavior. Updating a mounted route also
 requires updating this index; `tests/erp/crm/documentation/test_documentation.py` compares it with
 FastAPI's generated OpenAPI paths.
 
@@ -13,6 +13,12 @@ FastAPI's generated OpenAPI paths.
 | `GET` | `/healthz` | [Service and settings](service.md) |
 | `GET` | `/api/crm/v1/readiness/` | [Service and settings](service.md) |
 | `GET` | `/api/crm/v1/bootstrap/` | [Service and settings](service.md) |
+| `POST` | `/api/crm/v1/intake/resolve/` | [Google Contacts intake](google-workspace.md#google-contacts-connector-intake) |
+| `POST` | `/api/crm/v1/intake/commit/` | [Google Contacts intake](google-workspace.md#google-contacts-connector-intake) |
+| `POST` | `/api/crm/v1/intake/google/fence/` | [Connector admission](google-workspace.md) |
+| `POST` | `/api/crm/v1/intake/calendar/resolve/` | [Calendar intake](google-workspace.md#google-calendar-connector-intake) |
+| `POST` | `/api/crm/v1/intake/calendar/commit/` | [Calendar intake](google-workspace.md#google-calendar-connector-intake) |
+| `POST` | `/api/crm/v1/intake/gmail/selection/` | [Owner-selected Gmail refresh](google-workspace.md#gmail-review-and-owner-selected-refresh) |
 | `GET` | `/api/crm/v1/prompts/discovery/` | [Prompts](prompts.md) |
 | `GET` | `/api/crm/v1/prompts/` | [Prompts](prompts.md) |
 | `POST` | `/api/crm/v1/prompts/` | [Prompts](prompts.md) |
@@ -108,16 +114,6 @@ FastAPI's generated OpenAPI paths.
 
 | Method | Path | Reference |
 | --- | --- | --- |
-| `POST` | `/extensions/google/oauth/start/` | [Google Workspace](google-workspace.md) |
-| `GET` | `/extensions/google/oauth/callback/` | [Google Workspace](google-workspace.md) |
-| `GET` | `/extensions/google/oauth/done/` | [Google Workspace](google-workspace.md) |
-| `GET` | `/extensions/google/oauth/attempts/{uid}/` | [Google Workspace](google-workspace.md) |
-| `POST` | `/extensions/google/oauth/complete/` | [Google Workspace](google-workspace.md) |
-| `GET` | `/extensions/google/connections/` | [Google Workspace](google-workspace.md) |
-| `POST` | `/extensions/google/connections/{uid}/disconnect/` | [Google Workspace](google-workspace.md) |
-| `GET` | `/extensions/google/calendars/` | [Google Workspace](google-workspace.md) |
-| `POST` | `/extensions/google/preview/` | [Google Workspace](google-workspace.md) |
-| `POST` | `/extensions/google/imports/` | [Google Workspace](google-workspace.md) |
 | `GET` | `/extensions/solution-selling/assessments/` | [Solution Selling](solution-selling.md) |
 | `POST` | `/extensions/solution-selling/assessments/` | [Solution Selling](solution-selling.md) |
 | `GET` | `/extensions/solution-selling/assessments/{uid}/` | [Solution Selling](solution-selling.md) |
@@ -146,29 +142,29 @@ FastAPI's generated OpenAPI paths.
 
 | `POST` | `/extensions/solution-selling/context/` | [Solution Selling](solution-selling.md) |
 | `POST` | `/extensions/solution-selling/diagnoses/prepare/` | [Solution Selling](solution-selling.md) |
-| `GET` | `/extensions/campaigns/campaigns/` | [Campaigns](campaigns.md) |
-| `POST` | `/extensions/campaigns/campaigns/` | [Campaigns](campaigns.md) |
-| `GET` | `/extensions/campaigns/campaigns/{uid}/` | [Campaigns](campaigns.md) |
-| `PATCH` | `/extensions/campaigns/campaigns/{uid}/` | [Campaigns](campaigns.md) |
-| `POST` | `/extensions/campaigns/campaigns/{uid}/archive/` | [Campaigns](campaigns.md) |
-| `POST` | `/extensions/campaigns/campaigns/{uid}/restore/` | [Campaigns](campaigns.md) |
-| `POST` | `/extensions/campaigns/campaigns/{uid}/graph/validate/` | [Campaigns](campaigns.md) |
-| `POST` | `/extensions/campaigns/campaigns/{uid}/graph/` | [Campaigns](campaigns.md) |
-| `GET` | `/extensions/campaigns/prompts/` | [Campaigns](campaigns.md) |
-| `POST` | `/extensions/campaigns/prompts/` | [Campaigns](campaigns.md) |
-| `GET` | `/extensions/campaigns/prompts/{uid}/` | [Campaigns](campaigns.md) |
-| `PATCH` | `/extensions/campaigns/prompts/{uid}/` | [Campaigns](campaigns.md) |
-| `GET` | `/extensions/campaigns/participants/` | [Campaigns](campaigns.md) |
-| `POST` | `/extensions/campaigns/participants/` | [Campaigns](campaigns.md) |
-| `GET` | `/extensions/campaigns/participants/{uid}/` | [Campaigns](campaigns.md) |
-| `PATCH` | `/extensions/campaigns/participants/{uid}/` | [Campaigns](campaigns.md) |
-| `POST` | `/extensions/campaigns/tasks/prepare/` | [Campaigns](campaigns.md) |
-| `POST` | `/extensions/campaigns/tasks/advance/` | [Campaigns](campaigns.md) |
-| `POST` | `/extensions/campaigns/tasks/complete/` | [Campaigns](campaigns.md) |
-| `POST` | `/extensions/campaigns/tasks/wait/` | [Campaigns](campaigns.md) |
-| `POST` | `/extensions/campaigns/tasks/block/` | [Campaigns](campaigns.md) |
-| `POST` | `/extensions/campaigns/tasks/report/` | [Campaigns](campaigns.md) |
-| `POST` | `/extensions/campaigns/tasks/reconcile/` | [Campaigns](campaigns.md) |
+| `GET` | `/extensions/outreach-sequences/sequences/` | [Outreach Sequences](outreach-sequences.md) |
+| `POST` | `/extensions/outreach-sequences/sequences/` | [Outreach Sequences](outreach-sequences.md) |
+| `GET` | `/extensions/outreach-sequences/sequences/{uid}/` | [Outreach Sequences](outreach-sequences.md) |
+| `PATCH` | `/extensions/outreach-sequences/sequences/{uid}/` | [Outreach Sequences](outreach-sequences.md) |
+| `POST` | `/extensions/outreach-sequences/sequences/{uid}/archive/` | [Outreach Sequences](outreach-sequences.md) |
+| `POST` | `/extensions/outreach-sequences/sequences/{uid}/restore/` | [Outreach Sequences](outreach-sequences.md) |
+| `POST` | `/extensions/outreach-sequences/sequences/{uid}/graph/validate/` | [Outreach Sequences](outreach-sequences.md) |
+| `POST` | `/extensions/outreach-sequences/sequences/{uid}/graph/` | [Outreach Sequences](outreach-sequences.md) |
+| `GET` | `/extensions/outreach-sequences/prompts/` | [Outreach Sequences](outreach-sequences.md) |
+| `POST` | `/extensions/outreach-sequences/prompts/` | [Outreach Sequences](outreach-sequences.md) |
+| `GET` | `/extensions/outreach-sequences/prompts/{uid}/` | [Outreach Sequences](outreach-sequences.md) |
+| `PATCH` | `/extensions/outreach-sequences/prompts/{uid}/` | [Outreach Sequences](outreach-sequences.md) |
+| `GET` | `/extensions/outreach-sequences/participants/` | [Outreach Sequences](outreach-sequences.md) |
+| `POST` | `/extensions/outreach-sequences/participants/` | [Outreach Sequences](outreach-sequences.md) |
+| `GET` | `/extensions/outreach-sequences/participants/{uid}/` | [Outreach Sequences](outreach-sequences.md) |
+| `PATCH` | `/extensions/outreach-sequences/participants/{uid}/` | [Outreach Sequences](outreach-sequences.md) |
+| `POST` | `/extensions/outreach-sequences/tasks/prepare/` | [Outreach Sequences](outreach-sequences.md) |
+| `POST` | `/extensions/outreach-sequences/tasks/advance/` | [Outreach Sequences](outreach-sequences.md) |
+| `POST` | `/extensions/outreach-sequences/tasks/complete/` | [Outreach Sequences](outreach-sequences.md) |
+| `POST` | `/extensions/outreach-sequences/tasks/wait/` | [Outreach Sequences](outreach-sequences.md) |
+| `POST` | `/extensions/outreach-sequences/tasks/block/` | [Outreach Sequences](outreach-sequences.md) |
+| `POST` | `/extensions/outreach-sequences/tasks/report/` | [Outreach Sequences](outreach-sequences.md) |
+| `POST` | `/extensions/outreach-sequences/tasks/reconcile/` | [Outreach Sequences](outreach-sequences.md) |
 
 Export creation and download routes are not mounted and therefore do not
 appear here.

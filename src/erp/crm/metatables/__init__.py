@@ -2,6 +2,7 @@
 
 from .activity_event import ActivityEvent
 from .base import Base as Base
+from .base_identity_link import BaseIdentityLink
 from .campaigns import (
     Campaign,
     CampaignParticipant,
@@ -11,20 +12,19 @@ from .campaigns import (
     CampaignTransition,
 )
 from .company import Company
+from .connector_grant_fence import ConnectorGrantFence
 from .contact import Contact
 from .contact_company_affiliation import ContactCompanyAffiliation
 from .contact_tag import ContactTag
 from .deal import Deal
 from .deal_contact import DealContact
-from .entity_redirect import EntityRedirect
 from .email import EmailLeadLink, EmailMessage, EmailThread
-from .google_oauth import GoogleOAuthAttempt, GoogleOAuthConnection
+from .entity_redirect import EntityRedirect
 from .interaction import Interaction
 from .note import Note
 from .pipeline import Pipeline
 from .prompt import Prompt
 from .settings import Settings
-from .base_identity_link import BaseIdentityLink
 from .solution_selling import (
     SolutionSelling,
     SolutionSellingDiagnosis,
@@ -65,8 +65,7 @@ MODELS = {
     "transfer_job": TransferJob,
     "transfer_row": TransferRow,
     "interaction": Interaction,
-    "google_oauth_attempt": GoogleOAuthAttempt,
-    "google_oauth_connection": GoogleOAuthConnection,
+    "connector_grant_fence": ConnectorGrantFence,
     "solution_selling": SolutionSelling,
     "solution_selling_diagnosis": SolutionSellingDiagnosis,
     "solution_selling_prospecting_profile": SolutionSellingProspectingProfile,

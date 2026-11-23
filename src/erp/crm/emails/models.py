@@ -1,6 +1,5 @@
 """Strict email contracts. Provider provenance is assigned only by the server."""
 
-from datetime import timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -10,7 +9,6 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
-    StrictBool,
     field_validator,
     model_validator,
 )
@@ -68,6 +66,12 @@ class EmailContext(StrictModel):
         return self
 
 
+class ReceivedEmailImport(EmailContext):
+    binding: str = Field(min_length=1, max_length=128)
+    reference: UUID
+    audience: Literal["shared_crm_readers"]
+
+
 class ManualEmailCreate(EmailContext, MessageFields):
     pass
 
@@ -87,57 +91,6 @@ class EmailQuery(StrictModel):
     search: str | None = Field(default=None, max_length=255)
     filters: EmailFilters = Field(default_factory=EmailFilters)
     ordering: Literal["sent_at", "-sent_at", "subject", "-subject"] = "-sent_at"
-
-
-class GmailSearch(StrictModel):
-    query: str = Field(min_length=1, max_length=200)
-    time_min: AwareDatetime
-    time_max: AwareDatetime
-    page_token: str | None = Field(default=None, max_length=1024)
-
-    @model_validator(mode="after")
-    def bounded(self):
-        if self.time_max <= self.time_min or self.time_max - self.time_min > timedelta(days=90):
-            raise ValueError("Choose a date range of at most 90 days")
-        return self
-
-
-class GmailPreview(StrictModel):
-    message_id: str = Field(min_length=1, max_length=256, pattern=r"^[a-zA-Z0-9_-]+$")
-
-
-class GmailMessagePreview(EmailContext, GmailPreview):
-    pass
-
-
-class GmailImport(EmailContext):
-    preview_token: str = Field(min_length=32, max_length=16000)
-    audience: Literal["shared_crm_readers"]
-
-
-class GmailConversationPreview(EmailContext):
-    message_id: str = Field(min_length=1, max_length=256, pattern=r"^[a-zA-Z0-9_-]+$")
-    offset: int = Field(default=0, ge=0, le=1000, strict=True)
-
-
-class GmailConversationImport(EmailContext):
-    review_token: str = Field(min_length=32, max_length=24000)
-    message_ids: list[str] = Field(min_length=1, max_length=25)
-    audience: Literal["shared_crm_readers"]
-
-    @field_validator("message_ids")
-    @classmethod
-    def unique_ids(cls, value):
-        if len(set(value)) != len(value):
-            raise ValueError("Select each message once")
-        for identifier in value:
-            GmailPreview(message_id=identifier)
-        return value
-
-
-class SyncChoice(StrictModel):
-    expected_version: int = Field(ge=1, strict=True)
-    enabled: StrictBool
 
 
 class FollowUp(StrictModel):

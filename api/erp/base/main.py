@@ -10,6 +10,7 @@ from pydantic import Field, create_model
 from sqlalchemy import select
 
 from mainsequence.server.fastapi import install_request_identity
+from api.erp.collections import PageIndex, PageSize, SearchText
 from src.erp.base.metatables import RESOURCES, AuditEvent
 from src.erp.base.schemas import INPUTS, AllocationInput, RoundInput, VersionInput
 from src.erp.base.service import BaseError, Service
@@ -75,20 +76,20 @@ def discovery(resource):
     }
 
 
-def create_app(*, enabled=True, local=False):
+def service_for(app: FastAPI, *, local: bool) -> Service:
+    actor, capabilities = actor_and_capabilities(local=local)
+    store = app.state.base_store
+    return Service(store, actor, capabilities, consumers=identity_consumers(store))
+
+
+def create_app(*, enabled=True, local=False, install_identity=True):
     modules = resolve_modules(["base"] if enabled else [])
     app = FastAPI(title="ERP Base API", version="0.1.0")
     app.state.base_store = Store(local_only=local)
     app.state.base_local = local
 
     def service():
-        actor, capabilities = actor_and_capabilities(local=local)
-        return Service(
-            app.state.base_store,
-            actor,
-            capabilities,
-            consumers=identity_consumers(app.state.base_store),
-        )
+        return service_for(app, local=local)
 
     @app.exception_handler(BaseError)
     async def domain_error(_request, error):
@@ -165,9 +166,9 @@ def create_app(*, enabled=True, local=False):
             )
 
             def list_records(
-                page_index: int = Query(0, ge=0, le=100000),
-                page_size: int = Query(25, ge=1, le=100),
-                search: str = Query("", max_length=200),
+                page_index: PageIndex = 0,
+                page_size: PageSize = 25,
+                search: SearchText = "",
                 archived: bool = False,
                 kind: str | None = None,
             ):
@@ -267,7 +268,8 @@ def create_app(*, enabled=True, local=False):
                 )
             }
 
-    install_request_identity(app)
+    if install_identity:
+        install_request_identity(app)
     return app
 
 

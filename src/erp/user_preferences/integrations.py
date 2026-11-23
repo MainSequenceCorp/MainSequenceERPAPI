@@ -1,0 +1,129 @@
+"""ERP-owned connector workflow definitions and Settings projections."""
+
+from dataclasses import dataclass
+from importlib.resources import files
+
+import yaml
+from uuid import UUID
+
+from src.erp.modules import REQUIRED_MODULES, module_closure
+
+from .errors import UserPreferencesError
+from .schemas import WorkflowSettings
+
+LEGACY = yaml.safe_load(files("config.erp").joinpath("connector-compatibility.yaml").read_text(encoding="utf-8"))
+CRM_IMPORT_PERMISSIONS = frozenset({"crm.read", "crm.transfer.import"})
+LOCAL_TOKEN_HEADER = "X-ERP-Connector-Local-Token"
+
+
+@dataclass(frozen=True)
+class Workflow:
+    key: str
+    module: str
+    title: str
+    capability: str
+    manifest_capabilities: tuple[str, ...]
+    permissions: frozenset[str]
+    contract: str = "erp.connector@v1"
+
+    def binding_key(self, connector_key):
+        aliases = LEGACY.get(connector_key, {}).get("workflows", {})
+        return aliases.get(self.key, f"{connector_key}.{self.key}")
+
+
+WORKFLOWS = {
+    workflow.key: workflow for workflow in (
+        Workflow(
+            "finance.bank-reconciliation", "finance", "Bank reconciliation", "banking.transactions",
+            ("banking.transactions",), frozenset({"finance.read"}),
+        ),
+        Workflow(
+            "crm.contacts-import", "crm", "Contacts import", "people.contacts",
+            ("people.contacts",), CRM_IMPORT_PERMISSIONS,
+        ),
+        Workflow(
+            "crm.calendar-import", "crm", "Calendar import", "calendar.events",
+            ("calendar.events",), CRM_IMPORT_PERMISSIONS,
+        ),
+        Workflow(
+            "crm.gmail-review-and-sync", "crm", "Email intake", "gmail.mail",
+            ("gmail.correspondents", "gmail.messages"), CRM_IMPORT_PERMISSIONS,
+        ),
+    )
+}
+def provenance_adapter(connector_key):
+    return LEGACY.get(connector_key, {}).get("adapter", connector_key)
+
+
+class Binding(WorkflowSettings):
+    frontend_release_uid: UUID | None = None
+    frontend_origin: str | None = None
+    key: str
+    connector_key: str
+    workflow_key: str
+    release_uid: UUID
+    workload_uid: UUID | None
+    installation_uid: UUID
+    generation: int
+
+    @property
+    def workflow(self):
+        return WORKFLOWS[self.workflow_key]
+
+    @property
+    def title(self):
+        return self.workflow.title
+
+
+def known_binding(bindings, key):
+    binding = bindings.get(key)
+    if binding is None:
+        raise UserPreferencesError(404, "integration_not_found", "Unknown ERP integration")
+    return binding
+
+
+def integration_provisioned(binding, provisioned):
+    return module_closure((binding.workflow.module,)) <= provisioned
+
+
+def integration_overview(policy, bindings, provisioned, *, may_use, can_manage):
+    active_modules = frozenset(policy["active_module_keys"]) | REQUIRED_MODULES
+    active_integrations = frozenset(policy["active_integration_keys"])
+    return {
+        "policy_version": policy["version"],
+        "registry_revision": policy["connector_registry_revision"],
+        "can_manage": can_manage,
+        "integrations": [
+            {
+                "key": binding.key,
+                "title": binding.title,
+                "connector_key": binding.connector_key,
+                "workflow_key": binding.workflow_key,
+                "module_key": binding.workflow.module,
+                "capability": binding.workflow.capability,
+                "provisioned": integration_provisioned(binding, provisioned),
+                "active": binding.key in active_integrations,
+                "admin_only": binding.admin_only,
+                "placement": binding.placement,
+                "binding_generation": binding.generation,
+                "can_access": (
+                    (not binding.admin_only or can_manage)
+                    and binding.key in active_integrations
+                    and module_closure((binding.workflow.module,)) <= active_modules & provisioned
+                    and may_use(binding.workflow)
+                ),
+                "frontend": (
+                    {"release_uid": binding.frontend_release_uid, "origin": binding.frontend_origin}
+                    if binding.frontend_release_uid and (
+                        can_manage or (
+                            not binding.admin_only
+                            and module_closure((binding.workflow.module,)) <= active_modules & provisioned
+                            and may_use(binding.workflow)
+                        )
+                    ) else None
+                ),
+                "connector_release_uid": binding.release_uid,
+            }
+            for binding in bindings.values()
+        ],
+    }

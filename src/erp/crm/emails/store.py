@@ -3,8 +3,10 @@
 import json
 import uuid
 
+from src.erp.collections import page_result
 from src.erp.crm.repositories.errors import ResourceConflict, ResourceNotFound
 from src.erp.crm.repositories.gateway import GovernedGateway
+from src.erp.module_access import admission
 
 from .models import EmailQuery
 
@@ -12,10 +14,27 @@ THREAD = "mainsequence_crm__email_thread"
 MESSAGE = "mainsequence_crm__email_message"
 CONTACT = "mainsequence_crm__contact"
 INTERACTION = "mainsequence_crm__interaction"
-GRANT = "mainsequence_crm__google_oauth_connection"
+GRANT = "mainsequence_crm__connector_grant_fence"
 AUDIT = "mainsequence_crm__activity_event"
 LEAD = "mainsequence_crm__solution_selling_lead"
 LEAD_LINK = "mainsequence_crm__email_lead_link"
+
+
+def grant_coordinates(grant, scope=None):
+    from src.erp.crm.intake.connector_intake import fence_uid
+
+    scope = scope or admission.get().scope
+    return scope, fence_uid(scope, grant.installation_uid, grant.connection_uid, grant.binding)
+
+
+def grant_condition(grant, params, *, lock, scope=None):
+    scope, uid = grant_coordinates(grant, scope)
+    params.update(grant_uid=str(uid), grant_generation=grant.generation,
+                  grant_key=grant.account_key, grant_scope=str(scope), grant_binding=grant.binding)
+    return (f'EXISTS (SELECT 1 FROM "{GRANT}" g WHERE g.uid=%(grant_uid)s::uuid '
+            "AND g.actor_uid=%(actor)s::uuid AND g.account_key=%(grant_key)s "
+            "AND g.generation=%(grant_generation)s AND g.scope_uid=%(grant_scope)s::uuid "
+            "AND g.binding=%(grant_binding)s AND g.state='open'" + (" FOR SHARE)" if lock else ")"))
 
 
 class EmailStore(GovernedGateway):
@@ -23,6 +42,11 @@ class EmailStore(GovernedGateway):
         result = self._operation(operation="insert" if mutation else "select", sql=sql,
                                  parameters=parameters or {}, parameter_types=types or {}, max_rows=max_rows)
         return result["rows"]
+
+    def context_rows(self, table_name, uid):
+        if table_name not in {LEAD, INTERACTION}:
+            raise ValueError("Unknown email context")
+        return self.query(f'SELECT * FROM "{table_name}" WHERE uid=%(uid)s::uuid', {"uid": str(uid)})
 
     def thread(self, uid):
         rows = self.query(f'SELECT * FROM "{THREAD}" WHERE uid=%(uid)s::uuid', {"uid": str(uid)})
@@ -73,17 +97,19 @@ class EmailStore(GovernedGateway):
         field = query.ordering.removeprefix("-")
         direction = "DESC" if query.ordering.startswith("-") else "ASC"
         projection = "e.uid, e.version, e.thread_uid, e.sender, e.subject, e.sent_at, e.source, e.body_state, e.original_url, e.created_by_uid, t.actor_uid AS mailbox_owner_uid, t.sync_enabled, t.contact_uid, t.interaction_uid, i.company_uid, i.deal_uid"
-        rows = self.query(f'WITH filtered AS (SELECT {projection} FROM "{MESSAGE}" e '
+        result = self._collection_operation(f'WITH filtered AS (SELECT {projection} FROM "{MESSAGE}" e '
                           f'JOIN "{THREAD}" t ON t.uid=e.thread_uid JOIN "{INTERACTION}" i ON i.uid=t.interaction_uid '
                           f'WHERE {" AND ".join(clauses)}), paged AS (SELECT * FROM filtered '
                           f'ORDER BY "{field}" {direction} NULLS LAST, uid LIMIT %(limit)s OFFSET %(offset)s) '
                           f'SELECT COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY p."{field}" {direction} NULLS LAST, p.uid) FROM paged p), \'[]\'::jsonb) AS items, '
-                          '(SELECT count(*) FROM filtered) AS total_items', params, max_rows=1)
-        row = rows[0]
-        total = int(row["total_items"])
-        return {"items": self._json(row["items"], expected=list, label="emails"), "pageInfo": {
-            "pageIndex": query.page_index, "pageSize": query.page_size, "totalItems": total,
-            "hasNextPage": (query.page_index + 1) * query.page_size < total, "hasPreviousPage": query.page_index > 0}}
+                          '(SELECT count(*) FROM filtered) AS total_items', params, {})
+        row = result["rows"][0]
+        return page_result(
+            self._json(row["items"], expected=list, label="emails"),
+            int(row["total_items"]),
+            query.page_index,
+            query.page_size,
+        )
 
     def persist(self, actor, context, messages, *, source_key, source, provider_thread_id=None,
                 thread=None, grant=None, selected_only=False):
@@ -106,12 +132,13 @@ class EmailStore(GovernedGateway):
         for name, table in (("company", "mainsequence_crm__company"), ("deal", "mainsequence_crm__deal")):
             if context.get(name + "_uid"):
                 relation = ' AND p.company_uid=%(company)s::uuid' if name == "deal" else ""
-                guard += f' AND EXISTS (SELECT 1 FROM "{table}" p WHERE p.uid=%({name})s::uuid AND p.archived_at IS NULL{relation} FOR SHARE)'
-        if grant:
-            params.update(grant_uid=str(grant["uid"]), grant_version=grant["version"], google_sub=grant["google_sub"])
-            guard += (f' AND EXISTS (SELECT 1 FROM "{GRANT}" g WHERE g.uid=%(grant_uid)s::uuid '
-                      "AND g.actor_uid=%(actor)s::uuid AND g.google_sub=%(google_sub)s AND g.version=%(grant_version)s "
-                      "AND g.status='connected' AND g.granted_scopes @> '[\"https://www.googleapis.com/auth/gmail.readonly\"]'::jsonb FOR SHARE)")
+                params[name + "_version"] = context[name + "_version"]
+                guard += (f' AND EXISTS (SELECT 1 FROM "{table}" p WHERE p.uid=%({name})s::uuid '
+                          f'AND p.version=%({name}_version)s AND p.archived_at IS NULL{relation} FOR SHARE)')
+        if source == "gmail":
+            if grant is None or grant.account_key != source_key:
+                raise ResourceConflict("The Gmail connection does not own this history")
+            guard += " AND " + grant_condition(grant, params, lock=True)
         if thread:
             params["interaction"] = str(thread["interaction_uid"])
             params["parent_version"] = context.get("interaction_version")
@@ -173,9 +200,9 @@ class EmailStore(GovernedGateway):
                   "event": str(uuid.uuid4()), "command": str(uuid.uuid4())}
         guard = ""
         if enabled:
-            params.update(grant_uid=str(grant["uid"]), google_sub=grant["google_sub"], grant_version=grant["version"])
-            guard = (f' AND EXISTS (SELECT 1 FROM "{GRANT}" g WHERE g.uid=%(grant_uid)s::uuid AND g.actor_uid=%(actor)s::uuid '
-                     "AND g.google_sub=%(google_sub)s AND g.version=%(grant_version)s AND g.status='connected')")
+            if grant is None or grant.account_key != thread["source_key"]:
+                raise ResourceConflict("The Gmail connection does not own this thread")
+            guard = " AND " + grant_condition(grant, params, lock=True)
         sql = (f'WITH changed AS (UPDATE "{THREAD}" SET sync_enabled=%(enabled)s, '
                "sync_after_ms=CASE WHEN %(enabled)s AND NOT sync_enabled THEN (extract(epoch FROM NOW()) * 1000)::bigint ELSE sync_after_ms END, "
                "version=version+1, updated_at=NOW(), updated_by_uid=%(actor)s::uuid "
@@ -192,15 +219,20 @@ class EmailStore(GovernedGateway):
         return self.query(f'SELECT * FROM "{THREAD}" WHERE actor_uid=%(actor)s::uuid AND sync_enabled AND archived_at IS NULL '
                           'ORDER BY last_synced_at NULLS FIRST, uid LIMIT 5', {"actor": str(actor)})
 
-    def validate_selection(self, actor, thread, grant):
-        rows = self.query(f'SELECT t.uid FROM "{THREAD}" t JOIN "{GRANT}" g ON g.uid=%(grant)s::uuid '
-                          "WHERE t.uid=%(thread)s::uuid AND t.actor_uid=%(actor)s::uuid AND t.version=%(version)s "
-                          "AND t.sync_enabled AND t.archived_at IS NULL AND g.actor_uid=%(actor)s::uuid "
-                          "AND g.version=%(grant_version)s AND g.status='connected' "
-                          "AND g.granted_scopes @> '[\"https://www.googleapis.com/auth/gmail.readonly\"]'::jsonb",
-                          {"grant": str(grant["uid"]), "thread": str(thread["uid"]), "actor": str(actor),
-                           "version": thread["version"], "grant_version": grant["version"]})
-        if not rows:
+    def validate_selection(self, actor, thread, grant, *, scope=None):
+        params = {
+            "thread": str(thread["uid"]), "actor": str(actor), "version": thread["version"],
+            "thread_id": thread["provider_thread_id"], "cutoff": thread["sync_after_ms"],
+            "account": thread["source_key"],
+        }
+        if grant.account_key != thread["source_key"] or not self.query(
+            f'SELECT t.uid FROM "{THREAD}" t WHERE t.uid=%(thread)s::uuid '
+            'AND t.actor_uid=%(actor)s::uuid AND t.version=%(version)s AND t.sync_enabled '
+            'AND t.archived_at IS NULL AND t.provider_thread_id=%(thread_id)s '
+            'AND t.sync_after_ms=%(cutoff)s AND t.source_key=%(account)s AND '
+            + grant_condition(grant, params, lock=False, scope=scope),
+            params,
+        ):
             raise ResourceConflict("Selected thread or Google connection changed")
 
     def known_message_ids(self, thread_uid):

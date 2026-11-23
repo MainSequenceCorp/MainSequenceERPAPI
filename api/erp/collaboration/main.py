@@ -8,6 +8,7 @@ from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 
 from mainsequence.server.fastapi import install_request_identity
+from api.erp.collections import PageIndex, PageSize, SearchText
 from src.erp.collaboration.dependencies import Dependencies
 from src.erp.collaboration.errors import CollaborationError
 from src.erp.collaboration.schemas import (
@@ -20,6 +21,8 @@ from src.erp.collaboration.schemas import (
 )
 from src.erp.collaboration.service import Service
 from src.erp.collaboration.store import Store
+from src.erp.module_access import module_available
+from src.erp.module_access.http import install_module_admission
 from src.erp.modules import resolve_modules
 
 from .identity import actor_and_capabilities, actor_name
@@ -75,7 +78,7 @@ def discovery():
     }
 
 
-def create_app(*, enabled=True, local=False):
+def create_app(*, enabled=True, local=False, install_identity=True):
     resolve_modules(["collaboration"] if enabled else [])
     app = FastAPI(title="Collaboration API", version="0.1.0")
     app.state.collaboration_store = Store(local_only=local)
@@ -137,14 +140,14 @@ def create_app(*, enabled=True, local=False):
                 "data_source_uid": svc.store.data_source_uid,
                 "capabilities": sorted(svc.capabilities),
                 "actor_uid": str(svc.actor_uid),
-                "projects_enabled": svc.dependencies.projects_factory is not None,
+                "projects_enabled": module_available("projects") and svc.dependencies.projects_factory is not None,
             }
 
         @app.get(PREFIX + "/references/projects/")
         def projects(
-            page_index: int = Query(0, ge=0, le=100000),
-            page_size: int = Query(25, ge=1, le=100),
-            search: str = Query("", max_length=200),
+            page_index: PageIndex = 0,
+            page_size: PageSize = 25,
+            search: SearchText = "",
         ):
             svc = service()
             svc.require("collaboration.read")
@@ -159,9 +162,9 @@ def create_app(*, enabled=True, local=False):
 
         @app.get(PREFIX + "/discussions/")
         def collection(
-            page_index: int = Query(0, ge=0, le=100000),
-            page_size: int = Query(25, ge=1, le=100),
-            search: str = Query("", max_length=200),
+            page_index: PageIndex = 0,
+            page_size: PageSize = 25,
+            search: SearchText = "",
             state: str | None = Query(None, max_length=32),
             project_uid: UUID | None = None,
         ):
@@ -194,8 +197,8 @@ def create_app(*, enabled=True, local=False):
         @app.get(PREFIX + "/discussions/{uid}/messages/")
         def messages(
             uid: UUID,
-            page_index: int = Query(0, ge=0, le=100000),
-            page_size: int = Query(25, ge=1, le=100),
+            page_index: PageIndex = 0,
+            page_size: PageSize = 25,
         ):
             return service().messages(uid, page_index=page_index, page_size=page_size)
 
@@ -218,20 +221,22 @@ def create_app(*, enabled=True, local=False):
         @app.get(PREFIX + "/messages/{uid}/revisions/")
         def revisions(
             uid: UUID,
-            page_index: int = Query(0, ge=0, le=100000),
-            page_size: int = Query(25, ge=1, le=100),
+            page_index: PageIndex = 0,
+            page_size: PageSize = 25,
         ):
             return service().revisions(uid, page_index=page_index, page_size=page_size)
 
         @app.get(PREFIX + "/discussions/{uid}/audit/")
         def audit(
             uid: UUID,
-            page_index: int = Query(0, ge=0, le=100000),
-            page_size: int = Query(25, ge=1, le=100),
+            page_index: PageIndex = 0,
+            page_size: PageSize = 25,
         ):
             return service().history(uid, page_index=page_index, page_size=page_size)
 
-    install_request_identity(app)
+    install_module_admission(app, "collaboration")
+    if install_identity:
+        install_request_identity(app)
     return app
 
 

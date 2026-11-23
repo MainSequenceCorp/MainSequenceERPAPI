@@ -104,10 +104,11 @@ API release identity. It was deployed on 2026-10-11 and the frontend binds the
 new release; Google OAuth registration for it remains unverified. See the
 [verification evidence](../../docs/crm/delivery/verification.md).
 
-The CRM uses MCP Python SDK 2.3.0's `MCPServer` and publishes
-`.tau/skills/crm/`, the deployed assistant's own skills, directly through the Main Sequence SDK's
-`skills_extension`. Its seven skills and ten files are available on the same
-authenticated `/mcp` endpoint as the typed business tools. See
-[MCP skill publication](../../docs/crm/api/mcp.md#sdk-skill-publication).
+The locally verified ERP MCP server publishes `.tau/skills/` through the Main
+Sequence SDK. CRM skills are grouped under `crm/` within the published pack.
+The shared `/mcp` endpoint admits CRM and each pilot module independently.
+See [MCP skill publication](../../docs/crm/api/mcp.md#sdk-skill-publication) and
+the [ERP MCP verification record](../architecture/verification/erp-mcp-phase-0-and-1.md)
+for the catalogue baseline and hosted cutover gate.
 
 See the [implemented domain layout](architecture/layout.md) and its file move inventory.

@@ -1,5 +1,6 @@
 """Real local MetaTables integration: no mocked persistence or identity."""
 
+import os
 from uuid import UUID
 
 import pytest
@@ -431,80 +432,165 @@ def test_base_http_projects_and_preserves_unstructured_directory_names(context, 
     assert crm.reads.detail("contacts", person["uid"])["first_name"] == "Changed full name"
 
 
-def test_google_storage_entrypoint_creates_base_identity_and_provenance_atomically(
-    context, monkeypatch
-):
-    from datetime import datetime, timezone
+@pytest.fixture
+def contacts_pilot_context(request):
+    from pathlib import Path
+
+    from metatables import get_runtime_status
+
+    storage_dir = os.environ.get("METATABLES_LOCAL_STORAGE_DIR")
+    assert storage_dir, "The Contacts pilot requires a private local MetaTables runtime"
+    expected_file = Path(storage_dir).resolve() / "metatables.sqlite"
+    assert expected_file != Path.home() / ".local/share/metatables/metatables.sqlite"
+    configure_local_client()
+    source = str(require_local_runtime())
+    bootstrap = get_runtime_status()["bootstrap"]
+    assert Path(bootstrap["candidate"]["configuration"]["path"]).resolve() == expected_file
+    assert str(bootstrap["selected_source_uid"]) == source
+    return request.getfixturevalue("context")
+
+
+@pytest.mark.skipif(
+    not os.environ.get("CRM_CONTACTS_FIXTURE_PROJECT"),
+    reason="Run Contacts fence verification with the private MetaTables pilot",
+)
+def test_connector_fence_orders_disconnect_and_contact_writes(contacts_pilot_context, monkeypatch):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
     from uuid import uuid4
 
     from sqlalchemy import insert
 
     from src.erp.crm.base_adoption.resources import common, typed_values
-    from src.erp.crm.google_workspace.store import GoogleStore
-
-    store, crm, base, actor, create = context
-    monkeypatch.setenv("CRM_BASE_ADOPTION", "1")
-    source, connection = uuid4(), uuid4()
-    source_table, oauth = table("source_connection"), table("google_oauth_connection")
-    # This is storage fixture data; it contains no credential and performs no Google request.
-    now = datetime.now(timezone.utc)
-    store.write(
-        [
-            insert(source_table).values(
-                **typed_values(source_table, common(source, UUID(str(actor)))),
-                name="Local import fixture",
-                adapter_id="google_workspace",
-                source_account_key=str(source),
-                configuration={},
-            ),
-            insert(oauth).values(
-                uid=connection,
-                actor_uid=UUID(str(actor)),
-                source_connection_uid=source,
-                google_sub=str(source),
-                display_email="fixture@example.com",
-                granted_scopes=[],
-                refresh_ciphertext=None,
-                status="connected",
-                version=1,
-                created_at=now,
-                updated_at=now,
-            ),
-        ]
+    from src.erp.crm.intake.connector import (
+        CommitContact,
+        FenceTransition,
+        RedeemedContact,
+        ResolveContacts,
     )
+    from src.erp.crm.intake.connector_intake import ContactsIntake, transition_fence
+
+    BINDING = "crm.google-contacts"
+
+    store, crm, base, actor, create = contacts_pilot_context
+    actor = UUID(str(actor))
+    monkeypatch.setenv("CRM_BASE_ADOPTION", "1")
+    scope, installation, connection = uuid4(), uuid4(), uuid4()
+    fence = FenceTransition(
+        binding=BINDING, installation_uid=installation, connection_uid=connection,
+        actor_uid=actor, account_key="c" * 64, generation=1, action="close",
+    )
+    item = RedeemedContact.model_validate({
+        "adapter_id": "google-workspace-v1", "installation_uid": str(installation),
+        "connection_uid": str(connection), "generation": 2, "account_key": "c" * 64,
+        "external_id": "people:fenced-contact", "email": "fence.example@example.com",
+        "payload_hash": "b" * 64,
+        "candidate": {
+            "external_id": "people:fenced-contact",
+            "first_name": "Reviewed fenced Contact",
+            "email": "fence.example@example.com",
+            "emails": ["fence.example@example.com"],
+        },
+    })
+    binding = SimpleNamespace(installation_uid=installation, registration=SimpleNamespace(connector_key="google-workspace"), redeem_as=lambda *_, **kw: item)
+    intake = ContactsIntake(binding, scope, registry=store.registry, workflow=BINDING)
+    command = CommitContact(binding=BINDING, claim_token="x" * 40, action="create")
+    source_uid = uuid4()
+    source = table("source_connection")
+    identity = table("source_identity")
+    second_open = fence.model_copy(update={"action": "open", "generation": 2})
+    first_closed = {"generation": 1, "state": "closed"}
     try:
-        gateway = GoogleStore(store.registry)
-        uid = gateway.import_candidate(
-            actor_uid=actor,
-            source_connection_uid=source,
-            entity_type="contact",
-            external_id="people/fixture",
-            payload_hash="a" * 64,
-            action="create",
-            target_uid=None,
-            expected_version=None,
-            values={
-                "first_name": "Imported fixture",
-                "emails": [{"email": "imported@example.com", "type": "work"}],
-            },
+        assert transition_fence(intake.store, scope, fence) == first_closed
+        assert transition_fence(
+            intake.store, scope, fence.model_copy(update={"action": "open"})
+        ) == first_closed
+        assert transition_fence(
+            intake.store, scope, second_open
+        ) == {"generation": 2, "state": "open"}
+        assert transition_fence(intake.store, scope, fence) == first_closed
+        possible = create(
+            "contacts",
+            {"first_name": "Possible CRM match", "emails": [
+                {"email": "fence.example@example.com", "type": "other"}
+            ]},
         )
-        create.owned.append(("contacts", UUID(str(uid))))
-        assert base.get("parties", uid)["emails"] == ["imported@example.com"]
-        assert crm.reads.detail("contacts", uid)["first_name"] == "Imported fixture"
-        rows = store.read(
-            select(table("source_identity")).where(table("source_identity").c.target_uid == uid)
-        )
-        assert len(rows) == 1 and rows[0]["external_id"] == "people/fixture"
-    finally:
-        store.write(
-            [
-                delete(table("source_identity")).where(
-                    table("source_identity").c.source_connection_uid == source
+        resolved = intake.resolve(actor, ResolveContacts(
+            binding=BINDING, claim_tokens=[command.claim_token]
+        ))["items"][0]
+        assert [match["uid"] for match in resolved["matched_contacts"]] == [possible["uid"]]
+        assert resolved["existing_target_archived"] is False
+
+        archived = create("contacts", {"first_name": "Historical Google Contact"})
+        archived_uid = UUID(archived["uid"])
+        crm.archive("contacts", actor, archived_uid, archived["version"], True)
+        archived_external_id = "people:people/historical-contact"
+        historical_claim = item.model_copy(update={
+            "external_id": archived_external_id,
+            "candidate": item.candidate.model_copy(update={"external_id": archived_external_id}),
+        })
+        now = datetime.now(UTC)
+        store.write([
+            insert(source).values(
+                **typed_values(source, common(source_uid, actor)),
+                name="Historical Google Workspace", adapter_id="google-workspace-v1",
+                source_account_key=item.account_key, configuration={},
+            ),
+            insert(identity).values(
+                uid=uuid4(), source_connection_uid=source_uid, entity_type="contact",
+                external_id=archived_external_id, target_uid=archived_uid,
+                source_payload_hash=item.payload_hash, last_import_job_uid=uuid4(),
+                created_at=now, updated_at=now,
+            ),
+        ])
+        binding.redeem_as = lambda *_, **kw: historical_claim
+        archived_resolution = intake.resolve(actor, ResolveContacts(
+            binding=BINDING, claim_tokens=[command.claim_token]
+        ))["items"][0]
+        assert archived_resolution["existing_target_uid"] == str(archived_uid)
+        assert archived_resolution["existing_target_archived"] is True
+        assert archived_resolution["matched_contacts"] == []
+        with pytest.raises(ResourceConflict):
+            intake.commit(actor, command)
+
+        binding.redeem_as = lambda *_, **kw: item
+        imported = intake.commit(actor, command)
+        uid = UUID(imported["target_uid"])
+        create.owned.append(("contacts", uid))
+        assert crm.reads.detail("contacts", uid)["first_name"] == "Reviewed fenced Contact"
+        assert base.get("parties", uid)["emails"] == ["fence.example@example.com"]
+        assert len(store.read(select(identity.c.uid).where(identity.c.target_uid == uid))) == 1
+        assert store.read(select(identity.c.source_connection_uid).where(identity.c.target_uid == uid))[0]["source_connection_uid"] == str(source_uid)
+        with pytest.raises(ResourceConflict):
+            intake.commit(actor, command)
+
+        def redeemed_then_disconnected(*_):
+            transition_fence(
+                intake.store, scope, second_open.model_copy(update={"action": "close"})
+            )
+            external_id = "people:never-write-after-close"
+            return item.model_copy(update={
+                "external_id": external_id,
+                "candidate": item.candidate.model_copy(
+                    update={"external_id": external_id, "first_name": "Must not persist"}
                 ),
-                delete(oauth).where(oauth.c.uid == connection),
-                delete(source_table).where(source_table.c.uid == source),
-            ]
-        )
+            })
+
+        binding.redeem = redeemed_then_disconnected
+        with pytest.raises(ResourceConflict):
+            intake.commit(actor, command)
+        assert not store.read(select(identity.c.uid).where(
+            identity.c.external_id == "people:never-write-after-close"
+        ))
+        contact = table("contact")
+        assert not store.read(select(contact.c.uid).where(contact.c.first_name == "Must not persist"))
+    finally:
+        fences = table("connector_grant_fence")
+        store.write([
+            delete(identity).where(identity.c.source_connection_uid == source_uid),
+            delete(source).where(source.c.uid == source_uid),
+            delete(fences).where(fences.c.connection_uid == connection),
+        ])
 
 
 def test_merge_retains_notes_and_structured_interaction_participants(context):

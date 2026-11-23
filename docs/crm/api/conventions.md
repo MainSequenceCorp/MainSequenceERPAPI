@@ -37,10 +37,16 @@ Teams for the effective person with `in_teams(..., max_age_seconds=0)` on every
 operation. Membership lookup failure never falls back to the workload's rights
 or a previously cached answer.
 
-Only the routes the deployment declares as public ingress, and the platform
-gateway admits as such, run without a caller: the Google OAuth callback and
-completion page. Credentials are stripped from those requests, and CRM code
-finds no caller there.
+CRM request identity applies to CRM business routes. GoogleConnector hosts
+the Google callback and verifies the provider response.
+
+In ERP, CRM requests also require CRM to be active in the verified Environment.
+This applies to reads, writes, `/mcp` and Google-backed CRM commands. Inactive
+CRM returns `403` with error code `module_disabled`. Missing or unavailable
+policy returns `503`. A policy change during a write can return `409` with
+`module_policy_changed`. Reload before retrying. Existing CRM operation
+capabilities still apply. The Base identity projection continues to maintain
+previously adopted identities while CRM business endpoints are inactive.
 
 ## Collections and discovery
 
@@ -57,6 +63,11 @@ visible controls and columns; pipelines currently have no discovery route.
 | `ordering` | A published key, optionally prefixed with `-` |
 | `filters` | URL-encoded JSON object of that resource's semantic filters |
 
+Each supplied filter is combined with search and the resource's authorized
+scope before calculating the count or selecting page IDs. A past-end page
+returns an empty `items` list and keeps the exact matching total. Filter
+objects reject repeated keys.
+
 Core resource collections select the requested page of filtered record IDs
 before computing full records and display-only related fields. Only that
 page is returned. `totalItems` is an exact count of all matches using the same
@@ -68,6 +79,10 @@ Deal amounts sort numerically while remaining decimal strings in responses.
 Collection items retain the authored contract normalization, matching detail
 responses for values such as timezone-aware timestamps and fractional seconds.
 Database JSON formatting does not bypass this response boundary.
+The shared ERP collection route checks the Environment activation policy in
+the same governed read as the page. Base-adopting CRM verifies the identity
+reconciliation for the process's catalog binding before serving collections.
+The fresh per-request capability and module activation checks still apply.
 
 Discovery accepts only `search` and `filters`; it rejects pagination and
 ordering. Unknown parameters and filter keys are rejected. UUID filters must

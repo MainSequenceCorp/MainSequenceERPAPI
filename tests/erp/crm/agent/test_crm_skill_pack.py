@@ -24,7 +24,7 @@ def test_every_advertised_tool_has_one_primary_skill(config_file, solution_selli
         name
         for skill, names in ALLOCATION.items()
         if (solution_selling or not skill.startswith("solution-selling/"))
-        and (campaigns or skill != "crm-campaigns")
+        and (campaigns or skill != "crm-outreach-sequences")
         for name in names
     ]
     duplicates = {name for name, count in Counter(allocated).items() if count != 1}
@@ -57,7 +57,7 @@ def test_skill_pack_contains_resolvable_guidance_for_its_tools(config_file):
         for target in re.findall(r"\[[^\]]+\]\(([^)]+)\)", path.read_text()):
             if target.startswith("skill://"):
                 uri = urlparse(target)
-                destination = (PACK / uri.netloc / uri.path.lstrip("/")).resolve()
+                destination = (PACK.parent / uri.netloc / uri.path.lstrip("/")).resolve()
             else:
                 destination = (path.parent / target.split("#", 1)[0]).resolve()
             assert destination.is_relative_to(PACK), (path, target)

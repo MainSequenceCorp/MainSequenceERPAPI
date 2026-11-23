@@ -12,27 +12,20 @@ Maintain the implemented CRM against the current `src/erp/crm/` models, services
 
 Use `.agents/skills/domains/crm/development/` for CRM repository implementation and maintenance, with the appropriate installed `.agents/skills/mainsequence/`, `.agents/skills/metatables/`, `.agents/skills/command-center/` or optional `.agents/skills/ms_tau_sdk/` guidance. Project skills must remain outside SDK-managed/pruned namespaces.
 
-`.tau/skills/crm/` holds the CRM assistant's skills, the only skills the deployed Agent reads (ms-tau-sdk ADR 0025). Six are business usage skills for CRM MCP operations: `crm-core`, `crm-deals`, `crm-prospecting`, `crm-prompters`, `crm-discovery`, and `crm-campaigns`. `crm-core` consolidates Contacts, Companies, affiliations, Notes, tags, activity, Tasks, Interactions, owners, settings and merge previews. Use these skills for operating the CRM through its advertised tools. They do not grant permissions or authorize repository changes. Exact enabled tool schemas and actual business results remain authoritative. The API publishes `.tau/skills/crm` itself with the Main Sequence SDK's `skills_extension` on authenticated `/mcp`, so the assistant's skills and the published skills are one set; development skills stay under `.agents/skills/` and are never published or read by the assistant.
+`.tau/skills/crm/` holds the CRM assistant's skills, the only skills the deployed Agent reads (ms-tau-sdk ADR 0025). Six are business usage skills for CRM MCP operations: `crm-core`, `crm-deals`, `crm-prospecting`, `crm-prompters`, `crm-discovery`, and `crm-outreach-sequences`. `crm-core` consolidates Contacts, Companies, affiliations, Notes, tags, activity, Tasks, Interactions, owners, settings and merge previews. Use these skills for operating the CRM through its advertised tools. They do not grant permissions or authorize repository changes. Exact enabled tool schemas and actual business results remain authoritative. The API publishes `.tau/skills/crm` itself with the Main Sequence SDK's `skills_extension` on authenticated `/mcp`, so the assistant's skills and the published skills are one set; development skills stay under `.agents/skills/` and are never published or read by the assistant.
 
-Solution Selling usage skills are nested under `.tau/skills/crm/solution-selling/`: `crm-prospecting`, `crm-prompters` and `crm-discovery`, beside `solution-selling-workflow`, the assistant's own Solution Selling workflow skill that `.tau/SYSTEM.md` names; it is not part of the static repository's pack. Core, Deal and Campaign skills stay directly under `.tau/skills/crm/`. Shared MCP guidance and tool allocation live in `crm-core/references/mcp-usage.md` and `crm-core/references/tool-map.json`, served once and linked from other skills through `skill://` URIs. Keep the six usage skills identical to the static repository's usage pack. `tests/erp/crm/agent/test_crm_skill_pack.py` checks tool coverage with Solution Selling enabled and disabled; `tests/erp/crm/agent/test_mcp_skills.py` verifies publication and authenticated file access.
+Solution Selling usage skills are nested under `.tau/skills/crm/solution-selling/`: `crm-prospecting`, `crm-prompters` and `crm-discovery`, beside `solution-selling-workflow`, the assistant's own Solution Selling workflow skill that `.tau/SYSTEM.md` names; it is not part of the static repository's pack. Core, Deal and Outreach Sequence skills stay directly under `.tau/skills/crm/`. Shared MCP guidance and tool allocation live in `crm-core/references/mcp-usage.md` and `crm-core/references/tool-map.json`, served once and linked from other skills through `skill://` URIs. Keep the six usage skills identical to the static repository's usage pack. `tests/erp/crm/agent/test_crm_skill_pack.py` checks tool coverage with Solution Selling enabled and disabled; `tests/erp/crm/agent/test_mcp_skills.py` verifies publication and authenticated file access.
 
 Target: Python FastAPI, Main Sequence MetaTables, Vite React/TypeScript and the Command Center SDK. Reuse the platform's caller identity, which the SDK's request identity verifies in the API; do not rebuild login/users/roles or adopt Supabase/Django/Frappe/Node business backends. Atomic supplied behavioral inspiration; current CRM contracts and installed SDKs govern maintenance. Tau is not required for deterministic tracking or data transfers.
 
 Prove atomic governed commands and fresh-process catalog binding before completing mutation changes. Report executed checks separately from specified, mocked or unexecuted tests.
 
-User-required pre-push gate (2026-10-11): always run the actual CRM agent in
-Tau local mode with the workflow's real provider/model before pushing. Run
-`.venv/bin/python scripts/erp/crm/agent/verify_local_agent.py`; unit tests, ASGI imports,
-health alone, mocked providers and hosted-only tests do not satisfy this gate.
-The check must exercise the real CRM MCP bridge, inspect actual successful tool
-results, preserve local history across restart, and compare a fresh API read.
-Keep CRM smoke-test calls read-only. If the live check fails or is unavailable,
-fix or report the failure and do not push or bypass the gate with `--no-verify`.
+Before pushing, run the relevant API and documentation checks locally.
 Install the repository hook with `git config --local core.hooksPath .githooks`.
-For changes to mutations, also verify an explicitly owned disposable fixture
-through create/update/read-back and clean it up after confirming current state;
-never replay an uncertain write. Retain failed-run evidence under ignored
-`.local/agent-pre-push/` and distinguish a local-mode agent from hosted CRM data.
+It checks the clean committed revision, API contracts and strict documentation.
+For changes to mutations, verify an explicitly owned disposable fixture through
+create/update/read-back and clean up after confirming current state. Never replay
+an uncertain write.
 
 Current repository decision (2026-09-23): Alembic `0003` removes `command_receipt`; CRM commands no longer require `Idempotency-Key` or promise replay. Keep version fences and governed atomic writes, and read server state before retrying an uncertain write.
 

@@ -1,18 +1,27 @@
-"""The one deployment workflow migrates the CRM tables before anything rolls out."""
+"""The common workflow reconciles provisioned ERP schemas before deployment."""
 
 from __future__ import annotations
 
 import runpy
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 import yaml
+from jobs.erp.crm.migrate import migration_providers
 
 import metatables
+from src.erp.modules import MODULES, resolve_modules
 
 ROOT = Path(__file__).resolve().parents[4]
 WORKFLOWS = ROOT / ".mainsequence" / "workflows"
-CRM_RELEASE_TAG = {"enabled": True, "tag_regex": r"^v[0-9]+[.][0-9]+[.][0-9]+-crm$"}
+ERP_RELEASE_TAG = {"enabled": True, "tag_regex": r"^v[0-9]+[.][0-9]+[.][0-9]+-erp-api$"}
+SOURCE = str(UUID(int=18249))
+BASE_CRM_PROVIDERS = (
+    "src.erp.base.migrations:migration",
+    "src.erp.crm.migrations:migration",
+    "src.erp.user_preferences.migrations:migration",
+)
 
 
 def _workflow() -> dict:
@@ -30,29 +39,76 @@ def _ancestors(steps: dict, key: str) -> set[str]:
     return seen
 
 
+def _configure_job(monkeypatch, *, source=SOURCE, local_mode=False):
+    monkeypatch.setenv("ERP_USER_PREFERENCES_DATA_SOURCE_UID", SOURCE)
+    monkeypatch.setenv("ERP_USER_PREFERENCES_PROVISIONED_MODULES", "crm,base")
+    monkeypatch.setattr(
+        metatables,
+        "get_runtime_status",
+        lambda: {
+            "local_mode": local_mode,
+            "bootstrap": {"active": True, "status": "ready"},
+            "data_source": {"uid": source},
+        },
+    )
+
+
 @pytest.mark.parametrize("migrated,state", [(False, "already current"), (True, "migrated")])
-def test_migration_job_upgrades_only_the_crm_provider(monkeypatch, capsys, migrated, state):
+def test_migration_job_upgrades_provisioned_modules_and_preferences(monkeypatch, capsys, migrated, state):
+    _configure_job(monkeypatch)
     calls = []
 
     def upgrade_application(provider):
         calls.append(provider)
-        return {"migrated": migrated, "revision": "0009", "data_source_uid": "source-uid"}
+        return {"migrated": migrated, "revision": "0009", "data_source_uid": SOURCE}
 
     monkeypatch.setattr(metatables, "upgrade_application", upgrade_application)
     runpy.run_path(str(ROOT / "jobs" / "erp" / "crm" / "migrate.py"), run_name="__main__")
-    assert calls == ["src.erp.crm.migrations:migration"]
-    assert capsys.readouterr().out == (
-        f"src.erp.crm.migrations:migration: 0009 ({state}; catalog reconciled) on source-uid\n"
+    assert calls == list(BASE_CRM_PROVIDERS)
+    assert capsys.readouterr().out.splitlines() == [
+        f"{provider}: 0009 ({state}; catalog reconciled) on {SOURCE}"
+        for provider in BASE_CRM_PROVIDERS
+    ]
+
+
+def test_migration_job_orders_all_modules_by_prerequisites():
+    providers = migration_providers(MODULES)
+    assert set(providers) == {
+        *(module.migration_provider for module in MODULES.values()),
+        "src.erp.user_preferences.migrations:migration",
+    }
+    assert len(providers) == len(MODULES) + 1
+    for module in resolve_modules(MODULES):
+        for dependency in module.prerequisites:
+            assert providers.index(MODULES[dependency].migration_provider) < providers.index(
+                module.migration_provider
+            )
+
+
+@pytest.mark.parametrize("source,local_mode", [(str(UUID(int=1)), False), (SOURCE, True)])
+def test_migration_job_blocks_unexpected_runtime_before_writes(monkeypatch, source, local_mode):
+    _configure_job(monkeypatch, source=source, local_mode=local_mode)
+    monkeypatch.setattr(
+        metatables,
+        "upgrade_application",
+        lambda _provider: pytest.fail("Unexpected migration against an unverified runtime"),
     )
+    with pytest.raises(RuntimeError, match="configured hosted DataSource"):
+        runpy.run_path(str(ROOT / "jobs" / "erp" / "crm" / "migrate.py"), run_name="__main__")
 
 
 def test_migration_job_propagates_finalization_failure(monkeypatch, capsys):
+    _configure_job(monkeypatch)
+    calls = []
+
     def upgrade_application(provider):
+        calls.append(provider)
         raise RuntimeError("physical_table_missing")
 
     monkeypatch.setattr(metatables, "upgrade_application", upgrade_application)
     with pytest.raises(RuntimeError, match="physical_table_missing"):
         runpy.run_path(str(ROOT / "jobs" / "erp" / "crm" / "migrate.py"), run_name="__main__")
+    assert calls == [BASE_CRM_PROVIDERS[0]]
     assert capsys.readouterr().out == ""
 
 
@@ -63,6 +119,7 @@ def test_the_repository_has_one_workflow_file():
 def test_api_and_assistant_deploy_only_after_the_migration_job():
     workflow = _workflow()
     assert workflow["api_version"] == "3.0.0"
+    assert workflow["name"] == "crm-api"
     resources = {item["key"]: item for item in workflow["resources"]}
     assert {key: item["kind"] for key, item in resources.items()} == {
         "crm": "fastapi",
@@ -70,10 +127,11 @@ def test_api_and_assistant_deploy_only_after_the_migration_job():
         "crm-assistant": "harness_agent",
     }
     job = resources["migrate-crm"]["spec"]
+    assert job["execution_path"] == "jobs/erp/crm/migrate.py"
     assert (ROOT / job["execution_path"]).is_file()
     # Every connected step must be admitted by the same promotion policy.
     for item in resources.values():
-        assert item["spec"]["automatic_redeployment"] == CRM_RELEASE_TAG
+        assert item["spec"]["automatic_redeployment"] == ERP_RELEASE_TAG
     assert resources["migrate-crm"]["access"] == {
         "branches": [{"repository": "MetaTables", "policy": "reader"}]
     }
@@ -84,6 +142,8 @@ def test_api_and_assistant_deploy_only_after_the_migration_job():
         "resources": [{"key": "crm-assistant", "policy": "user"}],
     }
     assert resources["crm"]["spec"]["mcp_enabled"] is True
+    assert resources["crm"]["spec"]["source_path"] == "api/erp/main.py"
+    assert (ROOT / resources["crm"]["spec"]["source_path"]).is_file()
     assert resources["crm-assistant"]["acts_for_requester"] is True
     assert resources["crm-assistant"]["access"] == {
         "resources": [{"key": "crm", "policy": "user"}]
@@ -152,7 +212,7 @@ def test_the_assistant_kept_its_declaration_when_it_moved_into_this_file():
             "tools": [{"application": "crm", "pose": "outreach"}],
         },
         "automatic_deployment": True,
-        "automatic_redeployment": CRM_RELEASE_TAG,
+        "automatic_redeployment": ERP_RELEASE_TAG,
         "revision_retention_count": 3,
         "env_vars": [
             {"name": "TAU_EXCLUDE_BASE_TOOLS", "value": "true"},

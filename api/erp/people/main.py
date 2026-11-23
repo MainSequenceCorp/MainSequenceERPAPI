@@ -8,11 +8,14 @@ from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
+from api.erp.collections import PageIndex, PageSize, SearchText, collection_get
 from api.erp.base.identity import actor_and_capabilities as base_identity
 from mainsequence.server.fastapi import install_request_identity
 from src.erp.base.service import BaseError
 from src.erp.base.service import Service as BaseService
 from src.erp.base.store import Store as BaseStore
+from src.erp.module_access import module_available
+from src.erp.module_access.http import install_module_admission
 from src.erp.modules import resolve_modules
 from src.erp.people.dependencies import Dependencies
 from src.erp.people.errors import PeopleError
@@ -89,7 +92,7 @@ def discovery(resource):
     }
 
 
-def create_app(*, enabled=True, local=False):
+def create_app(*, enabled=True, local=False, install_identity=True):
     resolve_modules(["base", "people"] if enabled else [])
     app = FastAPI(title="People API", version="0.1.0")
     app.state.people_store = Store(local_only=local)
@@ -153,15 +156,15 @@ def create_app(*, enabled=True, local=False):
                 "dependencies": svc.dependencies.ready(),
                 "capabilities": sorted(svc.capabilities),
                 "actor_uid": str(svc.actor_uid),
-                "projects_enabled": svc.dependencies.projects_factory is not None,
+                "projects_enabled": module_available("projects") and svc.dependencies.projects_factory is not None,
             }
 
         @app.get(PREFIX + "/references/{resource}/")
         def references(
             resource: str,
-            page_index: int = Query(0, ge=0, le=100000),
-            page_size: int = Query(25, ge=1, le=100),
-            search: str = Query("", max_length=200),
+            page_index: PageIndex = 0,
+            page_size: PageSize = 25,
+            search: SearchText = "",
             operating_company_uid: UUID | None = None,
         ):
             svc = service()
@@ -254,8 +257,8 @@ def create_app(*, enabled=True, local=False):
         def audit(
             resource: str,
             uid: UUID,
-            page_index: int = Query(0, ge=0, le=100000),
-            page_size: int = Query(25, ge=1, le=100),
+            page_index: PageIndex = 0,
+            page_size: PageSize = 25,
         ):
             svc = service()
             svc.row(resource, uid)
@@ -284,12 +287,12 @@ def create_app(*, enabled=True, local=False):
         def detail(resource: str, uid: UUID):
             return service().get(resource, uid)
 
-        @app.get(PREFIX + "/{resource}/")
+        @collection_get(app, PREFIX + "/{resource}/")
         def collection(
             resource: str,
-            page_index: int = Query(0, ge=0, le=100000),
-            page_size: int = Query(25, ge=1, le=100),
-            search: str = Query("", max_length=200),
+            page_index: PageIndex = 0,
+            page_size: PageSize = 25,
+            search: SearchText = "",
             state: str | None = Query(None, max_length=32),
             employee_uid: UUID | None = None,
             operating_company_uid: UUID | None = None,
@@ -304,7 +307,9 @@ def create_app(*, enabled=True, local=False):
                 operating_company_uid=operating_company_uid,
             )
 
-    install_request_identity(app)
+    install_module_admission(app, "people")
+    if install_identity:
+        install_request_identity(app)
     return app
 
 

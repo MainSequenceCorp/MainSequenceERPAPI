@@ -36,7 +36,7 @@ def local_client(app):
 
 def test_local_request_uses_signed_in_process_user(monkeypatch, local_sign_in):
     local_sign_in.as_user(SimpleNamespace(uid=ACTOR, username="local"))
-    monkeypatch.setattr("api.erp.crm.local.configured_registry", UnavailableRegistry)
+    monkeypatch.setattr("api.erp.crm.service_adapter.configured_registry", UnavailableRegistry)
     client = local_client(create_app())
     assert client.get("/healthz").status_code == 200
     assert local_sign_in.lookups == 0 and local_sign_in.backend.lookups == []
@@ -59,7 +59,7 @@ def test_local_signin_cache_expires_and_revalidates(monkeypatch, local_sign_in):
     now = [100.0]
     local_sign_in.as_user(SimpleNamespace(uid=ACTOR, username="local"))
     monkeypatch.setattr("api.erp.crm.local.time.monotonic", lambda: now[0])
-    monkeypatch.setattr("api.erp.crm.local.configured_registry", UnavailableRegistry)
+    monkeypatch.setattr("api.erp.crm.service_adapter.configured_registry", UnavailableRegistry)
     client = local_client(create_app())
     assert client.get("/api/crm/v1/readiness/").status_code == 503
     now[0] = 401.0
@@ -73,15 +73,10 @@ def test_local_launcher_rejects_remote_and_invalid_signin(monkeypatch, local_sig
 
     monkeypatch.setattr("api.erp.crm.local.User.get_authenticated_user_details", rejected)
     app = create_app()
-    app.state.crm_google_service = SimpleNamespace(
-        callback=lambda **_: "/extensions/google/oauth/done/?google_status=failed"
-    )
     assert TestClient(app, client=("198.51.100.1", 50000)).get("/healthz").status_code == 403
     client = local_client(app)
-    # Not signed in: the Google callback and completion page still answer.
-    assert client.get("/extensions/google/oauth/done/").status_code == 200
-    callback = client.get("/extensions/google/oauth/callback/", follow_redirects=False)
-    assert callback.status_code == 303
+    assert client.get("/healthz").status_code == 200
+    assert client.get("/extensions/google/oauth/callback/").status_code == 401
     assert client.get("/api/crm/v1/readiness/").status_code == 401
     assert local_sign_in.backend.lookups == []
 
@@ -121,7 +116,7 @@ def test_local_signin_unavailable_is_not_bad_credentials(phase, failure, monkeyp
 
 def test_backend_refusal_or_outage_stops_the_request(monkeypatch, local_sign_in):
     local_sign_in.as_user(SimpleNamespace(uid=ACTOR, username="local"))
-    monkeypatch.setattr("api.erp.crm.local.configured_registry", UnavailableRegistry)
+    monkeypatch.setattr("api.erp.crm.service_adapter.configured_registry", UnavailableRegistry)
     client = local_client(create_app())
     local_sign_in.backend.status = 401
     assert client.get("/api/crm/v1/readiness/").status_code == 401
@@ -133,7 +128,7 @@ def test_local_policy_still_grants_only_the_signed_in_user(monkeypatch, local_si
     local_sign_in.as_user(SimpleNamespace(uid=ACTOR, username="local"))
     # The session now belongs to someone else (a new sign-in while details are cached).
     local_sign_in.backend.sign_in(OTHER, token=local_sign_in.token)
-    monkeypatch.setattr("api.erp.crm.local.configured_registry", ReadyRegistry)
+    monkeypatch.setattr("api.erp.crm.service_adapter.configured_registry", ReadyRegistry)
     response = local_client(create_app()).get("/api/crm/v1/readiness/")
     assert response.status_code == 403
     assert "checks" not in response.json()
@@ -161,8 +156,6 @@ def test_local_launcher_installs_local_request_identity_once():
         "mode": "local",
         "public_ingress": (
             ("GET", "/healthz"),
-            ("GET", "/extensions/google/oauth/callback/"),
-            ("GET", "/extensions/google/oauth/done/"),
         ),
     }
     modules = [middleware.cls.__module__ for middleware in app.user_middleware]

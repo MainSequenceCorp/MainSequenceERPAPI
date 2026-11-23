@@ -9,6 +9,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
+from api.erp.collections import PageIndex, PageSize, SearchText, collection_get
 from api.erp.base.identity import actor_and_capabilities as base_identity
 from api.erp.catalog.identity import actor_and_capabilities as catalog_identity
 from mainsequence.server.fastapi import install_request_identity
@@ -18,6 +19,8 @@ from src.erp.base.store import Store as BaseStore
 from src.erp.catalog.service import CatalogError
 from src.erp.catalog.service import Service as CatalogService
 from src.erp.catalog.store import Store as CatalogStore
+from src.erp.module_access import module_available
+from src.erp.module_access.http import install_module_admission
 from src.erp.modules import resolve_modules
 from src.erp.purchasing.dependencies import Dependencies
 from src.erp.purchasing.errors import PurchasingError
@@ -89,7 +92,7 @@ def discovery():
     }
 
 
-def create_app(*, enabled=True, local=False):
+def create_app(*, enabled=True, local=False, install_identity=True):
     resolve_modules(["base", "catalog", "purchasing"] if enabled else [])
     app = FastAPI(title="Purchasing API", version="0.1.0")
     app.state.purchasing_store = Store(local_only=local)
@@ -161,8 +164,8 @@ def create_app(*, enabled=True, local=False):
                 "data_source_uid": current.store.data_source_uid,
                 "dependencies": dependencies,
                 "capabilities": sorted(current.capabilities),
-                "inventory_enabled": current.dependencies.inventory_factory is not None,
-                "finance_enabled": current.dependencies.finance_factory is not None,
+                "inventory_enabled": module_available("inventory") and current.dependencies.inventory_factory is not None,
+                "finance_enabled": module_available("finance") and current.dependencies.finance_factory is not None,
             }
 
         @app.get(PREFIX + "/orders/discovery/")
@@ -170,12 +173,12 @@ def create_app(*, enabled=True, local=False):
             service().require("purchasing.read")
             return discovery()
 
-        @app.get(PREFIX + "/orders/")
+        @collection_get(app, PREFIX + "/orders/")
         def collection(
             request: Request,
-            page_index: int = Query(0, ge=0, le=100000),
-            page_size: int = Query(25, ge=1, le=100),
-            search: str = Query("", max_length=200),
+            page_index: PageIndex = 0,
+            page_size: PageSize = 25,
+            search: SearchText = "",
             state: Literal["draft", "rfq", "confirmed", "closed", "cancelled"] | None = None,
         ):
             if set(request.query_params) - {"page_index", "page_size", "search", "state"}:
@@ -234,8 +237,8 @@ def create_app(*, enabled=True, local=False):
         def references(
             resource: str,
             page_index: int = Query(0, ge=0),
-            page_size: int = Query(25, ge=1, le=100),
-            search: str = Query("", max_length=200),
+            page_size: PageSize = 25,
+            search: SearchText = "",
         ):
             current = service()
             current.require("purchasing.read")
@@ -256,7 +259,9 @@ def create_app(*, enabled=True, local=False):
                 )
             }
 
-    install_request_identity(app)
+    install_module_admission(app, "purchasing")
+    if install_identity:
+        install_request_identity(app)
     return app
 
 

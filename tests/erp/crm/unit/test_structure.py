@@ -7,7 +7,7 @@ from pydantic import BaseModel, ValidationError
 
 from api.erp.crm.main import create_app
 from src.erp.crm.contracts import CONTRACT_MODELS
-from src.erp.crm.metatables import MODELS
+from src.erp.crm.metatables import MODELS, Base
 from src.erp.crm.models.common import VersionCommand
 from src.erp.crm.models.contacts import ContactCreate
 from src.erp.crm.models.queries import QueryScope
@@ -37,13 +37,11 @@ def test_models_are_python_classes_not_runtime_json_definitions():
     assert not (API / "src/erp/crm/data_dictionary.json").exists()
     assert not (API / "src/erp/crm/crm-domain.schema.json").exists()
     assert not (API / "src/erp/crm/import-mapping.schema.json").exists()
-    assert len(MODELS) == 37
+    assert len(MODELS) == 36
     for logical_name, model in MODELS.items():
         expected_module = (
             "src.erp.crm.metatables.solution_selling"
             if logical_name.startswith("solution_selling")
-            else "src.erp.crm.metatables.google_oauth"
-            if logical_name.startswith("google_oauth")
             else "src.erp.crm.metatables.campaigns"
             if logical_name.startswith("campaign")
             else "src.erp.crm.metatables.email"
@@ -56,6 +54,20 @@ def test_models_are_python_classes_not_runtime_json_definitions():
     for model in CONTRACT_MODELS.values():
         assert issubclass(model, BaseModel)
         assert model.__module__.startswith("src.erp.crm.models.")
+
+
+def test_retired_oauth_schema_belongs_only_to_the_migration_provider():
+    from src.erp.crm.migrations import migration
+
+    historical_tables = {
+        "mainsequence_crm__google_oauth_attempt",
+        "mainsequence_crm__google_oauth_connection",
+    }
+    runtime_tables = set(Base.metadata.tables)
+    assert runtime_tables == {model.__tablename__ for model in MODELS.values()}
+    assert historical_tables.isdisjoint(runtime_tables)
+    assert set(migration.target_metadata.tables) == runtime_tables | historical_tables
+    assert {model.__tablename__ for model in migration.metatable_models} == runtime_tables | historical_tables
 
 
 def test_repository_layout_keeps_http_and_ui_metadata_out_of_persistence():

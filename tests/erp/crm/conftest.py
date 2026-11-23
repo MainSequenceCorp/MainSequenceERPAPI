@@ -6,6 +6,7 @@ import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import UUID
 
 import jwt
 import pytest
@@ -55,7 +56,7 @@ def deployment_public_ingress(monkeypatch) -> tuple[tuple[str, str], ...]:
         (ROOT / ".mainsequence" / "workflows" / "crm-api.yaml").read_text(encoding="utf-8")
     )
     api = next(item for item in workflow["resources"] if item["key"] == "crm")
-    routes = api["spec"]["public_ingress"]
+    routes = api["spec"].get("public_ingress", [])
     monkeypatch.setenv("FASTAPI_PUBLIC_INGRESS", json.dumps(routes))
     return tuple((route["method"], route["path"]) for route in routes)
 
@@ -65,11 +66,10 @@ def config_file(tmp_path, monkeypatch):
     path = tmp_path / "crm.yaml"
     monkeypatch.setattr("src.erp.crm.config.CONFIG_PATH", path)
 
-    def write(*, solution_selling=True, google_workspace=True, campaigns=True):
+    def write(*, solution_selling=True, campaigns=True):
         path.write_text(
             "extensions:\n"
             f"  solution_selling:\n    active: {str(solution_selling).lower()}\n"
-            f"  google_workspace:\n    active: {str(google_workspace).lower()}\n"
             f"  campaigns:\n    active: {str(campaigns).lower()}\n",
             encoding="utf-8",
         )
@@ -121,7 +121,27 @@ class SignedCaller:
 
 
 @pytest.fixture
-def signed_caller(monkeypatch):
+def hosted_crm_activation(monkeypatch):
+    """Provide ERP policy for tests that simulate hosted CRM and mock storage."""
+    monkeypatch.setenv("ERP_USER_PREFERENCES_PROVISIONED_MODULES", "base,crm")
+
+    def require_active(scope, module_keys, *, local):
+        assert scope == UUID(ENVIRONMENT_UID) and not local
+        assert set(module_keys) <= {"base", "crm"}
+        return {"version": 1, "active_module_keys": ["crm"]}
+
+    def guard_active(scope, module_keys, _source_uid, *, local, policy_version):
+        assert policy_version == require_active(scope, module_keys, local=local)["version"]
+        # These tests assert CRM statement shape against fake storage. Actual
+        # same-source admission transactions are tested by User Preferences.
+        return []
+
+    monkeypatch.setattr("src.erp.user_preferences.admission.require_active", require_active)
+    monkeypatch.setattr("src.erp.user_preferences.admission.guard_active", guard_active)
+
+
+@pytest.fixture
+def signed_caller(monkeypatch, hosted_crm_activation):
     """Deploy the app's caller verification and sign each request's caller assertion.
 
     The environment is what Main Sequence gives a deployed release. Only the

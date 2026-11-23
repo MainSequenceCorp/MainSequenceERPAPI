@@ -1,0 +1,446 @@
+"""Authenticated User Preferences and Environment activation routes."""
+
+import asyncio
+import logging
+from hmac import compare_digest
+from importlib import import_module
+from uuid import UUID
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from pydantic import TypeAdapter
+from starlette.concurrency import run_in_threadpool
+
+from mainsequence.client import OrganizationEnvironment, User
+from mainsequence.server.fastapi import install_request_identity
+from src.agents.assistant_contracts import AssistantMetadata
+from src.agents.crm.discovery import resolve_assistant
+from src.erp.modules import REQUIRED_MODULES, module_closure
+from src.erp.user_preferences import connector_catalog
+from src.erp.user_preferences.admission import require_integration
+from src.erp.user_preferences.connector_registry import (
+    local_target,
+    publish_bindings,
+    read_bindings,
+)
+from src.erp.user_preferences.errors import UserPreferencesError
+from src.erp.user_preferences.evidence import Delivery, accept, pending
+from src.erp.user_preferences.identity import (
+    active_hosted_person,
+    require_workflow_admin,
+)
+from src.erp.user_preferences.identity import (
+    request_person as _person,
+)
+from src.erp.user_preferences.integrations import LOCAL_TOKEN_HEADER, integration_overview
+from src.erp.user_preferences.schemas import (
+    ActivationInput,
+    ActivationProposal,
+    BankingCompanyInput,
+    ConnectorActivationInput,
+    ConnectorApprovalInput,
+    ConnectorBindingInput,
+    ConnectorDeploymentInput,
+    IntegrationActivationInput,
+    IntegrationAdmissionInput,
+    PreferenceInput,
+)
+from src.erp.user_preferences.scope import (
+    provisioned_module_keys,
+    scope_for_request,
+)
+from src.erp.user_preferences.service import Service
+from src.erp.user_preferences.store import configured_store
+
+PREFIX = "/api/erp/v1"
+logger = logging.getLogger(__name__)
+assistant_metadata = TypeAdapter(AssistantMetadata)
+
+
+def _reader(actor, *, local):
+    def can_read(key):
+        if key == "crm":
+            if local:
+                return True
+            from src.erp.crm.platform.hosted_runtime import PlatformPolicy
+
+            caps = PlatformPolicy.from_environment().capabilities(actor)
+        else:
+            identity = import_module(f"api.erp.{key}.identity")
+            module_actor, caps = identity.actor_and_capabilities(local=local)
+            if module_actor != actor:
+                return False
+        return f"{key}.read" in caps
+
+    return can_read
+
+
+def _workflow_access(actor, workflow, *, local):
+    if workflow.module == "finance":
+        from api.erp.finance.identity import actor_and_capabilities
+
+        person, capabilities = actor_and_capabilities(local=local)
+        return actor == person and workflow.permissions <= capabilities
+    if local:
+        # All CRM business permissions except export apply to the locally verified person.
+        return True
+    from src.erp.crm.platform.hosted_runtime import PlatformPolicy
+
+    return workflow.permissions <= PlatformPolicy.from_environment().capabilities(actor)
+
+
+def _connector_actor(request, actor, scope, binding, *, local, operation):
+    """Admit the actor named by the exact configured provider workload."""
+    if local:
+        expected = local_target(binding.release_uid).token
+        supplied = request.headers.get(LOCAL_TOKEN_HEADER, "")
+        if not expected or not compare_digest(expected.encode(), supplied.encode()):
+            raise UserPreferencesError(403, "forbidden", "Connector authorization is required")
+        person = _person(local=True)
+        if str(person.uid) != str(actor):
+            raise UserPreferencesError(403, "forbidden", "Connector actor is not the local person")
+        require_workflow_admin(binding, lambda: person)
+        return
+
+    caller = User.get_logged_user()
+    if binding.workload_uid != UUID(str(caller.uid)):
+        raise UserPreferencesError(403, "forbidden", "Connector authorization is required")
+    from src.erp.crm.platform.hosted_runtime import PlatformPolicy
+
+    # Directory facts are read under the settings caller's authority. The
+    # connector authenticated the human and checked the requested operation.
+    person = active_hosted_person(actor)
+    if person is None:
+        raise UserPreferencesError(403, "forbidden", "CRM import permission is required")
+    organization = OrganizationEnvironment.get_by_uid(str(scope)).organization_owner_uid
+    actor_org = getattr(person.organization, "uid", None)
+    teams = {str(getattr(team, "uid", team)) for team in person.organization_teams}
+    if binding.workflow.module == "finance":
+        from api.erp.finance.identity import finance_capabilities, finance_role_groups
+
+        required = "finance.configure" if operation == "configure" else "finance.read"
+        if str(actor_org) != str(organization) or required not in finance_capabilities(
+            teams, person.is_organization_admin is True, finance_role_groups()
+        ):
+            raise UserPreferencesError(403, "forbidden", "Finance permission is required")
+        require_workflow_admin(binding, lambda: person)
+        return
+    if (
+        actor_org != organization
+        or (
+            person.is_organization_admin is not True
+            and not teams & PlatformPolicy.from_environment().writer_team_uids
+        )
+    ):
+        raise UserPreferencesError(403, "forbidden", "CRM import permission is required")
+    require_workflow_admin(binding, lambda: person)
+
+
+def ready_modules(store, *, local, candidates=None):
+    """Check approved module schema/provider bindings against the policy source."""
+    ready = set()
+    provisioned = provisioned_module_keys()
+    for key in provisioned if candidates is None else provisioned & candidates:
+        try:
+            if key == "crm":
+                from src.erp.crm.platform.catalog import CatalogRegistry
+
+                registry = CatalogRegistry()
+                registry.validate()
+                registry.validate_settings()
+                source = registry.data_source_uid
+            else:
+                module = import_module(f"src.erp.{key}.store")
+                source = module.Store(local_only=local).data_source_uid
+            if str(source) == str(store.data_source_uid):
+                ready.add(key)
+        except Exception as error:
+            logger.info("ERP module %s is unready (%s)", key, type(error).__name__)
+    return frozenset(ready)
+
+
+def service_for(request, *, local, person=None):
+    person = _person(local=local) if person is None else person
+    return Service(
+        configured_store(local=local),
+        scope_for_request(request, local=local),
+        UUID(str(person.uid)),
+        can_manage=person.is_organization_admin is True,
+    )
+
+
+def module_overview(current, *, local, policy=None):
+    can_read = _reader(current.actor, local=local)
+
+    def readable(key):
+        try:
+            return can_read(key)
+        except Exception as error:
+            logger.info("ERP module %s permission is unavailable (%s)", key, type(error).__name__)
+            return False
+
+    return current.overview(
+        current.policy() if policy is None else policy,
+        ready_modules(current.store, local=local),
+        readable,
+    )
+
+
+def _bootstrap_for(request, *, local):
+    person = _person(local=local)
+    current = service_for(request, local=local, person=person)
+    name = " ".join(filter(None, (
+        getattr(person, "first_name", None), getattr(person, "last_name", None),
+    ))) or getattr(person, "username", None)
+    return {
+        **module_overview(current, local=local),
+        "organization_environment_uid": current.scope,
+        "preferences": current.preferences(),
+        "can_manage": current.can_manage,
+        "current_user": {"uid": current.actor, "display_name": name},
+    }
+
+
+def _json_error(status, code, message):
+    return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
+
+
+def create_app(*, local=False, install_identity=True):
+    app = FastAPI(title="ERP User Preferences", version="0.1.0")
+
+    def service(request):
+        # These are singleton endpoints. In particular, a user cannot supply a
+        # person/Environment selector as a query parameter.
+        if request.query_params:
+            raise UserPreferencesError(
+                422, "invalid_query", "These settings accept no query fields"
+            )
+        return service_for(request, local=local)
+
+    @app.exception_handler(UserPreferencesError)
+    async def domain_error(_request, error):
+        return _json_error(error.status, error.code, error.message)
+
+    @app.exception_handler(Exception)
+    async def unexpected(_request, error):
+        logger.exception("User Preferences could not evaluate settings", exc_info=error)
+        return _json_error(503, "module_policy_unavailable", "ERP module settings are unavailable")
+
+    @app.get("/healthz")
+    def health():
+        return {"status": "running", "service": "user_preferences"}
+
+    @app.get(PREFIX + "/bootstrap/")
+    async def bootstrap(request: Request):
+        if request.query_params:
+            raise UserPreferencesError(
+                422, "invalid_query", "These settings accept no query fields"
+            )
+        document = await run_in_threadpool(_bootstrap_for, request, local=local)
+        try:
+            assistant = await asyncio.wait_for(
+                resolve_assistant(
+                    getattr(app.state, "crm_local_tau_origin", None), allow_platform=not local
+                ),
+                timeout=2.0,
+            )
+        except (TimeoutError, RuntimeError):
+            assistant = {"enabled": False, "runtime": None, "agent_uid": None, "environment_uid": None}
+        assistant["display_name"] = "ERP assistant"
+        document["assistant"] = assistant_metadata.validate_python(assistant).model_dump(mode="json")
+        return document
+
+    @app.get(PREFIX + "/user-preferences/")
+    def preferences(request: Request):
+        return service(request).preferences()
+
+    @app.put(PREFIX + "/user-preferences/")
+    def save_preferences(request: Request, payload: PreferenceInput):
+        return service(request).save_preferences(payload)
+
+    @app.get(PREFIX + "/modules/")
+    def modules(request: Request):
+        current = service(request)
+        current.require_manager()
+        return current.administrator_overview(
+            current.administrator_policy(),
+            ready_modules(current.store, local=local),
+            _reader(current.actor, local=local),
+        )
+
+    @app.post(PREFIX + "/modules/preflight/")
+    def preflight(request: Request, payload: ActivationProposal):
+        current = service(request)
+        current.require_manager()
+        return current.preflight(payload, ready_modules(current.store, local=local))
+
+    @app.put(PREFIX + "/modules/")
+    def save_modules(request: Request, payload: ActivationInput):
+        current = service(request)
+        current.require_manager()
+        ready = ready_modules(current.store, local=local)
+        return current.administrator_overview(
+            current.save_activation(payload, ready), ready, _reader(current.actor, local=local)
+        )
+
+    def overview(current, policy):
+        return integration_overview(
+            policy,
+            read_bindings(current.store, current.scope, policy["connector_registry_revision"]),
+            provisioned_module_keys(),
+            may_use=lambda workflow: _workflow_access(current.actor, workflow, local=local),
+            can_manage=current.can_manage,
+        )
+
+    @app.get(PREFIX + "/integrations/")
+    def integrations(request: Request):
+        current = service(request)
+        return overview(current, current.integration_policy())
+
+    @app.get(PREFIX + "/intake/{module}/")
+    def pending_evidence(request: Request, module: str):
+        current = service(request)
+        policy = current.integration_policy()
+        bindings = read_bindings(current.store, current.scope, policy["connector_registry_revision"])
+        permitted = {item["key"] for item in overview(current, policy)["integrations"] if item["can_access"]}
+        items = []
+        for key, binding in bindings.items():
+            if key in permitted and binding.workflow.module == module:
+                items.extend({**row, "binding": key, "workflow": binding.workflow_key}
+                             for row in pending(current.scope, binding, current.actor, local=local))
+        return {"items": items}
+
+    @app.get(PREFIX + "/connector-registry/")
+    def registry(request: Request):
+        current = service(request)
+        current.require_manager()
+        policy = current.integration_policy()
+        revision = policy["connector_registry_revision"]
+        bindings = read_bindings(current.store, current.scope, revision)
+        return {"revision": revision, "bindings": list(bindings.values())}
+
+    @app.put(PREFIX + "/connector-bindings/{key}/")
+    def save_connector_bindings(request: Request, key: str, payload: ConnectorBindingInput):
+        current = service(request)
+        current.require_manager()
+        installation = connector_catalog.require_installation(current.store, current.scope, key)
+        revision = publish_bindings(current, key, installation, payload, local=local)
+        return {"revision": revision}
+
+    @app.get(PREFIX + "/connector-catalog/")
+    def connector_catalog_overview(request: Request):
+        current = service(request)
+        if current.can_manage:
+            return connector_catalog.catalog(current, may_access=lambda _key: True, local=local)
+        policy = current.integration_policy()
+        active_modules = (frozenset(policy["active_module_keys"]) | REQUIRED_MODULES) & provisioned_module_keys()
+        bindings = read_bindings(current.store, current.scope, policy["connector_registry_revision"])
+        bound = {binding.connector_key for binding in bindings.values()}
+        permitted = {
+            binding.connector_key for binding in bindings.values()
+            if not binding.admin_only and module_closure((binding.workflow.module,)) <= active_modules
+            and _workflow_access(current.actor, binding.workflow, local=local)
+        }
+        # Catalog-only connectors use Environment-wide access at the ERP layer.
+        return connector_catalog.catalog(
+            current, may_access=lambda key: key not in bound or key in permitted, local=local,
+        )
+
+    @app.put(PREFIX + "/connector-catalog/{key}/approval/")
+    def approve_connector(request: Request, key: str, payload: ConnectorApprovalInput):
+        return connector_catalog.approve(service(request), key, payload, local=local)
+
+    @app.put(PREFIX + "/connector-catalog/{key}/activation/")
+    def activate_connector(request: Request, key: str, payload: ConnectorActivationInput):
+        return connector_catalog.activate(service(request), key, payload, local=local)
+
+    def catalog_publisher(request, *, allow_job_run=False):
+        accepted = {"job_run_uid"} if allow_job_run else set()
+        if request.query_params.keys() - accepted or len(request.query_params.getlist("job_run_uid")) > 1:
+            raise UserPreferencesError(422, "invalid_query", "Connector publications accept no query fields")
+        if local:
+            current = service(request)
+            current.require_manager()
+            return current.store, current.scope, current.actor
+        if User.get_requester() is not None:
+            raise UserPreferencesError(403, "connector_publisher_required", "Connector publication requires a direct workload caller")
+        scope = scope_for_request(request, local=False)
+        actor = UUID(str(User.get_logged_user().uid))
+        return configured_store(), scope, actor
+
+    @app.get(PREFIX + "/connector-catalog/{key}/deployment/")
+    def connector_deployment_version(request: Request, key: str, job_run_uid: UUID | None = None):
+        store, scope, actor = catalog_publisher(request, allow_job_run=not local)
+        installation = connector_catalog.authorize_publisher(
+            store, scope, key, actor, job_run_uid=job_run_uid, local=local,
+        )
+        return {"version": installation["version"]}
+
+    @app.put(PREFIX + "/connector-catalog/{key}/deployment/")
+    def publish_connector_deployment(request: Request, key: str, payload: ConnectorDeploymentInput):
+        store, scope, actor = catalog_publisher(request)
+        return connector_catalog.register(store, scope, key, actor, payload, local=local)
+
+    @app.put(PREFIX + "/integrations/{key}/")
+    def save_integration(request: Request, key: str, payload: IntegrationActivationInput):
+        current = service(request)
+        policy = current.save_integration(key, payload, provisioned_module_keys())
+        return overview(current, policy)
+
+    @app.post(PREFIX + "/integrations/{key}/admission/")
+    def connector_admission(request: Request, key: str, payload: IntegrationAdmissionInput):
+        if request.query_params:
+            raise UserPreferencesError(422, "invalid_query", "Admission accepts no query fields")
+        scope = scope_for_request(request, local=local)
+        policy = require_integration(scope, key, local=local)
+        binding = policy["connector_binding"]
+        _connector_actor(request, payload.actor_uid, scope, binding, local=local, operation=payload.operation)
+        return {
+            "policy_version": policy["version"],
+            "binding": key,
+            "binding_generation": binding.generation,
+            "environment_uid": scope,
+            "installation_uid": binding.installation_uid,
+        }
+
+    @app.post(PREFIX + "/integrations/{key}/operating-companies/")
+    def connector_operating_companies(request: Request, key: str, payload: BankingCompanyInput):
+        from src.erp.base.service import BaseError
+        from src.erp.base.service import Service as BaseService
+        from src.erp.base.store import Store as BaseStore
+        from src.erp.finance.banking import WORKFLOW
+
+        scope = scope_for_request(request, local=local)
+        binding = require_integration(scope, key, local=local)["connector_binding"]
+        if binding.workflow_key != WORKFLOW:
+            raise UserPreferencesError(404, "not_found", "Unknown Banking workflow")
+        _connector_actor(request, payload.actor_uid, scope, binding, local=local, operation="configure")
+        base = BaseService(BaseStore(local_only=local), payload.actor_uid, {"base.read"})
+        if payload.operating_company_uid is not None:
+            try:
+                company = base.get("operating-companies", payload.operating_company_uid)
+            except BaseError as exc:
+                raise UserPreferencesError(exc.status, exc.code, exc.message) from exc
+            if company["archived_at"] is not None:
+                raise UserPreferencesError(422, "inactive_company", "Choose an active operating company")
+            return {"uid": company["uid"], "name": company["name"]}
+        page = base.collection("operating-companies", page_index=payload.page_index, page_size=100)
+        return {
+            "items": [{"uid": company["uid"], "name": company["name"]} for company in page["items"]],
+            "pageInfo": page["pageInfo"],
+        }
+
+    @app.post(PREFIX + "/integrations/{key}/evidence/")
+    def receive_evidence(request: Request, key: str, payload: Delivery):
+        scope = scope_for_request(request, local=local)
+        policy = require_integration(scope, key, local=local)
+        operation = "configure" if any(item.purpose == "source" for item in payload.items) else "read"
+        _connector_actor(request, payload.actor_uid, scope, policy["connector_binding"], local=local, operation=operation)
+        return accept(scope, policy, payload, local=local)
+
+    if install_identity:
+        install_request_identity(app)
+    return app
+
+
+app = create_app()

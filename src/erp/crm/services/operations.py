@@ -7,10 +7,13 @@ ports. No model-provided actor or capability value is accepted here.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
+
+from src.erp.module_access import require_module
 
 from ..contracts import (
     DomainValidationError,
@@ -117,6 +120,7 @@ class CRMContext:
     directory: DirectoryPort
 
     def require(self, capability: str) -> None:
+        require_module("crm")
         with observe_stage("permissions"):
             try:
                 capabilities = frozenset(self.policy.capabilities(self.actor_uid))
@@ -183,8 +187,12 @@ class CRMOperations:
             raise self._invalid("owner_uid")
 
     # Canonical core resource CRUD.
-    def list_resources(self, resource: str, scope: QueryScope) -> dict[str, Any]:
+    def list_resources(
+        self, resource: str, scope: QueryScope | Callable[[], QueryScope]
+    ) -> dict[str, Any]:
         self.context.require("crm.read")
+        if callable(scope):
+            scope = scope()
         return self.resources.collection(resource, validate_scope(resource, scope))
 
     def get_resource(self, resource: str, uid: uuid.UUID) -> dict[str, Any]:

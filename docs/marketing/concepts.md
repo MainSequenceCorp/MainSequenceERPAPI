@@ -12,8 +12,10 @@ at least one subscribed member and explicit local-only acknowledgement. It freez
 content and audience. Capture rechecks subscription and current Base address; invalid
 references become suppressed results, not silent disappearance.
 
-A batch processes at most 10 pending recipients: parent fence + 3 statements per
-recipient + audit fits the installed 32-statement transaction bound. Subscriber
+A batch processes at most 10 pending recipients. ERP module admission reserves
+two statements in the transaction, so a guarded batch processes at most nine.
+The parent fence, recipient statements and audit fit the installed 32-statement
+transaction bound. Subscriber
 version guards serialize unsubscribe versus capture. If any guard fails, the entire
 batch rolls back, including payload/event/audit. Subsequent read/retry sees current
 subscription. Parent guards serialize audience edits, queue, capture and cancellation.

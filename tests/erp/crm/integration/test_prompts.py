@@ -46,7 +46,7 @@ def prompts_api(prompts_db, monkeypatch, signed_caller, config_file):
         pytest.fail("Prompt route tests must never make platform or external HTTP requests")
 
     monkeypatch.setattr("requests.sessions.Session.request", no_network)
-    config_file(solution_selling=False, google_workspace=False)
+    config_file(solution_selling=False)
     calls = []
 
     def execute(payload):
@@ -92,7 +92,7 @@ def create(client, *, name="Local-only prompt", markdown=MARKDOWN):
 def test_mcp_agent_prompt_reads_match_rest_and_require_read_permission(
     prompts_api, signed_caller, config_file, solution_selling,
 ):
-    config_file(solution_selling=solution_selling, google_workspace=False)
+    config_file(solution_selling=solution_selling)
     client, grants, calls, _store, actor = prompts_api
     prompt = create(client, name="Linkedin Connection Outreach")
     create(client, name="Other document", markdown="Unrelated body")

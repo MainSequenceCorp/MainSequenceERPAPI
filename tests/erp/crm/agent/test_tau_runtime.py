@@ -39,7 +39,7 @@ def test_tau_tool_exclusions_follow_runtime_configuration():
     assert _entrypoint_tool_settings("true", "true") == (True, True)
 
 
-def test_runtime_replaces_packaged_general_prompt_with_crm_prompt(tmp_path):
+def test_runtime_replaces_packaged_general_prompt_with_erp_prompt(tmp_path):
     root = Path(__file__).resolve().parents[4]
     plain_project = tmp_path / "plain"
     plain_project.mkdir()
@@ -60,9 +60,9 @@ def test_runtime_replaces_packaged_general_prompt_with_crm_prompt(tmp_path):
             context_files=context_files,
         )
     )
-    assert "You are CRM assistant" in prompt
+    assert "You are the Main Sequence ERP assistant" in prompt
     assert "On a simple greeting" in prompt
-    assert "I can help with contacts, deals, tasks" in prompt
-    assert "Do not introduce yourself as a Tau coding agent" in prompt
+    assert "erp-workflows" in prompt
+    assert "Do not introduce yourself as a Tau coding agent" in " ".join(prompt.split())
     assert "these coding\ninstructions do not grant that runtime file editing" in prompt
     assert packaged.custom_prompt not in prompt

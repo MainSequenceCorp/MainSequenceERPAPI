@@ -6,7 +6,6 @@ import uuid
 import pytest
 from pydantic import ValidationError
 
-from src.erp.crm.google_workspace.store import GoogleStore
 from src.erp.crm.models.interactions import InteractionCreate
 from src.erp.crm.repositories.records import VersionedRecordStore
 
@@ -21,15 +20,6 @@ class CaptureRecords(VersionedRecordStore):
 
     def detail(self, resource, uid):
         return {"uid": str(uid)}
-
-
-class CaptureGoogle(GoogleStore):
-    def __init__(self):
-        self.calls = []
-
-    def _operation(self, **kwargs):
-        self.calls.append(kwargs)
-        return {"rows": [{"entity_uid": kwargs["parameters"]["uid"]}]}
 
 
 def interaction(**changes):
@@ -63,19 +53,3 @@ def test_core_create_governs_linked_participant_contacts():
     operation = store.calls[0]
     assert "jsonb_array_elements(%(participants)s::jsonb)" in operation["sql"]
     assert json.loads(operation["parameters"]["participants"])[0]["contact_uid"] == str(contact_uid)
-
-
-def test_calendar_import_writes_reviewed_people_without_company():
-    store = CaptureGoogle()
-    values = InteractionCreate.model_validate(interaction()).model_dump(mode="json")
-    store.import_candidate(
-        actor_uid=uuid.uuid4(), source_connection_uid=uuid.uuid4(),
-        entity_type="interaction", external_id="calendar:primary:event-1",
-        payload_hash="a" * 64, action="create", target_uid=None,
-        expected_version=None, values=values,
-    )
-    operation = store.calls[0]
-    assert "participants" in operation["sql"]
-    assert "contact_uid" not in operation["sql"].split("updated_by_uid, version, archived_at,")[1].split(") SELECT")[0]
-    assert operation["parameters"]["company_uid"] is None
-    assert json.loads(operation["parameters"]["participants"])[0]["email"] == "alex@example.com"
