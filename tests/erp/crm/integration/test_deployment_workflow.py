@@ -63,7 +63,7 @@ def test_migration_job_upgrades_provisioned_modules_and_preferences(monkeypatch,
         return {"migrated": migrated, "revision": "0009", "data_source_uid": SOURCE}
 
     monkeypatch.setattr(metatables, "upgrade_application", upgrade_application)
-    runpy.run_path(str(ROOT / "jobs" / "erp" / "crm" / "migrate.py"), run_name="__main__")
+    runpy.run_path(str(ROOT / "jobs" / "migrate_crm.py"), run_name="__main__")
     assert calls == list(BASE_CRM_PROVIDERS)
     assert capsys.readouterr().out.splitlines() == [
         f"{provider}: 0009 ({state}; catalog reconciled) on {SOURCE}"
@@ -127,8 +127,14 @@ def test_api_and_assistant_deploy_only_after_the_migration_job():
         "crm-assistant": "harness_agent",
     }
     job = resources["migrate-crm"]["spec"]
-    assert job["execution_path"] == "jobs/erp/crm/migrate.py"
+    assert job["execution_path"] == "jobs/migrate_crm.py"
     assert (ROOT / job["execution_path"]).is_file()
+    assert job["env_vars"] == resources["crm"]["spec"]["env_vars"]
+    config = {item["name"]: item["value"] for item in job["env_vars"]}
+    UUID(config["ERP_USER_PREFERENCES_DATA_SOURCE_UID"])
+    assert set(config["ERP_USER_PREFERENCES_PROVISIONED_MODULES"].split(",")) == set(MODULES)
+
+    assert "public_ingress" not in resources["crm"]["spec"]
     # Every connected step must be admitted by the same promotion policy.
     for item in resources.values():
         assert item["spec"]["automatic_redeployment"] == ERP_RELEASE_TAG
@@ -142,7 +148,7 @@ def test_api_and_assistant_deploy_only_after_the_migration_job():
         "resources": [{"key": "crm-assistant", "policy": "user"}],
     }
     assert resources["crm"]["spec"]["mcp_enabled"] is True
-    assert resources["crm"]["spec"]["source_path"] == "api/erp/main.py"
+    assert resources["crm"]["spec"]["source_path"] == "api/crm/main.py"
     assert (ROOT / resources["crm"]["spec"]["source_path"]).is_file()
     assert resources["crm-assistant"]["acts_for_requester"] is True
     assert resources["crm-assistant"]["access"] == {
@@ -189,10 +195,26 @@ def test_every_runtime_waits_for_the_migration_and_scheduled_jobs_stay_out():
             assert item["key"] not in referenced
 
 
+def test_registered_api_requires_erp_settings_in_hosted_mode(monkeypatch):
+    from api.erp.main import app
+    from src.erp.user_preferences.errors import UserPreferencesError
+
+    entrypoint = ROOT / "api" / "crm" / "main.py"
+    monkeypatch.setitem(app.state.mainsequence_request_identity, "mode", "assertion")
+    monkeypatch.setenv("MAINSEQUENCE_ORGANIZATION_ENVIRONMENT_UID", str(UUID(int=42)))
+    monkeypatch.delenv("ERP_USER_PREFERENCES_DATA_SOURCE_UID", raising=False)
+    with pytest.raises(UserPreferencesError):
+        runpy.run_path(str(entrypoint))
+
+    monkeypatch.setenv("ERP_USER_PREFERENCES_DATA_SOURCE_UID", SOURCE)
+    monkeypatch.setenv("ERP_USER_PREFERENCES_PROVISIONED_MODULES", "base,crm")
+    assert runpy.run_path(str(entrypoint))["app"] is app
+
+
 def test_the_assistant_kept_its_declaration_when_it_moved_into_this_file():
     resources = {item["key"]: item for item in _workflow()["resources"]}
     assert resources["crm-assistant"]["spec"] == {
-        "source_path": "api/agents/crm/main.py",
+        "source_path": "api/tau/main.py",
         "mcp_applications": [{"resource": "crm"}],
         "llm_provider": "openai-codex",
         "llm_model": "gpt-5.6-luna",

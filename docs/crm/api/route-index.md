@@ -15,10 +15,11 @@ FastAPI's generated OpenAPI paths.
 | `GET` | `/api/crm/v1/bootstrap/` | [Service and settings](service.md) |
 | `POST` | `/api/crm/v1/intake/resolve/` | [Google Contacts intake](google-workspace.md#google-contacts-connector-intake) |
 | `POST` | `/api/crm/v1/intake/commit/` | [Google Contacts intake](google-workspace.md#google-contacts-connector-intake) |
-| `POST` | `/api/crm/v1/intake/google/fence/` | [Connector admission](google-workspace.md) |
+| `POST` | `/api/crm/v1/intake/grants/` | [Connector admission](connector-contract.md) |
+| `POST` | `/api/crm/v1/intake/email/selection/` | [Email selection](emails.md) |
+| `POST` | `/api/crm/v1/email-messages/intake/imports/` | [Email intake](emails.md) |
 | `POST` | `/api/crm/v1/intake/calendar/resolve/` | [Calendar intake](google-workspace.md#google-calendar-connector-intake) |
 | `POST` | `/api/crm/v1/intake/calendar/commit/` | [Calendar intake](google-workspace.md#google-calendar-connector-intake) |
-| `POST` | `/api/crm/v1/intake/gmail/selection/` | [Owner-selected Gmail refresh](google-workspace.md#gmail-review-and-owner-selected-refresh) |
 | `GET` | `/api/crm/v1/prompts/discovery/` | [Prompts](prompts.md) |
 | `GET` | `/api/crm/v1/prompts/` | [Prompts](prompts.md) |
 | `POST` | `/api/crm/v1/prompts/` | [Prompts](prompts.md) |
@@ -173,11 +174,3 @@ appear here.
 | `POST` | `/api/crm/v1/email-messages/` | [Emails](emails.md) |
 | `GET` | `/api/crm/v1/email-messages/{uid}/` | [Emails](emails.md) |
 | `POST` | `/api/crm/v1/email-messages/{uid}/follow-up/` | [Emails](emails.md) |
-| `POST` | `/extensions/google/email-search/` | [Emails](emails.md) |
-| `POST` | `/extensions/google/email-conversation-previews/` | [Emails](emails.md) |
-| `POST` | `/extensions/google/email-conversation-imports/` | [Emails](emails.md) |
-| `POST` | `/extensions/google/email-previews/` | [Emails](emails.md) |
-| `POST` | `/extensions/google/email-imports/` | [Emails](emails.md) |
-| `POST` | `/extensions/google/email-threads/{uid}/selection/` | [Emails](emails.md) |
-| `POST` | `/extensions/google/email-threads/{uid}/sync/` | [Emails](emails.md) |
-| `POST` | `/extensions/google/email-sync/` | [Emails](emails.md) |

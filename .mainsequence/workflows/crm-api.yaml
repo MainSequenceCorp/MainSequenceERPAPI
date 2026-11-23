@@ -11,7 +11,7 @@ resources:
         - repository: MetaTables
           policy: reader
     spec:
-      source_path: api/erp/main.py
+      source_path: api/crm/main.py
       mcp_enabled: true
       cpu_request: "0.5"
       memory_request: 1Gi
@@ -21,6 +21,11 @@ resources:
         enabled: true
         tag_regex: '^v[0-9]+[.][0-9]+[.][0-9]+-erp-api$'
       revision_retention_count: 3
+      env_vars:
+        - name: ERP_USER_PREFERENCES_DATA_SOURCE_UID
+          value: "ebd9bc7f-5f11-42fa-8961-19e9e66e2196"
+        - name: ERP_USER_PREFERENCES_PROVISIONED_MODULES
+          value: "base,catalog,crm,sales,finance,projects,people,collaboration,marketing,inventory,purchasing,manufacturing,commerce,reporting"
 
   - key: migrate-crm
     kind: job
@@ -31,10 +36,15 @@ resources:
     spec:
       name: CRM migrations
       description: Reconciles provisioned ERP MetaTables providers before the ERP API and CRM assistant roll out.
-      execution_path: jobs/erp/crm/migrate.py
+      execution_path: jobs/migrate_crm.py
       cpu_request: "0.5"
       memory_request: "1"
       max_runtime_seconds: 1800
+      env_vars:
+        - name: ERP_USER_PREFERENCES_DATA_SOURCE_UID
+          value: "ebd9bc7f-5f11-42fa-8961-19e9e66e2196"
+        - name: ERP_USER_PREFERENCES_PROVISIONED_MODULES
+          value: "base,catalog,crm,sales,finance,projects,people,collaboration,marketing,inventory,purchasing,manufacturing,commerce,reporting"
       spot: false
       automatic_redeployment:
         enabled: true
@@ -48,7 +58,7 @@ resources:
         - key: crm
           policy: user
     spec:
-      source_path: api/agents/crm/main.py
+      source_path: api/tau/main.py
       mcp_applications:
         - resource: crm
       command_center_icon:

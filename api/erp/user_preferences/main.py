@@ -15,6 +15,7 @@ from mainsequence.client import OrganizationEnvironment, User
 from mainsequence.server.fastapi import install_request_identity
 from src.agents.assistant_contracts import AssistantMetadata
 from src.agents.crm.discovery import resolve_assistant
+from src.erp.catalog_bindings import load_active_catalog
 from src.erp.modules import REQUIRED_MODULES, module_closure
 from src.erp.user_preferences import connector_catalog
 from src.erp.user_preferences.admission import require_integration
@@ -138,21 +139,30 @@ def _connector_actor(request, actor, scope, binding, *, local, operation):
 
 def ready_modules(store, *, local, candidates=None):
     """Check approved module schema/provider bindings against the policy source."""
-    ready = set()
     provisioned = provisioned_module_keys()
-    for key in provisioned if candidates is None else provisioned & candidates:
+    keys = provisioned if candidates is None else provisioned & candidates
+    expected = {}
+    for key in sorted(keys):
+        models = import_module(f"src.erp.{key}.metatables").MODELS
+        expected[key] = models.values() if isinstance(models, dict) else models
+    catalog = load_active_catalog(
+        model.__metatable_identifier__ for models in expected.values() for model in models
+    )
+    policy_source = str(store.data_source_uid)
+    ready = set()
+    for key in expected:
         try:
             if key == "crm":
                 from src.erp.crm.platform.catalog import CatalogRegistry
 
-                registry = CatalogRegistry()
+                registry = CatalogRegistry(catalog=catalog)
                 registry.validate()
                 registry.validate_settings()
                 source = registry.data_source_uid
             else:
                 module = import_module(f"src.erp.{key}.store")
-                source = module.Store(local_only=local).data_source_uid
-            if str(source) == str(store.data_source_uid):
+                source = module.Store(local_only=local, catalog=catalog).data_source_uid
+            if str(source) == policy_source:
                 ready.add(key)
         except Exception as error:
             logger.info("ERP module %s is unready (%s)", key, type(error).__name__)

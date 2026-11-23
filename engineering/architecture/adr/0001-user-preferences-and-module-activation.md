@@ -1,6 +1,7 @@
 # ADR 0001 · User Preferences and ERP module activation
 
-**Date** 18 November 2026\
+**Date** 18 November 2026
+
 **Status** Implemented and verified locally. Hosted rollout requires separate approval.
 
 [ADR 0005](0005-single-erp-api-deployment.md) supersedes the separate
