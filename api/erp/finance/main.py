@@ -10,7 +10,14 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
 from api.erp.base.identity import actor_and_capabilities as base_identity
-from api.erp.collections import PageIndex, PageSize, SearchText, collection_get
+from api.erp.collections import (
+    PageIndex,
+    PageSize,
+    SearchText,
+    collection_get,
+    reference_page,
+    reference_record,
+)
 from mainsequence.server.fastapi import install_request_identity
 from src.erp.base.service import BaseError
 from src.erp.base.service import Service as BaseService
@@ -169,8 +176,10 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         ):
             current = service()
             current.require("finance.read")
-            return current.dependencies.collection(
-                resource, page_index=page_index, page_size=page_size, search=search
+            return reference_page(
+                current.dependencies.collection(
+                    resource, page_index=page_index, page_size=page_size, search=search
+                )
             )
 
         @app.get(PREFIX + "/sales-orders/{uid}/")
@@ -232,9 +241,10 @@ def create_app(*, enabled=True, local=False, install_identity=True):
             ):
                 if set(request.query_params) - {"page_index", "page_size", "search", "state"}:
                     raise FinanceError(422, "invalid_query", "Unsupported Finance query")
-                return service().collection(
+                result = service().collection(
                     resource, page_index=page_index, page_size=page_size, search=search, state=state
                 )
+                return reference_page(result) if resource == "invoices" else result
 
             @app.post(prefix + "/", status_code=201, name=resource + "-create")
             def create(payload: create_schema):
@@ -256,7 +266,8 @@ def create_app(*, enabled=True, local=False, install_identity=True):
 
             @app.get(prefix + "/{uid}/", name=resource + "-detail")
             def detail(uid: UUID):
-                return service().get(resource, uid)
+                result = service().get(resource, uid)
+                return reference_record(result) if resource == "invoices" else result
 
             @app.put(prefix + "/{uid}/", name=resource + "-update")
             def edit(uid: UUID, payload: update_schema):

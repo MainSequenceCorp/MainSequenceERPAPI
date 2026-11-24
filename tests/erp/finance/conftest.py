@@ -80,7 +80,9 @@ def business(finance_services):
             data.update(amount="120", external_reference="Observed local fixture")
         return svc.save(resource, {**data, **changes}, request_uid=uid)
 
+    import_parties = []
     yield {
+        "import_parties": import_parties,
         "service": svc,
         "base": base,
         "new": new,
@@ -108,7 +110,7 @@ def business(finance_services):
             steps.append(delete(InvoiceLine).where(InvoiceLine.invoice_uid == uid))
         steps.append(delete(RESOURCES[resource]).where(RESOURCES[resource].uid == uid))
         svc.store.write(steps)
-    for resource, uid in reversed(owned):
+    for resource, uid in reversed(owned + [("parties", uid) for uid in import_parties]):
         base.store.write(
             [
                 delete(BaseAudit).where(BaseAudit.record_uid == uid),

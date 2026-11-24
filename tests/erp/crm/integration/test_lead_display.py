@@ -94,6 +94,7 @@ def test_http_list_and_detail_return_same_labels_and_recheck_read_permission(sig
     assert listing.status_code == detail.status_code == 200
     assert "erp_collection_decision" in store.calls[0]["sql"]
     assert listing.json()["items"][0] == detail.json()
+    assert detail.json()["display_name"] == "Maria Silva · Example Capital"
     assert detail.json()["company_name"] == "Example Capital"
     assert "WHERE t.uid=%(uid)s::uuid AND t.archived_at IS NULL" in store.calls[1]["sql"]
     assert "LEFT JOIN" in store.calls[1]["sql"]

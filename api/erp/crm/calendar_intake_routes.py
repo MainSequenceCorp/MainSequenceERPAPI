@@ -40,5 +40,7 @@ def commit_calendar(request: Request, payload: CommitCalendar):
     if payload.action == "create":
         invoke(lambda: context.require("crm.create"))
     if payload.action == "update":
+        if intake.binding.registration.connector_key == "google-workspace":
+            raise HTTPException(410, "Edit the existing Interaction in CRM.")
         invoke(lambda: context.require("crm.edit"))
     return invoke(lambda: intake.commit(context.actor_uid, payload))

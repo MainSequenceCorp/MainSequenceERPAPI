@@ -19,6 +19,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable, schema_table_name
+from src.erp.display_names import display_label
 
 from .base import Base, VersionedRecord
 from .base import column_info as _info
@@ -91,3 +92,8 @@ class Interaction(VersionedRecord, PlatformManagedMetaTable, Base):
     next_steps: Mapped[str | None] = mapped_column(
         Text(), info=_info("Next steps", "Agreed follow-up.")
     )
+
+    @property
+    def display_name(self) -> str:
+        when = self.occurred_at or self.scheduled_at
+        return display_label(self.subject, str(when)[:10] if when else None)

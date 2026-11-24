@@ -201,7 +201,20 @@ def test_http_contracts_migration_independence(mailings, monkeypatch):
     )
     code = """from api.erp.marketing.main import create_app
 import sys
-assert not any(k.startswith(('src.erp.crm','src.erp.collaboration','src.erp.projects','src.erp.people','src.erp.finance','src.erp.sales','src.erp.catalog')) for k in sys.modules)
+excluded_namespaces = (
+    "src.erp.crm",
+    "src.erp.collaboration",
+    "src.erp.projects",
+    "src.erp.people",
+    "src.erp.finance",
+    "src.erp.sales",
+    "src.erp.catalog",
+)
+assert not any(
+    loaded == namespace or loaded.startswith(namespace + ".")
+    for loaded in sys.modules
+    for namespace in excluded_namespaces
+)
 """
     subprocess.run([sys.executable, "-c", code], check=True)
     schemas = Path(__file__).parent / "contracts/sdk-0.5.19/schemas"

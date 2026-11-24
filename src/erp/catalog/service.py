@@ -10,9 +10,10 @@ from sqlalchemy import func, insert, or_, select, update
 from mainsequence.client.exceptions import BadRequestError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
-from src.erp.collections import read_page
 from src.erp.catalog.metatables import RESOURCES, AuditEvent, Category, Item, Unit, UnitGroup
 from src.erp.catalog.schemas import INPUTS, ConvertInput
+from src.erp.collections import read_page
+from src.erp.display_names import reference_page, reference_record
 from src.erp.module_access import require_module
 
 
@@ -49,7 +50,7 @@ class Service:
         rows = self.store.read(select(table).where(table.c.uid == UUID(str(uid))).limit(1))
         if not rows:
             raise CatalogError(404, "not_found", "Catalog record not found")
-        return rows[0]
+        return reference_record(rows[0], model=RESOURCES[resource])
 
     def collection(
         self,
@@ -89,7 +90,7 @@ class Service:
             predicates.append(table.c.kind == kind)
         if group_uid:
             predicates.append(table.c.group_uid == UUID(str(group_uid)))
-        return read_page(
+        page = read_page(
             self.store,
             table,
             predicates,
@@ -97,6 +98,7 @@ class Service:
             page_index=page_index,
             page_size=page_size,
         )
+        return reference_page(page, model=RESOURCES[resource])
 
     def transact(self, steps):
         try:
@@ -208,6 +210,11 @@ class Service:
         return guards
 
     def save(self, resource, payload, *, uid=None, expected_version=None):
+        target, steps, _ = self.plan_save(resource, payload, uid=uid, expected_version=expected_version)
+        table = self.table(resource)
+        return self.transact([*steps, select(table).where(table.c.uid == target)])[0]
+
+    def plan_save(self, resource, payload, *, uid=None, expected_version=None, create_uid=None):
         self.require(self.permission(resource))
         data = INPUTS[resource].model_validate(payload).model_dump()
         if resource == "units":
@@ -218,7 +225,7 @@ class Service:
             data["purchase_unit_uid"] = data["purchase_unit_uid"] or data["unit_uid"]
         table = self.table(resource)
         creating = uid is None
-        uid = uuid4() if creating else UUID(str(uid))
+        uid = (create_uid or uuid4()) if creating else UUID(str(uid))
         if not creating:
             previous = self.get(resource, uid)
             if resource == "units" and any(
@@ -293,13 +300,8 @@ class Service:
                     label="version",
                 )
             )
-        return self.transact(
-            [
-                *steps,
-                self.audit(resource, uid, "create" if creating else "update", version, fields),
-                select(table).where(table.c.uid == uid),
-            ]
-        )[0]
+        steps.append(self.audit(resource, uid, "create" if creating else "update", version, fields))
+        return uid, steps, {**data, "uid":str(uid), "version":version, "archived_at":None}
 
     def archive(self, resource, uid, expected_version, *, restore=False):
         self.require(self.permission(resource))

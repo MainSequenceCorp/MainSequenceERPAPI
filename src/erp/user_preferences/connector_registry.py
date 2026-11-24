@@ -103,6 +103,11 @@ def read_bindings(store, scope, revision):
         raise invalid("The published ERP connector revision is unavailable", "connector_registry_unavailable", 503)
     try:
         bindings = [Binding.model_validate(binding) for binding in row["bindings"]]
+        # Historical revisions can include retired mail imports.
+        bindings = [
+            binding for binding in bindings
+            if binding.workflow_key not in {"people.mail-import", "base.mail-import", "projects.mail-import"}
+        ]
         if any(binding.workflow_key not in WORKFLOWS for binding in bindings):
             raise ValueError
         return {binding.key: binding for binding in bindings}

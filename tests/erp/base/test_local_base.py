@@ -14,7 +14,7 @@ from api.erp.base.local import create_app
 from api.erp.base.main import create_app as hosted_app
 from api.erp.base.main import discovery
 from metatables import upgrade_application
-from src.erp.base.metatables import RESOURCES, AuditEvent
+from src.erp.base.metatables import RESOURCES, AuditEvent, Party
 from src.erp.base.schemas import AffiliationInput, PartyInput, PreferenceInput, RoundInput
 from src.erp.base.seed import seed
 from src.erp.base.service import BaseError, Service
@@ -263,7 +263,12 @@ def test_local_http_identity_discovery_and_validation(base_service, records):
         assert response.json() == discovery("parties")
         assert client.get("/api/base/v1/parties/discovery/?page_size=2").status_code == 422
         assert client.get("/api/base/v1/parties/?page_size=101").status_code == 422
-        assert client.get(f"/api/base/v1/parties/{row['uid']}/").json()["name"] == "HTTP fixture"
+        detail = client.get(f"/api/base/v1/parties/{row['uid']}/").json()
+        assert detail["name"] == detail["display_name"] == "HTTP fixture"
+        page = client.get("/api/base/v1/parties/", params={"search": "HTTP fixture"}).json()
+        assert next(item for item in page["items"] if item["uid"] == row["uid"])[
+            "display_name"
+        ] == "HTTP fixture"
         assert (
             client.post(
                 "/api/base/v1/parties/", json={"name": "x", "kind": "person", "version": 99}
@@ -283,6 +288,43 @@ def test_local_http_identity_discovery_and_validation(base_service, records):
         assert client.get("/api/base/v1/parties/").status_code == 401
     app = hosted_app(enabled=False)
     assert all(not route.path.startswith("/api/base") for route in app.routes)
+
+
+def test_record_responses_use_the_models_computed_display_name(base_service, records, monkeypatch):
+    @property
+    def display_name(self):
+        city = (self.identity or {}).get("city")
+        return f"{self.name} ({city})" if city else self.name
+
+    monkeypatch.setattr(Party, "display_name", display_name)
+    payload = {
+        **party(f"Display name fixture {uuid4()}", "organization"),
+        "identity": {"city": "Vienna"},
+    }
+    row = records("parties", payload)
+    path = f"/api/base/v1/parties/{row['uid']}/"
+    shared_page = base_service.collection("parties", search=row["name"], kind="organization")
+    assert shared_page["items"][0]["display_name"] == f"{row['name']} (Vienna)"
+    with TestClient(
+        create_app(), base_url="http://127.0.0.1", client=("127.0.0.1", 49000)
+    ) as client:
+        detail = client.get(path).json()
+        assert detail["name"] == row["name"]
+        assert detail["display_name"] == f"{row['name']} (Vienna)"
+        page = client.get("/api/base/v1/parties/", params={"search": row["name"]}).json()
+        assert page["items"][0]["display_name"] == detail["display_name"]
+        currencies = client.get("/api/base/v1/currencies/", params={"search": "EUR"}).json()
+        assert any(row["code"] == "EUR" and row["display_name"] == "Euro · EUR"
+                   for row in currencies["items"])
+
+        update = {**payload, "identity": {"city": "Graz"}, "expected_version": row["version"]}
+        rejected = client.put(path, json={**update, "display_name": "Client override"})
+        assert rejected.status_code == 422
+        edited = client.put(path, json=update)
+        assert edited.status_code == 200
+        assert edited.json()["display_name"] == f"{row['name']} (Graz)"
+        assert client.get(path).json()["display_name"] == edited.json()["display_name"]
+    assert "display_name" not in Party.__table__.columns
 
 
 def test_sdk_collection_and_discovery_contracts(base_service):

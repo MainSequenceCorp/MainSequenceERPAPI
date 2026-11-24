@@ -8,8 +8,8 @@ from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
-from api.erp.collections import PageIndex, PageSize, SearchText, collection_get
 from api.erp.base.identity import actor_and_capabilities as base_identity
+from api.erp.collections import PageIndex, PageSize, SearchText, collection_get, reference_page
 from mainsequence.server.fastapi import install_request_identity
 from src.erp.base.service import BaseError
 from src.erp.base.service import Service as BaseService
@@ -170,16 +170,20 @@ def create_app(*, enabled=True, local=False, install_identity=True):
             svc = service()
             svc.require("people.read")
             if resource in {"employees", "departments"}:
-                return svc.collection(
-                    resource,
-                    page_index=page_index,
-                    page_size=page_size,
-                    search=search,
-                    state="active",
-                    operating_company_uid=operating_company_uid,
+                return reference_page(
+                    svc.collection(
+                        resource,
+                        page_index=page_index,
+                        page_size=page_size,
+                        search=search,
+                        state="active",
+                        operating_company_uid=operating_company_uid,
+                    )
                 )
-            return svc.dependencies.collection(
-                resource, page_index=page_index, page_size=page_size, search=search
+            return reference_page(
+                svc.dependencies.collection(
+                    resource, page_index=page_index, page_size=page_size, search=search
+                )
             )
 
         @app.get(PREFIX + "/project-tasks/{uid}/")

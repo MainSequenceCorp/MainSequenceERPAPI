@@ -26,6 +26,7 @@ def plan_contact_import(
     expected_version,
     values,
     adopted,
+    operation_uid=None,
 ):
     actor, source = UUID(str(actor_uid)), UUID(str(source_connection_uid))
     steps = []
@@ -54,7 +55,7 @@ def plan_contact_import(
         steps.append(resources.guard("contact", uid, version, active=True))
     else:
         raise ValueError("Contact updates require the CRM contact editor")
-    now, command = datetime.now(timezone.utc), uuid4()
+    now, command = datetime.now(timezone.utc), operation_uid or uuid4()
     steps.extend(
         [
             insert(table("source_identity")).values(

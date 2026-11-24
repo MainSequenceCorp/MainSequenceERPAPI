@@ -81,6 +81,10 @@ the local API port. `ready/` verifies catalog ownership and initialized defaults
 | `number-sequences` | Configured number allocation, optionally scoped to an operating company |
 
 Every resource has list, discovery, detail, create and full update routes.
+The model's read-only `display_name` property supplies the label in record
+responses. It defaults to `name`. To compose a label from more fields, override
+the property on the owning model and use mapped fields already present in the authorized
+row. For example, a currency model could return `f"{self.name} ({self.code})"`.
 Updates require `expected_version`; archive/restore use separate POST commands.
 Defaults and preferences cannot be archived. Codes, party kind, a company's
 party and a sequence's company are immutable. Parent hierarchies are bounded to

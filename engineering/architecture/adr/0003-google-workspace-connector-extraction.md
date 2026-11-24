@@ -8,6 +8,8 @@ isolated loopback stack for all three. The three-service test verified CRM
 writes and closure using a synthetic Google provider. Hosted rollout remains
 pending.
 
+**Local implementation amendment** · GoogleConnector ADR 0003 moves Google import review and pending evidence into the connector and defines the retirement of CRM’s Submitted records flow. The destination module still authorizes and records each insert. [Connector-owned Google record review](https://github.com/MainSequenceCorp/GoogleConnector/blob/main/docs/adr/0003-connector-owned-google-record-review.md)
+
 ## Decision and current deployment
 
 Apply [ADR 0002](0002-provider-connectors-and-intake-ports.md) in one Google

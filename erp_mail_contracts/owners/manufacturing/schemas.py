@@ -1,0 +1,1 @@
+../../../src/erp/manufacturing/schemas.py

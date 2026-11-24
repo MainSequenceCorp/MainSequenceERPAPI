@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, ClassVar
 
 from sqlalchemy import (
     CheckConstraint,
@@ -19,6 +19,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable, schema_table_name
+from src.erp.display_names import display_label
 
 from .base import Base, VersionedRecord
 from .base import column_info as _info
@@ -158,6 +159,10 @@ class SolutionSellingProspectingProfile(VersionedRecord, PlatformManagedMetaTabl
         JSONB(), info=_info("Diagnosis template", "Unanswered nine-cell question matrix.")
     )
 
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.role)
+
 
 class SolutionSellingLead(VersionedRecord, PlatformManagedMetaTable, Base):
     __tablename__ = schema_table_name("mainsequence_crm", "solution_selling_lead")
@@ -201,6 +206,14 @@ class SolutionSellingLead(VersionedRecord, PlatformManagedMetaTable, Base):
         Uuid(), info=_info("Next task", "Current next-action Task FK.")
     )
     notes: Mapped[str | None] = mapped_column(Text(), info=_info("Notes", "Prospecting context."))
+
+    __display_context__ = ("contact_display_name", "company_name")
+    contact_display_name: ClassVar[str | None] = None
+    company_name: ClassVar[str | None] = None
+
+    @property
+    def display_name(self) -> str:
+        return display_label(self.contact_display_name, self.company_name)
 
 
 class SolutionSellingDiagnosis(VersionedRecord, PlatformManagedMetaTable, Base):
@@ -282,3 +295,7 @@ class SolutionSellingPrompter(VersionedRecord, PlatformManagedMetaTable, Base):
         JSONB(), nullable=False, server_default=text("'{}'"),
         info=_info("Draft constraints", "Optional independent maximum character counts for the rendered body and subject."),
     )
+
+    @property
+    def display_name(self) -> str:
+        return self.name

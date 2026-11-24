@@ -1,17 +1,16 @@
 """Gmail acceptance tests using real local HTTP, governed writes, and signed Google fixture."""
 
-from uuid import uuid4
-
 from .google_calendar_http_fixture import (
+    ROOT,
     authorize_workspace,
     body,
     choose_connector_activation,
-    submit_selected,
+    resolve,
+    selection,
 )
 
 GMAIL = "crm.google-gmail"
 SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
-EXTENSION = "/extensions/google"
 EMAILS = "/api/crm/v1/email-messages/"
 SMALL_QUERY = {
     "query": "from:gmail-correspondent@example.com",
@@ -20,14 +19,11 @@ SMALL_QUERY = {
 }
 
 
-def verify_gmail_http(settings, crm, connector, barrier=None):
+def verify_gmail_http(settings, crm, connector):
     original_id = "gmail-fixture-original"
     other_id = "gmail-fixture-other"
-    new_id = "gmail-fixture-new"
-    select_path = f"{EXTENSION}/email-threads/{{}}/selection/"
-    sync_path = f"{EXTENSION}/email-threads/{{}}/sync/"
     assert connector.post("/api/connector/v1/mailbox/search/", json=SMALL_QUERY).status_code == 403
-    selected = choose_connector_activation(settings, GMAIL, True)
+    choose_connector_activation(settings, GMAIL, True)
     account = authorize_workspace(connector, binding=GMAIL, requested={SCOPE}, granted={SCOPE})
     search = body(connector.post("/api/connector/v1/mailbox/search/", json=SMALL_QUERY))
     assert {item["message_id"] for item in search["items"]} == {original_id, other_id}
@@ -46,41 +42,52 @@ def verify_gmail_http(settings, crm, connector, barrier=None):
     assert [item["candidate"]["email"] for item in correspondents["items"]] == [
         "gmail-correspondent@example.com"
     ]
-    submit_selected(connector, GMAIL, correspondents)
-    resolved = body(
-        crm.post(
-            "/api/crm/v1/intake/resolve/",
-            json={
-                "binding": GMAIL,
-                "claim_tokens": [correspondents["items"][0]["claim_token"]],
-            },
-        )
-    )
-    assert resolved["items"][0]["existing_target_uid"] is None
 
-    contact = body(
-        crm.post("/api/crm/v1/contacts/", json={"first_name": "Gmail fixture Contact"}), 201
-    )
-    context = {"contact_uid": contact["uid"]}
+    query = {
+        "binding": GMAIL,
+        "gmail_query": SMALL_QUERY["query"],
+        "time_min": SMALL_QUERY["time_min"],
+        "time_max": SMALL_QUERY["time_max"],
+    }
+    person = selection(connector, "correspondent", correspondents["items"][0], query)
+    contact = body(resolve(connector, person, "create", first_name="Gmail fixture"))
+    target = {"uid": contact["target_uid"], "version": 1}
     mailbox = "/api/connector/v1/mailbox/"
-    selected_message = body(connector.get(mailbox + "messages/" + original_id + "/"))
-    assert selected_message["message"]["body_text"] == "Reviewed & published"
+    preview = body(connector.get(mailbox + "messages/" + original_id + "/"))
+    assert preview["message"]["body_text"] == "Reviewed & published"
+    command = {"kind": "message", "message_id": original_id, "fingerprint": preview["fingerprint"]}
+    assert (
+        connector.post(ROOT + "selections/", json={**command, "fingerprint": "0" * 64}).status_code
+        == 409
+    )
+    review = body(connector.post(ROOT + "selections/", json=command))
+    assert review["status"] == "needs_review"
     assert body(crm.get(EMAILS))["pageInfo"]["totalItems"] == 0
-    approved = {"message_id": original_id, "reference": str(uuid4()), "fingerprint": selected_message["fingerprint"],
-                "audience": "shared_crm_readers"}
-    assert connector.post(mailbox + "selections/", json={**approved, "fingerprint": "0" * 64}).status_code == 409
-    receipts = body(connector.post(mailbox + "selections/", json=approved))["receipts"]
-    command = {**context, "binding": GMAIL, "reference": receipts["commit"], "audience": "shared_crm_readers"}
-    imports = EMAILS + "intake/imports/"
-    imported = body(crm.post(imports, json=command), 201)
-    assert imported["provider_message_id"] == original_id
-    assert not imported["thread"]["sync_enabled"]
-    assert body(crm.post(imports, json=command), 201)["uid"] == imported["uid"]
+    assert body(settings.get("/api/erp/v1/intake/crm/"))["items"] == []
+    assert resolve(connector, review, "create", target=target).status_code == 422
+    published = body(
+        resolve(connector, review, "create", target=target, audience="shared_crm_readers")
+    )
+    assert published["status"] == "created_after_review"
+    uid = published["target_uid"]
+    assert (
+        body(resolve(connector, review, "create", target=target, audience="shared_crm_readers"))[
+            "target_uid"
+        ]
+        == uid
+    )
     assert body(crm.get(EMAILS))["pageInfo"]["totalItems"] == 1
-    disabled = choose_connector_activation(settings, GMAIL, False)
-    assert disabled["connector_release_uid"] == selected["connector_release_uid"]
-    assert connector.post(mailbox + "selections/", json=approved).status_code == 403
-    assert crm.post(imports, json=command).status_code == 403
-    closed = body(connector.post(f"/api/connector/v1/connections/{account['uid']}/disconnect/", json={"binding": GMAIL}))
-    assert closed["status"] == "disconnected"
-    assert body(crm.get(f"{EMAILS}{imported['uid']}/"))["body_text"] == "Reviewed & published"
+    assert body(connector.post(ROOT + "selections/", json=command))["target_uid"] == uid
+    saved = body(crm.get(EMAILS + uid + "/"))
+    assert saved["body_text"] == "Reviewed & published" and not saved["thread"]["sync_enabled"]
+    choose_connector_activation(settings, GMAIL, False)
+    assert connector.post(ROOT + "selections/", json=command).status_code == 403
+    assert (
+        body(
+            connector.post(
+                f"/api/connector/v1/connections/{account['uid']}/disconnect/",
+                json={"binding": GMAIL},
+            )
+        )["status"]
+        == "disconnected"
+    )

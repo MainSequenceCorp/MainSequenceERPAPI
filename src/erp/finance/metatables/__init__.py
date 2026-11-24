@@ -20,6 +20,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable
 from src.erp.base.metatables import OperatingCompany
+from src.erp.display_names import display_label
 
 
 def field(label, description, type_, *args, **kwargs):
@@ -103,6 +104,10 @@ class Document:
     )
     created_by_uid: Mapped[UUID] = field("Created by", "Verified platform creator.", Uuid())
     updated_by_uid: Mapped[UUID] = field("Updated by", "Verified platform editor.", Uuid())
+
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.party_name)
 
 
 def document_checks(prefix):

@@ -89,7 +89,7 @@ class AffiliationInput(Input, RelationshipDetails):
         if self.starts_on and self.ends_on and self.ends_on < self.starts_on:
             raise ValueError("End date must not precede start date")
         if self.person_uid == self.organization_uid:
-            raise ValueError("Person and organization must differ")
+            raise ValueError("Person and business entity must differ")
         return self
 
 

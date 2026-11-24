@@ -23,6 +23,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable, schema_table_name
+from src.erp.display_names import display_label
 
 from .base import Base
 
@@ -226,3 +227,8 @@ class Deal(PlatformManagedMetaTable, Base):
         nullable=True,
         info={"label": "Source Updated At", "description": "source updated at"},
     )
+
+    @property
+    def display_name(self) -> str:
+        amount = f"{self.amount} {self.currency}" if self.amount is not None and self.currency else None
+        return display_label(self.name, amount)

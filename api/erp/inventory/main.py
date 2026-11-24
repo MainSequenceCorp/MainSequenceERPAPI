@@ -8,9 +8,16 @@ from uuid import UUID
 from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 
-from api.erp.collections import PageIndex, PageSize, SearchText, collection_get
 from api.erp.base.identity import actor_and_capabilities as base_identity
 from api.erp.catalog.identity import actor_and_capabilities as catalog_identity
+from api.erp.collections import (
+    PageIndex,
+    PageSize,
+    SearchText,
+    collection_get,
+    reference_page,
+    reference_record,
+)
 from mainsequence.server.fastapi import install_request_identity
 from src.erp.base.service import BaseError
 from src.erp.base.service import Service as BaseService
@@ -196,15 +203,17 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         ):
             svc = service()
             svc.require("inventory.read")
-            return svc.dependencies.collection(
-                resource, page_index=page_index, page_size=page_size, search=search
+            return reference_page(
+                svc.dependencies.collection(
+                    resource, page_index=page_index, page_size=page_size, search=search
+                )
             )
 
         @app.get(PREFIX + "/references/orders/{uid}/")
         def order(uid: UUID):
             svc = service()
             svc.require("inventory.read")
-            return svc.dependencies.sales().get(uid)
+            return reference_record(svc.dependencies.sales().get(uid))
 
         @app.post(PREFIX + "/from-sales/", status_code=201)
         def from_sales(payload: FromSales):
@@ -272,7 +281,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
             operating_company_uid: UUID | None = None,
             stock_item_uid: UUID | None = None,
         ):
-            return service().collection(
+            result = service().collection(
                 resource,
                 page_index=page_index,
                 page_size=page_size,
@@ -282,10 +291,12 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 operating_company_uid=operating_company_uid,
                 stock_item_uid=stock_item_uid,
             )
+            return reference_page(result) if resource in {"locations", "stock-items"} else result
 
         @app.get(PREFIX + "/{resource}/{uid}/")
         def get(resource: Resource, uid: UUID):
-            return service().get(resource, uid)
+            result = service().get(resource, uid)
+            return reference_record(result) if resource in {"locations", "stock-items"} else result
 
         @collection_get(app, PREFIX + "/{resource}/{uid}/audit/")
         def history(

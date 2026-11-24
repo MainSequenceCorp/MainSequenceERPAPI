@@ -13,6 +13,7 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
+from src.erp.display_names import reference_page, reference_record
 from src.erp.module_access import require_module
 
 from ..contracts import (
@@ -22,6 +23,7 @@ from ..contracts import (
     normalized_patch,
     validate_payload,
 )
+from ..metatables import MODELS
 from ..models.affiliations import AffiliationCreate, AffiliationPatch, AffiliationTransition
 from ..models.bootstrap import SettingsPatch
 from ..models.deals import MoveDeal
@@ -60,6 +62,29 @@ class ServiceUnavailable(RuntimeError):
 
 class AccessDenied(PermissionError):
     """The actor lacks a required CRM capability."""
+
+DISPLAY_MODELS = {
+    resource: MODELS[table]
+    for resource, table in {
+        "companies": "company",
+        "deals": "deal",
+        "tasks": "task",
+        "interactions": "interaction",
+        "leads": "solution_selling_lead",
+        "prospecting-profiles": "solution_selling_prospecting_profile",
+        "prompters": "solution_selling_prompter",
+    }.items()
+}
+
+
+def _display_record(resource, row):
+    model = DISPLAY_MODELS.get(resource)
+    return reference_record(row, model=model) if model else row
+
+
+def _display_page(resource, page):
+    model = DISPLAY_MODELS.get(resource)
+    return reference_page(page, model=model) if model else page
 
 
 RECORD_PATCHES: dict[str, type[BaseModel]] = {
@@ -193,11 +218,11 @@ class CRMOperations:
         self.context.require("crm.read")
         if callable(scope):
             scope = scope()
-        return self.resources.collection(resource, validate_scope(resource, scope))
+        return _display_page(resource, self.resources.collection(resource, validate_scope(resource, scope)))
 
     def get_resource(self, resource: str, uid: uuid.UUID) -> dict[str, Any]:
         self.context.require("crm.read")
-        return self.resources.detail(resource, uid)
+        return _display_record(resource, self.resources.detail(resource, uid))
 
     def adopt_party(self, resource, payload):
         from ..base_adoption.models import AdoptParty
@@ -205,8 +230,9 @@ class CRMOperations:
         data = validated_model(AdoptParty, payload)
         if resource not in ("contacts", "companies") or not hasattr(self.resources, "identity_resources"):
             raise ServiceUnavailable("Directory adoption is not active")
-        return self.resources.identity_resources.adopt(resource, self.context.actor_uid,
+        row = self.resources.identity_resources.adopt(resource, self.context.actor_uid,
             data.party_uid, data.expected_party_version)
+        return _display_record(resource, row)
 
     def create_resource(self, resource: str, payload: dict[str, Any]) -> dict[str, Any]:
         self.context.require("crm.create")
@@ -216,7 +242,7 @@ class CRMOperations:
         else:
             data = validate_payload(f"{singular.title()}Create", payload)
         self._owner(data)
-        return self.resources.create(resource, self.context.actor_uid, data)
+        return _display_record(resource, self.resources.create(resource, self.context.actor_uid, data))
 
     def update_resource(
         self, resource: str, uid: uuid.UUID, payload: dict[str, Any]
@@ -239,7 +265,8 @@ class CRMOperations:
         if resource == "tasks" and existing.get("source_email_message_uid") and str(data.get("contact_uid")) != str(existing["contact_uid"]):
             raise ResourceConflict("An email follow-up must stay with its conversation's Contact")
         self._owner(data)
-        return self.resources.update(resource, self.context.actor_uid, uid, expected_version, data)
+        row = self.resources.update(resource, self.context.actor_uid, uid, expected_version, data)
+        return _display_record(resource, row)
 
     def archive_resource(
         self, resource: str, uid: uuid.UUID, expected_version: int, *, archived: bool
@@ -251,9 +278,10 @@ class CRMOperations:
             or expected_version < 1
         ):
             raise self._invalid("expected_version")
-        return self.resources.archive(
+        row = self.resources.archive(
             resource, self.context.actor_uid, uid, expected_version, archived
         )
+        return _display_record(resource, row)
 
     def complete_task(
         self, uid: uuid.UUID, expected_version: int, *, completed: bool
@@ -265,9 +293,10 @@ class CRMOperations:
             or expected_version < 1
         ):
             raise self._invalid("expected_version")
-        return self.resources.task_completion(
+        row = self.resources.task_completion(
             self.context.actor_uid, uid, expected_version, completed
         )
+        return _display_record("tasks", row)
 
     # Core relationship and board commands.
     def transition_company(self, contact_uid: uuid.UUID, payload: BaseModel) -> dict[str, Any]:
@@ -437,18 +466,19 @@ class CRMOperations:
             resource, set()
         ):
             raise self._invalid("status")
-        return self.records.collection(
+        page = self.records.collection(
             resource,
             page_index=page_index,
             page_size=page_size,
             search=search,
             filters=validated_filters,
         )
+        return _display_page(resource, page)
 
     def get_record(self, resource: str, uid: uuid.UUID) -> dict[str, Any]:
         self.context.require("crm.read")
         self._record_enabled(resource)
-        return self.records.detail(resource, uid)
+        return _display_record(resource, self.records.detail(resource, uid))
 
     def can_delete_prompters(self) -> bool:
         self.context.require("crm.read")
@@ -476,7 +506,7 @@ class CRMOperations:
         if resource == "leads" and payload.owner_uid is not None:
             if not self.context.directory.is_selectable(payload.owner_uid):
                 raise self._invalid("owner_uid")
-        return self.records.create(resource, self.context.actor_uid, payload)
+        return _display_record(resource, self.records.create(resource, self.context.actor_uid, payload))
 
     def update_record(self, resource: str, uid: uuid.UUID, payload: BaseModel) -> dict[str, Any]:
         self.context.require("crm.edit")
@@ -494,7 +524,7 @@ class CRMOperations:
         if resource == "leads" and candidate.owner_uid is not None:
             if not self.context.directory.is_selectable(candidate.owner_uid):
                 raise self._invalid("owner_uid")
-        return self.records.update(
+        row = self.records.update(
             resource,
             self.context.actor_uid,
             uid,
@@ -502,6 +532,7 @@ class CRMOperations:
             changes,
             candidate,
         )
+        return _display_record(resource, row)
 
     def render_prompter(self, uid: uuid.UUID, payload: BaseModel) -> dict[str, Any]:
         self.context.require("crm.read")

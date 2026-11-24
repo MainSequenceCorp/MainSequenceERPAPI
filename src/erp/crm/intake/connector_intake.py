@@ -160,7 +160,7 @@ class ContactsIntake:
     @staticmethod
     def _source_identity(source_uid, external_id):
         identity = table("source_identity")
-        return select(identity.c.target_uid).where(
+        return select(identity.c.target_uid, identity.c.source_payload_hash, identity.c.last_import_job_uid).where(
             identity.c.source_connection_uid == source_uid,
             identity.c.entity_type == "contact",
             identity.c.external_id == external_id,
@@ -190,38 +190,41 @@ class ContactsIntake:
         )
 
     def resolve(self, actor: UUID, request: ResolveContacts):
-        items = []
+        return {"items": [self.inspect(actor, self._redeem(actor, token, "resolve")) for token in request.claim_tokens]}
+
+    def inspect(self, actor, claim):
         contact = table("contact")
-        for token in request.claim_tokens:
-            claim = self._redeem(actor, token, "resolve")
-            if not self.store.read(self._fence_query(actor, claim)):
-                raise ResourceConflict("The Contacts grant has closed. Review it again after connecting.")
-            link = self._source_identity(source_account_uid(self.store, claim.account_key, self.binding.registration), claim.external_id)
-            linked = self.store.read(link)
-            existing = self.store.read(
-                select(contact.c.version, contact.c.archived_at)
-                .where(contact.c.uid == UUID(linked[0]["target_uid"]))
-            ) if linked else []
-            items.append({
-                "external_id": claim.external_id,
-                "existing_target_uid": linked[0]["target_uid"] if linked else None,
-                "existing_target_version": existing[0]["version"] if existing else None,
-                "existing_target_archived": bool(linked and (not existing or existing[0]["archived_at"])),
-                "matched_contacts": [
-                    {
-                        "uid": row["uid"],
-                        "version": row["version"],
-                        "display_name": " ".join(
-                            part for part in (row["first_name"], row["last_name"]) if part
-                        ),
-                    }
-                    for row in (self._matches(claim.email) if not linked else [])
-                ],
-            })
-        return {"items": items}
+        if not self.store.read(self._fence_query(actor, claim)):
+            raise ResourceConflict("The Contacts grant has closed. Review it again after connecting.")
+        link = self._source_identity(source_account_uid(self.store, claim.account_key, self.binding.registration), claim.external_id)
+        linked = self.store.read(link)
+        existing = self.store.read(
+            select(contact.c.version, contact.c.archived_at)
+            .where(contact.c.uid == UUID(linked[0]["target_uid"]))
+        ) if linked else []
+        return {
+            "external_id": claim.external_id,
+            "existing_target_uid": linked[0]["target_uid"] if linked else None,
+            "source_hash": linked[0]["source_payload_hash"] if linked else None,
+            "operation_uid": linked[0]["last_import_job_uid"] if linked else None,
+            "existing_target_version": existing[0]["version"] if existing else None,
+            "existing_target_archived": bool(linked and (not existing or existing[0]["archived_at"])),
+            "matched_contacts": [
+                {
+                    "uid": row["uid"],
+                    "version": row["version"],
+                    "display_name": " ".join(
+                        part for part in (row["first_name"], row["last_name"]) if part
+                    ) or claim.email,
+                }
+                for row in (self._matches(claim.email) if not linked else [])
+            ],
+        }
 
     def commit(self, actor: UUID, request: CommitContact):
-        claim = self._redeem(actor, request.claim_token, "commit")
+        return self.apply(actor, request, self._redeem(actor, request.claim_token, "commit"))
+
+    def apply(self, actor, request, claim, operation_uid=None):
         if request.action == "skip":
             return {"status": "skipped"}
         if request.action == "link":
@@ -252,6 +255,7 @@ class ContactsIntake:
             external_id=claim.external_id,
             payload_hash=claim.payload_hash,
             action=request.action,
+            operation_uid=operation_uid,
             target_uid=request.target_uid,
             expected_version=request.expected_version,
             values=proposed,

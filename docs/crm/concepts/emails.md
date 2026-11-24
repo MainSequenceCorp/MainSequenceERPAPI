@@ -21,13 +21,7 @@ Gmail access is actor-owned. Connecting, search and preview never store messages
 An explicit import saves only the reviewed message IDs and CRM context into shared
 history. New source conversations start with sync off; adding history to an already
 enrolled source does not change its sync choice. Account/message uniqueness prevents duplication across reconnect and retry.
-Connect through **Settings → Connectors → Gmail**. GoogleConnector owns the
-private Gmail grant, source reads, and review tokens. CRM validates the
-business context, publishes the selected copies, and owns enrollment and
-the saved history.
-A separate owner action enrolls one thread for future replies. The connector confirms that selection with CRM before reading an eligible
-message body. CRM checks the account, grant generation, capabilities and
-selection version in the write. Same-contact threads are not implicitly eligible.
+Open **Settings → Connectors → Google Workspace → Configure** to review a message privately. GoogleConnector collects the Contact, optional CRM context and shared audience before sending the selected body to the insert command. CRM checks the destination and grant, then saves the message and its source identity. [Manual import API](../api/google-workspace.md)
 
 Synchronization uses exact Gmail thread reads and persisted message identities,
 not mailbox-wide history. The reader checks its selected thread every minute while

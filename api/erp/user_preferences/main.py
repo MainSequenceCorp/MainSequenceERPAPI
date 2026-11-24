@@ -6,6 +6,8 @@ from hmac import compare_digest
 from importlib import import_module
 from uuid import UUID
 
+from erp_mail_contracts import FINANCE_MAIL, ImportCommand, ImportResult
+from erp_mail_contracts.commands import WORKFLOW_CLASSES
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import TypeAdapter
@@ -15,10 +17,18 @@ from mainsequence.client import OrganizationEnvironment, User
 from mainsequence.server.fastapi import install_request_identity
 from src.agents.assistant_contracts import AssistantMetadata
 from src.agents.crm.discovery import resolve_assistant
+from api.erp.user_preferences.directory_contacts import DirectoryContact, add_person
+from src.erp.base.service import BaseError
+from src.erp.crm.intake.google_records import GoogleRecordCommand
 from src.erp.catalog_bindings import load_active_catalog
+from src.erp.finance.banking_contracts import (
+    BankingConnectorAccountLink,
+    BankingConnectorAccountOptions,
+)
+from src.erp.finance.errors import FinanceError
 from src.erp.modules import REQUIRED_MODULES, module_closure
 from src.erp.user_preferences import connector_catalog
-from src.erp.user_preferences.admission import require_integration
+from src.erp.user_preferences.admission import guard_active, require_integration
 from src.erp.user_preferences.connector_registry import (
     local_target,
     publish_bindings,
@@ -77,10 +87,9 @@ def _reader(actor, *, local):
 
 
 def _workflow_access(actor, workflow, *, local):
-    if workflow.module == "finance":
-        from api.erp.finance.identity import actor_and_capabilities
-
-        person, capabilities = actor_and_capabilities(local=local)
+    if workflow.module != "crm":
+        identity = import_module(f"api.erp.{workflow.module}.identity")
+        person, capabilities = identity.actor_and_capabilities(local=local)
         return actor == person and workflow.permissions <= capabilities
     if local:
         # All CRM business permissions except export apply to the locally verified person.
@@ -101,7 +110,7 @@ def _connector_actor(request, actor, scope, binding, *, local, operation):
         if str(person.uid) != str(actor):
             raise UserPreferencesError(403, "forbidden", "Connector actor is not the local person")
         require_workflow_admin(binding, lambda: person)
-        return
+        return person
 
     caller = User.get_logged_user()
     if binding.workload_uid != UUID(str(caller.uid)):
@@ -116,25 +125,74 @@ def _connector_actor(request, actor, scope, binding, *, local, operation):
     organization = OrganizationEnvironment.get_by_uid(str(scope)).organization_owner_uid
     actor_org = getattr(person.organization, "uid", None)
     teams = {str(getattr(team, "uid", team)) for team in person.organization_teams}
+    if binding.workflow.module == "base" and binding.workflow_key == "base.people-import":
+        from api.erp.base.identity import capabilities_for_person
+
+        required = "base.write" if operation == "configure" else "base.read"
+        if str(actor_org) != str(organization) or required not in capabilities_for_person(person):
+            raise UserPreferencesError(403, "forbidden", "Business Directory access is required")
+        require_workflow_admin(binding, lambda: person)
+        return person
+    if binding.key in WORKFLOW_CLASSES and binding.key != FINANCE_MAIL:
+        owner_policy = import_module(f"api.erp.{binding.workflow.module}.identity")
+        if str(actor_org) != str(
+            organization
+        ) or not binding.workflow.permissions <= owner_policy.capabilities_for_person(person):
+            raise UserPreferencesError(
+                403, "forbidden", "The destination module requires write permission"
+            )
+        require_workflow_admin(binding, lambda: person)
+        return
     if binding.workflow.module == "finance":
         from api.erp.finance.identity import finance_capabilities, finance_role_groups
 
-        required = "finance.configure" if operation == "configure" else "finance.read"
+        required = (
+            "finance.configure"
+            if operation == "configure"
+            else "finance.write"
+            if binding.key == FINANCE_MAIL
+            else "finance.read"
+        )
         if str(actor_org) != str(organization) or required not in finance_capabilities(
             teams, person.is_organization_admin is True, finance_role_groups()
         ):
             raise UserPreferencesError(403, "forbidden", "Finance permission is required")
         require_workflow_admin(binding, lambda: person)
         return
-    if (
-        actor_org != organization
-        or (
-            person.is_organization_admin is not True
-            and not teams & PlatformPolicy.from_environment().writer_team_uids
-        )
+    if actor_org != organization or (
+        person.is_organization_admin is not True
+        and not teams & PlatformPolicy.from_environment().writer_team_uids
     ):
         raise UserPreferencesError(403, "forbidden", "CRM import permission is required")
     require_workflow_admin(binding, lambda: person)
+    return person
+
+
+def _banking_account_peer(request, key, payload, *, local):
+    from src.erp.base.service import Service as BaseService
+    from src.erp.base.store import Store as BaseStore
+    from src.erp.finance.banking import WORKFLOW, Banking
+    from src.erp.finance.dependencies import Dependencies
+    from src.erp.finance.service import Service as FinanceService
+    from src.erp.finance.store import Store as FinanceStore
+
+    if key != "banking.finance.bank-reconciliation":
+        raise UserPreferencesError(404, "not_found", "Unknown Banking workflow")
+    if request.query_params:
+        raise UserPreferencesError(422, "invalid_query", "Bank account linking accepts no query fields")
+    scope = scope_for_request(request, local=local)
+    policy = require_integration(scope, key, local=local)
+    binding = policy["connector_binding"]
+    if binding.workflow_key != WORKFLOW:
+        raise UserPreferencesError(404, "not_found", "Unknown Banking workflow")
+    _connector_actor(request, payload.actor_uid, scope, binding, local=local, operation="configure")
+    if (binding.installation_uid, binding.generation) != (payload.installation_uid, payload.binding_generation):
+        raise UserPreferencesError(409, "binding_changed", "The Banking connection settings changed")
+    base = BaseService(BaseStore(local_only=local), payload.actor_uid, {"base.read"})
+    finance = FinanceService(
+        FinanceStore(local_only=local), payload.actor_uid, {"finance.configure"}, Dependencies(base)
+    )
+    return Banking(finance, scope, local=local), policy
 
 
 def ready_modules(store, *, local, candidates=None):
@@ -413,9 +471,73 @@ def create_app(*, local=False, install_identity=True):
             "installation_uid": binding.installation_uid,
         }
 
+
+    @app.post(PREFIX + "/integrations/{key}/directory-person/")
+    def google_directory_person(request: Request, key: str, payload: DirectoryContact):
+        scope = scope_for_request(request, local=local)
+        policy = require_integration(scope, key, local=local)
+        binding = policy["connector_binding"]
+        if binding.workflow_key != "base.people-import":
+            raise UserPreferencesError(404, "unknown_workflow", "People import is unavailable")
+        person = _connector_actor(request, payload.actor_uid, scope, binding, local=local, operation="configure")
+        return add_person(payload, binding, person, scope, policy["version"], local=local)
+
+    @app.post(PREFIX + "/integrations/{key}/record-import/")
+    def google_record_import(request: Request, key: str, payload: GoogleRecordCommand):
+        from api.erp.crm.service_adapter import invoke
+        from src.erp.crm.intake.google_records import BINDINGS, run
+        from src.erp.crm.platform.hosted_runtime import PlatformDirectory, PlatformPolicy
+        from src.erp.crm.platform.local_runtime import LocalSdkUserDirectory, LocalSdkUserPolicy
+        from src.erp.crm.services.operations import CRMContext
+        from src.erp.module_access import admission, admission_for
+
+        scope = scope_for_request(request, local=local)
+        policy = require_integration(scope, key, local=local)
+        binding = policy["connector_binding"]
+        if (key != BINDINGS[payload.kind] or binding.connector_key != "google-workspace"
+                or binding.workflow.module != "crm"):
+            raise UserPreferencesError(404, "unknown_binding", "Unknown Google CRM import")
+        person = _connector_actor(request, payload.actor_uid, scope, binding, local=local, operation="read")
+        if (payload.grant.installation_uid, payload.binding_generation) != (binding.installation_uid, binding.generation):
+            raise UserPreferencesError(409, "binding_changed", "The connector installation changed")
+        if local:
+            permissions, directory = LocalSdkUserPolicy(payload.actor_uid), LocalSdkUserDirectory(person)
+        else:
+            permissions = PlatformPolicy.from_environment().for_verified_person(person)
+            directory = PlatformDirectory()
+        current = admission_for(scope, local=local, policy=policy, provisioned=provisioned_module_keys())
+        token = admission.set(current)
+        try:
+            ctx = CRMContext(actor_uid=payload.actor_uid, policy=permissions, directory=directory)
+            return invoke(lambda: run(payload, binding, scope, ctx, local=local))
+        finally:
+            admission.reset(token)
+
+    @app.post(PREFIX + "/integrations/{key}/mail-import/", response_model=ImportResult)
+    def import_mail_event(request: Request, key: str, payload: ImportCommand):
+        from api.erp.user_preferences.mail_import import dispatch
+
+        if key not in WORKFLOW_CLASSES or payload.assertion.classification not in WORKFLOW_CLASSES[key][payload.stream]:
+            raise UserPreferencesError(404, "integration_not_found", "Unknown email import binding")
+        scope = scope_for_request(request, local=local)
+        policy = require_integration(scope, key, local=local)
+        binding = policy["connector_binding"]
+        _connector_actor(request, payload.actor_uid, scope, binding, local=local, operation="read")
+        if (binding.workflow_key, binding.installation_uid, binding.generation) != (
+            key.removeprefix("google-workspace."),
+            payload.installation_uid,
+            payload.binding_generation,
+        ):
+            raise UserPreferencesError(409, "stale_binding", "The email import binding changed")
+        person = _person(local=True) if local else active_hosted_person(payload.actor_uid)
+        if not person or str(person.uid) != str(payload.actor_uid):
+            raise UserPreferencesError(
+                403, "forbidden", "Email import requires the enrolled person"
+            )
+        return dispatch(key, payload, person, scope, policy["version"], local=local)
+
     @app.post(PREFIX + "/integrations/{key}/operating-companies/")
     def connector_operating_companies(request: Request, key: str, payload: BankingCompanyInput):
-        from src.erp.base.service import BaseError
         from src.erp.base.service import Service as BaseService
         from src.erp.base.store import Store as BaseStore
         from src.erp.finance.banking import WORKFLOW
@@ -440,12 +562,37 @@ def create_app(*, local=False, install_identity=True):
             "pageInfo": page["pageInfo"],
         }
 
+    @app.post(PREFIX + "/integrations/{key}/bank-account-options/")
+    def connector_bank_account_options(request: Request, key: str, payload: BankingConnectorAccountOptions):
+        bank, _ = _banking_account_peer(request, key, payload, local=local)
+        try:
+            return bank.account_link_options(
+                payload.operating_company_uid, payload.installation_uid, payload.source_account_uid
+            )
+        except (BaseError, FinanceError) as exc:
+            raise UserPreferencesError(exc.status, exc.code, exc.message) from exc
+
+    @app.post(PREFIX + "/integrations/{key}/bank-account-link/")
+    def connector_bank_account_link(request: Request, key: str, payload: BankingConnectorAccountLink):
+        bank, policy = _banking_account_peer(request, key, payload, local=local)
+        guards = guard_active(
+            bank.scope, ("finance",), bank.store.data_source_uid, local=local, policy_version=policy["version"]
+        )
+        try:
+            return bank.save_source_mapping(
+                payload.source, payload.installation_uid, payload.bank_account_uid, guards=guards
+            )
+        except (BaseError, FinanceError) as exc:
+            raise UserPreferencesError(exc.status, exc.code, exc.message) from exc
+
     @app.post(PREFIX + "/integrations/{key}/evidence/")
     def receive_evidence(request: Request, key: str, payload: Delivery):
         scope = scope_for_request(request, local=local)
         policy = require_integration(scope, key, local=local)
         operation = "configure" if any(item.purpose == "source" for item in payload.items) else "read"
         _connector_actor(request, payload.actor_uid, scope, policy["connector_binding"], local=local, operation=operation)
+        if policy["connector_binding"].connector_key == "google-workspace" and policy["connector_binding"].workflow.module == "crm":
+            raise UserPreferencesError(410, "review_moved", "Review this record in Google Workspace.")
         return accept(scope, policy, payload, local=local)
 
     if install_identity:

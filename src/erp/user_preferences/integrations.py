@@ -34,8 +34,20 @@ class Workflow:
 WORKFLOWS = {
     workflow.key: workflow for workflow in (
         Workflow(
+            "purchasing.mail-import", "purchasing", "Import emailed purchase documents", "gmail.purchasing-import",
+            ("gmail.purchasing-import",), frozenset({"purchasing.read","purchasing.write"}),
+        ),
+        Workflow(
+            "finance.mail-import", "finance", "Import emailed bills", "gmail.erp-import",
+            ("gmail.erp-import",), frozenset({"finance.read", "finance.write"}),
+        ),
+        Workflow(
             "finance.bank-reconciliation", "finance", "Bank reconciliation", "banking.transactions",
             ("banking.transactions",), frozenset({"finance.read"}),
+        ),
+        Workflow(
+            "base.people-import", "base", "Add contacts to People", "people.contacts",
+            ("people.contacts",), frozenset({"base.read"}),
         ),
         Workflow(
             "crm.contacts-import", "crm", "Contacts import", "people.contacts",

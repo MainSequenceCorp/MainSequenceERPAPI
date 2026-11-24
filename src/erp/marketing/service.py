@@ -9,6 +9,7 @@ from mainsequence.client.exceptions import BadRequestError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.collections import decode_json_rows, json_rows, read_page
+from src.erp.display_names import reference_page, reference_record
 from src.erp.module_access import admission, require_module
 
 from .errors import MarketingError
@@ -105,7 +106,7 @@ class Service:
                 mode="local_capture",
             )
             row["events"] = self.events(uid)["items"]
-        return row
+        return reference_record(row, model=Subscriber) if resource == "subscribers" else row
 
     def paginate(self, model, terms, order, *, page_index=0, page_size=25):
         return read_page(
@@ -148,13 +149,14 @@ class Service:
             )
         if resource == "recipients":
             return self._recipient_page(terms, mailing_uid, page_index, page_size)
-        return self.paginate(
+        page = self.paginate(
             model,
             terms,
             [model.created_at.desc(), model.uid],
             page_index=page_index,
             page_size=page_size,
         )
+        return reference_page(page, model=Subscriber) if resource == "subscribers" else page
 
     def _recipient_page(self, terms, mailing_uid, page_index, page_size):
         recipients = Recipient.__table__

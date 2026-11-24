@@ -9,8 +9,8 @@ from fastapi.responses import JSONResponse
 from pydantic import Field, create_model
 from sqlalchemy import select
 
+from api.erp.collections import PageIndex, PageSize, SearchText, reference_page, reference_record
 from mainsequence.server.fastapi import install_request_identity
-from api.erp.collections import PageIndex, PageSize, SearchText
 from src.erp.catalog.metatables import RESOURCES, AuditEvent
 from src.erp.catalog.schemas import INPUTS, ConvertInput, VersionInput
 from src.erp.catalog.service import CatalogError, Service
@@ -189,14 +189,16 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 group_uid: UUID | None = None,
             ):
                 validate_query(request)
-                return service().collection(
-                    resource,
-                    page_index=page_index,
-                    page_size=page_size,
-                    search=search,
-                    archived=archived,
-                    kind=kind,
-                    group_uid=group_uid,
+                return reference_page(
+                    service().collection(
+                        resource,
+                        page_index=page_index,
+                        page_size=page_size,
+                        search=search,
+                        archived=archived,
+                        kind=kind,
+                        group_uid=group_uid,
+                    )
                 )
 
             def describe(request: Request):
@@ -210,7 +212,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
             create_record.__annotations__["payload"] = model
 
             def read_record(uid: UUID):
-                return service().get(resource, uid)
+                return reference_record(service().get(resource, uid))
 
             def edit_record(uid: UUID, payload):
                 return service().save(

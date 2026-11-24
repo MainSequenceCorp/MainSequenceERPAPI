@@ -18,6 +18,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable
+from src.erp.display_names import display_label
 
 
 def field(label, description, type_, *args, **kwargs):
@@ -69,6 +70,10 @@ class Department(Owned, Tracked, PlatformManagedMetaTable, Base):
     )
     state: Mapped[str] = field("Status", "Active or archived department.", String(16))
 
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.company_name)
+
 
 class Employee(Owned, Tracked, PlatformManagedMetaTable, Base):
     __tablename__ = "erp_people__employee"
@@ -115,6 +120,10 @@ class Employee(Owned, Tracked, PlatformManagedMetaTable, Base):
     state: Mapped[str] = field(
         "Status", "Active or archived employment record.", String(16), index=True
     )
+
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.department_name or self.job_title, self.company_name)
 
 
 class AbsenceRequest(Owned, Tracked, PlatformManagedMetaTable, Base):

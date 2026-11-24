@@ -91,6 +91,22 @@ class SourceMapping(Input):
     bank_account_uid: UUID | None = None
 
 
+class BankingConnectorAccountRequest(Input):
+    actor_uid: UUID
+    installation_uid: UUID
+    binding_generation: Version
+
+
+class BankingConnectorAccountOptions(BankingConnectorAccountRequest):
+    operating_company_uid: UUID
+    source_account_uid: UUID | None = None
+
+
+class BankingConnectorAccountLink(BankingConnectorAccountRequest):
+    source: SourceAccount
+    bank_account_uid: UUID | None
+
+
 class FenceChange(Input):
     binding: KEY
     action: Literal["open", "close"]

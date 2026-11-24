@@ -11,6 +11,7 @@ from mainsequence.client.exceptions import BadRequestError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.collections import read_page
+from src.erp.display_names import reference_page, reference_record
 from src.erp.module_access import require_module
 
 from .errors import PurchasingError
@@ -41,7 +42,7 @@ class Service:
         if not rows:
             raise PurchasingError(404, "not_found", "Purchasing order not found")
         return {
-            **rows[0],
+            **reference_record(rows[0], model=Order),
             "receipts": self.store.read(
                 select(Receipt.__table__).where(Receipt.order_uid == uid).limit(100)
             ),
@@ -65,7 +66,7 @@ class Service:
             )
         if state:
             terms.append(Order.state == state)
-        return read_page(
+        page = read_page(
             self.store,
             Order.__table__,
             terms,
@@ -73,6 +74,7 @@ class Service:
             page_index=page_index,
             page_size=page_size,
         )
+        return reference_page(page, model=Order)
 
     def transact(self, steps):
         try:
@@ -197,6 +199,11 @@ class Service:
         return values, lines
 
     def save(self, payload, *, request_uid=None, uid=None, expected_version=None):
+        target, steps = self.plan_save(payload,request_uid=request_uid,uid=uid,expected_version=expected_version)
+        self.transact(steps)
+        return self.get(target)
+
+    def plan_save(self, payload, *, request_uid=None, uid=None, expected_version=None):
         self.require("purchasing.write")
         data = OrderInput.model_validate(payload)
         creating = uid is None
@@ -241,10 +248,8 @@ class Service:
             ]
         if lines:
             steps.append(insert(OrderLine).values(lines))
-        self.transact(
-            [*steps, self.audit(uid, "create" if creating else "update", version, values.keys())]
-        )
-        return self.get(uid)
+        steps.append(self.audit(uid, "create" if creating else "update", version, values.keys()))
+        return uid, steps
 
     def transition(self, uid, action, expected_version):
         self.require("purchasing.write")
@@ -498,6 +503,11 @@ class Service:
         return inventory.plan_received_guard(moves)
 
     def bill(self, uid, payload):
+        _, steps = self.plan_bill(uid,payload)
+        self.transact(steps)
+        return self.get(uid)
+
+    def plan_bill(self, uid, payload, *, supplier_reference=None):
         self.require("purchasing.manage")
         data = BillInput.model_validate(payload)
         row = self.get(uid)
@@ -513,10 +523,9 @@ class Service:
         finance = self.dependencies.finance()
         self.same_source(finance)
         bill_uid, plan = finance.plan_from_purchase(
-            row, data.model_dump(exclude={"expected_version"})
+            row, data.model_dump(exclude={"expected_version"}), **({"supplier_reference":supplier_reference} if supplier_reference else {})
         )
-        self.transact(
-            [
+        return bill_uid, [
                 self.guard(row, data.expected_version, {"bill_uid": bill_uid}),
                 *receipts,
                 *plan,
@@ -524,5 +533,3 @@ class Service:
                     UUID(row["uid"]), "vendor-bill", data.expected_version + 1, ["bill_uid"]
                 ),
             ]
-        )
-        return self.get(uid)

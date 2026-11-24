@@ -15,6 +15,12 @@ other_account = "other-fixture-account"
 revoke_errors = set()
 pull_errors = set()
 quota_errors = set()
+transaction_reads = {}
+
+
+@app.get("/fixture/{identifier}/reads")
+def reads(identifier: UUID):
+    return transaction_reads.get(str(identifier), [])
 
 
 @app.get("/healthz")
@@ -127,8 +133,11 @@ def accounts(identifier: UUID, balances: bool):
 
 @app.get(api_root + "/connections/{identifier}/transactions")
 def transactions(
-    identifier: UUID, enrich: bool, account_id: str | None = None, continuation: str | None = None
+    identifier: UUID, enrich: bool, account_id: str | None = None, continuation: str | None = None,
+    date_from: str | None = None, date_to: str | None = None,
 ):
+    if not continuation:
+        transaction_reads.setdefault(str(identifier), []).append({"from": date_from, "through": date_to})
     assert not enrich and connections[str(identifier)]["status"] == "active"
     if str(identifier) in quota_errors:
         quota_errors.remove(str(identifier))
@@ -165,6 +174,11 @@ def transactions(
                 {**row, "status": "PDNG"},
             ],
         }
+    if date_to and date_to != "2024-02-07":
+        return {"complete": True, "transactions": [{
+            **row, "entry_reference": "scheduled-booking", "booking_date": date_to,
+            "remittance_information": ["Scheduled fixture booking"],
+        }]}
     assert account_id == account
     return {
         "complete": False,

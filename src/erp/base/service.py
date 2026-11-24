@@ -4,14 +4,18 @@ from datetime import datetime, timezone
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, localcontext
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from sqlalchemy import and_, func, insert, select, update
+from sqlalchemy import and_, func, insert, or_, select, update
 
 from mainsequence.client.exceptions import BadRequestError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
-from src.erp.collections import read_page
 from src.erp.base.metatables import RESOURCES, Allocation, AuditEvent
 from src.erp.base.schemas import INPUTS
+from src.erp.collections import read_page
+from src.erp.display_names import reference_page, reference_record
+
+# Stored and API value for a Business entity.
+BUSINESS_ENTITY_KIND = "organization"
 
 
 class BaseError(Exception):
@@ -52,6 +56,10 @@ class Service:
         )
 
     def get(self, resource, uid):
+        row = self._get(resource, uid)
+        return reference_record(row, model=RESOURCES[resource])
+
+    def _get(self, resource, uid):
         self.require("base.read")
         table = self.table(resource)
         rows = self.store.read(
@@ -71,16 +79,23 @@ class Service:
             table.c.archived_at.is_not(None) if archived else table.c.archived_at.is_(None),
         ]
         if kind is not None:
-            if resource != "parties" or kind not in {"person", "organization"}:
+            if resource != "parties" or kind not in {"person", BUSINESS_ENTITY_KIND}:
                 raise BaseError(
                     422,
                     "invalid_filter",
-                    "Kind is supported only for person or organization parties",
+                    "Kind is available only in People and business entities. Choose Person or Business entity.",
                 )
             predicates.append(table.c.kind == kind)
         if search:
-            predicates.append(func.lower(table.c.name).contains(search.lower(), autoescape=True))
-        return read_page(
+            columns = [table.c.name]
+            if "code" in table.c:
+                columns.append(table.c.code)
+            if resource == "parties":
+                columns.append(table.c.identity["city"].as_string())
+            predicates.append(
+                or_(*(func.lower(column).contains(search.lower(), autoescape=True) for column in columns))
+            )
+        page = read_page(
             self.store,
             table,
             predicates,
@@ -88,6 +103,7 @@ class Service:
             page_index=page_index,
             page_size=page_size,
         )
+        return reference_page(page, model=RESOURCES[resource])
 
     def audit(self, resource, uid, action, version, fields):
         return insert(AuditEvent.__table__).values(
@@ -137,10 +153,10 @@ class Service:
                     predicate = and_(
                         predicate,
                         target.c.kind
-                        == ("person" if column.name == "person_uid" else "organization"),
+                        == ("person" if column.name == "person_uid" else BUSINESS_ENTITY_KIND),
                     )
                 elif resource == "operating-companies" and column.name == "party_uid":
-                    predicate = and_(predicate, target.c.kind == "organization")
+                    predicate = and_(predicate, target.c.kind == BUSINESS_ENTITY_KIND)
                 if resource == "addresses" and column.name == "subdivision_uid":
                     predicate = and_(predicate, target.c.country_uid == data["country_uid"])
                 if resource == "subdivisions" and column.name == "country_uid":
@@ -163,7 +179,7 @@ class Service:
                         "Operating-company hierarchy must be acyclic and at most 16 levels",
                     )
                 seen.add(parent)
-                ancestor = self.get(resource, parent)
+                ancestor = self._get(resource, parent)
                 guards.append(
                     GuardedStatement(
                         select(table.c.uid)
@@ -202,7 +218,7 @@ class Service:
         """
         self.require(self.permission(resource))
         if resource in {"parties", "affiliations"} and uid is not None:
-            previous = self.get(resource, uid)
+            previous = self._get(resource, uid)
             if resource == "affiliations":
                 payload = dict(payload)
                 for exact, period in (("starts_on", "started_period"), ("ends_on", "ended_period")):
@@ -248,7 +264,7 @@ class Service:
             data["actor_uid"] = self.actor_uid
         old = None
         if not creating:
-            old = self.get(resource, uid)
+            old = self._get(resource, uid)
             if old["archived_at"]:
                 raise BaseError(409, "archived", "Restore this record before editing")
             for field in (
@@ -326,7 +342,7 @@ class Service:
                 422, "unsupported", "Defaults and personal preferences cannot be archived"
             )
         table, uid = self.table(resource), UUID(str(uid))
-        record = self.get(resource, uid)
+        record = self._get(resource, uid)
         if (
             resource == "parties"
             and not restore

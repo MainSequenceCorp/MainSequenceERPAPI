@@ -1,6 +1,7 @@
 """Projects owns delivery projects, tasks and effort; CRM follow-ups stay separate."""
 
 from datetime import date, datetime
+from typing import ClassVar
 from uuid import UUID
 
 from sqlalchemy import (
@@ -18,6 +19,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable
+from src.erp.display_names import display_label
 
 
 def field(label, description, type_, *args, **kwargs):
@@ -110,6 +112,10 @@ class Project(Owned, Tracked, PlatformManagedMetaTable, Base):
         String(64),
     )
 
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.customer_name)
+
 
 class DeliveryTask(Owned, Tracked, PlatformManagedMetaTable, Base):
     __tablename__ = "erp_projects__task"
@@ -160,6 +166,13 @@ class DeliveryTask(Owned, Tracked, PlatformManagedMetaTable, Base):
         Uuid(),
         unique=True,
     )
+
+    __display_context__ = ("project_name",)
+    project_name: ClassVar[str | None] = None
+
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.project_name)
 
 
 class TimeEntry(Owned, Tracked, PlatformManagedMetaTable, Base):

@@ -35,12 +35,15 @@ class ResolveContacts(BindingRequest):
     claim_tokens: list[ClaimToken] = Field(min_length=1, max_length=50)
 
 
-class CommitContact(BindingRequest):
-    claim_token: ClaimToken
+class ContactDecision(BindingRequest):
     action: Literal["create", "link", "skip"]
     target_uid: UUID | None = None
     expected_version: Annotated[int, Field(strict=True, ge=1)] | None = None
     values: ContactProposal | None = None
+
+
+class CommitContact(ContactDecision):
+    claim_token: ClaimToken
 
 
 class FenceTransition(BindingRequest):

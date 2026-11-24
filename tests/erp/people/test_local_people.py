@@ -274,7 +274,18 @@ from src.erp.people.store import Store
 from src.erp.people.service import Service
 from api.erp.people.main import create_app
 import sys,json
-assert not any(k.startswith(('src.erp.crm','src.erp.projects','src.erp.finance','src.erp.sales','src.erp.catalog')) for k in sys.modules)
+excluded_namespaces = (
+    "src.erp.crm",
+    "src.erp.projects",
+    "src.erp.finance",
+    "src.erp.sales",
+    "src.erp.catalog",
+)
+assert not any(
+    loaded == namespace or loaded.startswith(namespace + ".")
+    for loaded in sys.modules
+    for namespace in excluded_namespaces
+)
 print(json.dumps(Service(Store(local_only=True),sys.argv[2],{'people.read'},None).get('employees',sys.argv[1])))
 """
     result = subprocess.run(

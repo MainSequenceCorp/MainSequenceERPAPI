@@ -13,13 +13,13 @@ FastAPI's generated OpenAPI paths.
 | `GET` | `/healthz` | [Service and settings](service.md) |
 | `GET` | `/api/crm/v1/readiness/` | [Service and settings](service.md) |
 | `GET` | `/api/crm/v1/bootstrap/` | [Service and settings](service.md) |
-| `POST` | `/api/crm/v1/intake/resolve/` | [Google Contacts intake](google-workspace.md#google-contacts-connector-intake) |
-| `POST` | `/api/crm/v1/intake/commit/` | [Google Contacts intake](google-workspace.md#google-contacts-connector-intake) |
+| `POST` | `/api/crm/v1/intake/resolve/` | [Google Contacts intake](google-workspace.md#compatibility-and-cutover) |
+| `POST` | `/api/crm/v1/intake/commit/` | [Google Contacts intake](google-workspace.md#compatibility-and-cutover) |
 | `POST` | `/api/crm/v1/intake/grants/` | [Connector admission](connector-contract.md) |
 | `POST` | `/api/crm/v1/intake/email/selection/` | [Email selection](emails.md) |
 | `POST` | `/api/crm/v1/email-messages/intake/imports/` | [Email intake](emails.md) |
-| `POST` | `/api/crm/v1/intake/calendar/resolve/` | [Calendar intake](google-workspace.md#google-calendar-connector-intake) |
-| `POST` | `/api/crm/v1/intake/calendar/commit/` | [Calendar intake](google-workspace.md#google-calendar-connector-intake) |
+| `POST` | `/api/crm/v1/intake/calendar/resolve/` | [Calendar intake](google-workspace.md#compatibility-and-cutover) |
+| `POST` | `/api/crm/v1/intake/calendar/commit/` | [Calendar intake](google-workspace.md#compatibility-and-cutover) |
 | `GET` | `/api/crm/v1/prompts/discovery/` | [Prompts](prompts.md) |
 | `GET` | `/api/crm/v1/prompts/` | [Prompts](prompts.md) |
 | `POST` | `/api/crm/v1/prompts/` | [Prompts](prompts.md) |

@@ -1,6 +1,5 @@
 """Calendar acceptance steps over real local Settings, Connector, and CRM HTTP paths."""
 
-from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -82,50 +81,36 @@ def choose_connector_activation(settings, binding, enabled):
     return selected
 
 
-def submit_selected(connector, binding, page):
-    for item in page["items"]:
-        request = {"binding": binding, "reference": str(uuid4()), "review": item["claim_token"], "commit": item["commit_claim_token"]}
-        receipts = body(connector.post("/api/connector/v1/selections/", json=request))["receipts"]
-        item["claim_token"] = receipts["resolve"]
-        item["commit_claim_token"] = receipts.get("commit")
-    return page
+ROOT = CONNECTOR + "/record-import/"
+CALENDAR_QUERY = {
+    "binding": CALENDAR,
+    "calendar_id": "primary",
+    "time_min": "2032-05-01T00:00:00Z",
+    "time_max": "2032-05-31T00:00:00Z",
+}
 
 
-def _calendar_page(connector, page_token=None):
-    return submit_selected(connector, CALENDAR, body(
-        connector.post(
-            PREVIEW,
-            json={
-                "binding": CALENDAR,
-                "calendar_id": "primary",
-                "page_token": page_token,
-                "time_min": "2032-05-01T00:00:00Z",
-                "time_max": "2032-05-31T00:00:00Z",
-            },
-        )
-    ))
-
-
-def _resolve(crm, *items, status=200):
+def selection(connector, kind, candidate, query):
     return body(
-        crm.post(
-            RESOLVE,
-            json={"binding": CALENDAR, "claim_tokens": [item["claim_token"] for item in items]},
-        ),
-        status,
+        connector.post(
+            ROOT + "selections/",
+            json={"kind": kind, "claim": candidate["commit_claim_token"], "query": query},
+        )
     )
 
 
-def _command(item, action, **fields):
-    return {
-        "binding": CALENDAR,
-        "claim_token": item["commit_claim_token"],
-        "action": action,
-        **fields,
-    }
+def resolve(connector, item, action, **fields):
+    return connector.post(
+        ROOT + f"{item['kind']}/{item['uid']}/resolve/",
+        json={"version": item["version"], "action": action, **fields},
+    )
 
 
-def verify_calendar_http(settings, crm, connector, barrier):
+def _calendar_page(connector, page_token=None):
+    return body(connector.post(PREVIEW, json={**CALENDAR_QUERY, "page_token": page_token}))
+
+
+def verify_calendar_http(settings, crm, connector, calendar_edit):
     query = {"binding": CALENDAR}
     assert connector.post(f"{CONNECTOR}/oauth/start/", json=query).status_code == 403
     enabled = choose_connector_activation(settings, CALENDAR, True)
@@ -165,111 +150,38 @@ def verify_calendar_http(settings, crm, connector, barrier):
         "calendar:primary:calendar-link",
         "calendar:primary:calendar-race",
     }
-    saved, skipped, raced = page["items"]
-    tail = _calendar_page(connector, page["next_page_token"])
-    assert tail["items"][0]["candidate"]["status"] == "cancelled"
-    assert tail["next_page_token"] is None
-    assert not _resolve(crm, saved)["items"][0]["existing_target_uid"]
-    _resolve(crm, {"claim_token": saved["commit_claim_token"]}, status=409)
 
-    participants = [{"email": "organizer@example.com", "role": "organizer"}]
-    created = body(
-        crm.post(
-            COMMIT,
-            json=_command(
-                saved,
-                "create",
-                participants=participants,
-                subject="Reviewed local Calendar event",
-            ),
+    item, second, raced = page["items"]
+    prepared = selection(connector, "event", item, CALENDAR_QUERY)
+    saved = body(resolve(connector, prepared, "create", subject="Reviewed local Calendar event"))
+    uid = saved["target_uid"]
+    assert body(crm.get(INTERACTIONS + uid + "/"))["subject"] == "Reviewed local Calendar event"
+    assert body(resolve(connector, prepared, "create"))["target_uid"] == uid
+    assert selection(connector, "event", item, CALENDAR_QUERY)["target_uid"] == uid
+    other = selection(connector, "event", second, CALENDAR_QUERY)
+    options = body(
+        connector.post(
+            ROOT + f"event/{other['uid']}/options/",
+            json={"resource": "interactions", "search": "Reviewed local Calendar event"},
         )
     )
-    assert created["entity_type"] == "interaction"
-    uid = created["target_uid"]
-    loaded = body(crm.get(INTERACTIONS + uid + "/"))
-    assert loaded["subject"] == "Reviewed local Calendar event"
-    assert loaded["version"] == 1
-    assert loaded["participants"][0]["email"] == "organizer@example.com"
-    body(crm.post(COMMIT, json=_command(saved, "create", participants=participants)), 409)
-
-    resolved = _resolve(crm, saved)["items"][0]
-    assert resolved["existing_target_uid"] == uid
-    assert resolved["existing_target_version"] == 1
-    assert not resolved["existing_target_archived"]
-    updated = body(
-        crm.post(
-            COMMIT,
-            json=_command(
-                saved,
-                "update",
-                participants=participants,
-                subject="Updated local Calendar event",
-                target_uid=uid,
-                expected_version=1,
-                status="cancelled",
-            ),
-        )
-    )
-    assert updated["target_uid"] == uid
-    loaded = body(crm.get(INTERACTIONS + uid + "/"))
-    assert (loaded["subject"], loaded["status"], loaded["version"]) == (
-        "Updated local Calendar event",
-        "cancelled",
-        2,
-    )
-    body(
-        crm.post(
-            COMMIT,
-            json=_command(
-                saved,
-                "update",
-                participants=participants,
-                target_uid=uid,
-                expected_version=1,
-            ),
-        ),
-        409,
-    )
-
-    assert body(crm.post(COMMIT, json=_command(skipped, "skip"))) == {"status": "skipped"}
-    assert not _resolve(crm, skipped)["items"][0]["existing_target_uid"]
+    match = next(row for row in options["items"] if row["uid"] == uid)
     assert (
-        body(
-            crm.post(
-                COMMIT,
-                json=_command(
-                    skipped,
-                    "link",
-                    target_uid=uid,
-                    expected_version=2,
-                ),
-            )
-        )["target_uid"]
+        body(resolve(connector, other, "link", target={"uid": uid, "version": match["version"]}))[
+            "target_uid"
+        ]
         == uid
     )
-    assert _resolve(crm, skipped)["items"][0]["existing_target_uid"] == uid
-
-    closed = body(connector.post(disconnect, json=query))
-    assert closed["status"] == "disconnected"
-    body(crm.post(COMMIT, json=_command(raced, "create", participants=participants)), 409)
-    authorize_workspace(connector, binding=CALENDAR, requested=requested, granted=requested)
-    fresh = _calendar_page(connector)["items"]
-    reconciliation = _resolve(crm, *fresh)["items"]
-    assert [item["existing_target_uid"] for item in reconciliation] == [uid, uid, None]
-    disabled = choose_connector_activation(settings, CALENDAR, False)
-    assert disabled["connector_release_uid"] == enabled["connector_release_uid"]
-    assert (
-        connector.post(
-            PREVIEW,
-            json={
-                "binding": CALENDAR,
-                "calendar_id": "primary",
-                "time_min": "2032-05-01T00:00:00Z",
-                "time_max": "2032-05-31T00:00:00Z",
-            },
-        ).status_code
-        == 403
-    )
-    body(crm.post(COMMIT, json=_command(fresh[2], "create", participants=participants)), 403)
-    assert body(crm.get(INTERACTIONS + uid + "/"))["subject"] == "Updated local Calendar event"
+    assert body(crm.get(INTERACTIONS + uid + "/"))["version"] == 1
+    calendar_edit.touch()
+    current = _calendar_page(connector)["items"][0]
+    conflict = selection(connector, "event", current, CALENDAR_QUERY)
+    assert conflict["status"] == "needs_review" and conflict["issues"][0]["path"] == "conflict"
+    assert resolve(connector, conflict, "create").status_code == 409
+    assert body(resolve(connector, conflict, "dismiss"))["status"] == "dismissed"
+    preserved = body(crm.get(INTERACTIONS + uid + "/"))
+    assert preserved["subject"] == "Reviewed local Calendar event" and preserved["version"] == 1
+    outstanding = selection(connector, "event", raced, CALENDAR_QUERY)
     assert body(connector.post(disconnect, json=query))["status"] == "disconnected"
+    assert resolve(connector, outstanding, "create").status_code in (403, 409)
+    choose_connector_activation(settings, CALENDAR, False)

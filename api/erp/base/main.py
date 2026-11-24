@@ -9,8 +9,8 @@ from fastapi.responses import JSONResponse
 from pydantic import Field, create_model
 from sqlalchemy import select
 
+from api.erp.collections import PageIndex, PageSize, SearchText, reference_record
 from mainsequence.server.fastapi import install_request_identity
-from api.erp.collections import PageIndex, PageSize, SearchText
 from src.erp.base.metatables import RESOURCES, AuditEvent
 from src.erp.base.schemas import INPUTS, AllocationInput, RoundInput, VersionInput
 from src.erp.base.service import BaseError, Service
@@ -22,7 +22,7 @@ from .identity import actor_and_capabilities
 
 PREFIX = "/api/base/v1"
 TITLES = {
-    "parties": "People and organizations",
+    "parties": "People and business entities",
     "affiliations": "Affiliations",
     "addresses": "Addresses",
     "operating-companies": "Operating companies",
@@ -55,7 +55,7 @@ def discovery(resource):
                 {
                     "id": "name",
                     "header": "Name",
-                    "value_path": "name",
+                    "value_path": "display_name",
                     "data_type": "text",
                     "default_visible": True,
                     "hideable": False,
@@ -159,6 +159,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         def mount(resource):
             root = PREFIX + "/" + resource
             model = INPUTS[resource]
+            record_model = RESOURCES[resource]
             edit_model = create_model(
                 model.__name__ + "Update",
                 __base__=model,
@@ -192,7 +193,9 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 return discovery(resource)
 
             def create_record(payload):
-                return service().save(resource, payload.model_dump())
+                return reference_record(
+                    service().save(resource, payload.model_dump()), model=record_model
+                )
 
             create_record.__annotations__["payload"] = model
 
@@ -200,20 +203,28 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 return service().get(resource, uid)
 
             def edit_record(uid: UUID, payload):
-                return service().save(
-                    resource,
-                    payload.model_dump(exclude={"expected_version"}, exclude_unset=True),
-                    uid=uid,
-                    expected_version=payload.expected_version,
+                return reference_record(
+                    service().save(
+                        resource,
+                        payload.model_dump(exclude={"expected_version"}, exclude_unset=True),
+                        uid=uid,
+                        expected_version=payload.expected_version,
+                    ),
+                    model=record_model,
                 )
 
             edit_record.__annotations__["payload"] = edit_model
 
             def archive_record(uid: UUID, payload: VersionInput):
-                return service().archive(resource, uid, payload.expected_version)
+                return reference_record(
+                    service().archive(resource, uid, payload.expected_version), model=record_model
+                )
 
             def restore_record(uid: UUID, payload: VersionInput):
-                return service().archive(resource, uid, payload.expected_version, restore=True)
+                return reference_record(
+                    service().archive(resource, uid, payload.expected_version, restore=True),
+                    model=record_model,
+                )
 
             for method, path, handler, code in [
                 ("GET", "/", list_records, 200),

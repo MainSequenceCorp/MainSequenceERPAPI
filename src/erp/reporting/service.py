@@ -11,6 +11,7 @@ from mainsequence.client.exceptions import BadRequestError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.collections import read_page
+from src.erp.display_names import reference_page, reference_record
 from src.erp.module_access import require_module
 
 from .errors import ReportingError
@@ -98,7 +99,7 @@ class Service:
             row["steps"] = [{k: v for k, v in x.items() if k != "records"} for x in self.steps(uid)]
         if resource == "schedules":
             row["definition_name"] = self.raw("definitions", row["definition_uid"])["name"]
-        return row
+        return reference_record(row, model=Definition) if resource in {"definitions"} else row
 
     def collection(self, resource, *, page_index=0, page_size=25, search="", state=None):
         self.require("reporting.read")
@@ -119,7 +120,7 @@ class Service:
             page_size=page_size,
         )
         result["items"] = [self.safe(resource, row) for row in result["items"]]
-        return result
+        return reference_page(result, model=Definition) if resource in {"definitions"} else result
 
     def guard(self, model, row, expected, changes=None, *, extra=(), bump=True):
         if row["version"] != expected:

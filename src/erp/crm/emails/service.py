@@ -119,6 +119,10 @@ class EmailOperations:
             message = ProviderMessage.model_validate(snapshot["message"]).model_dump(mode="json")
         except (UserPreferencesError, KeyError, ValueError) as exc:
             raise ResourceConflict("This submitted email is unavailable. Select it again.") from exc
+        return self.publish(command, context, grant, message)
+
+    def publish(self, command, context, grant, message, *, operation_uid=None):
+        actor = self.context.actor_uid
         key = grant.account_key
         existing = self.store.source_message(key, message["provider_message_id"])
         if existing:
@@ -136,7 +140,7 @@ class EmailOperations:
             if str(thread["contact_uid"]) != context["contact_uid"] or (command.interaction_uid and str(thread["interaction_uid"]) != str(command.interaction_uid)) or any(str(original.get(k) or "") != str(context.get(k) or "") for k in ("company_uid", "deal_uid")):
                 raise ResourceConflict("This conversation is already linked to different CRM context")
             context["interaction_version"] = original["version"]
-        message["uid"] = str(uuid.uuid4())
+        message["uid"] = str(operation_uid or uuid.uuid4())
         self._require("crm.read", "crm.transfer.import", "crm.create")
         self.store.persist(actor, context, [message], source_key=key, source="gmail", provider_thread_id=message["provider_thread_id"], thread=thread, grant=grant)
         return self.get(message["uid"])

@@ -16,7 +16,7 @@ from pydantic import (
     model_validator,
 )
 
-from src.erp.crm.models.common import NonEmptyChanges
+from ..models.common import NonEmptyChanges
 
 AssessmentStatus = Literal["hypothesis", "reported", "confirmed"]
 LeadStatus = Literal["to_contact", "contacted", "qualified", "nurture", "disqualified"]
@@ -96,7 +96,7 @@ class AssessmentCreate(AssessmentFields):
 
 
 class SolutionSelling(AssessmentFields, Record):
-    pass
+    display_name: str = "Opportunity assessment"
 
 
 class AssessmentChanges(NonEmptyChanges):

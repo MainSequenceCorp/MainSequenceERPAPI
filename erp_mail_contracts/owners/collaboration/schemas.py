@@ -1,0 +1,1 @@
+../../../src/erp/collaboration/schemas.py

@@ -7,8 +7,15 @@ from uuid import UUID
 from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 
-from api.erp.collections import PageIndex, PageSize, SearchText, collection_get
 from api.erp.base.identity import actor_and_capabilities as base_identity
+from api.erp.collections import (
+    PageIndex,
+    PageSize,
+    SearchText,
+    collection_get,
+    reference_page,
+    reference_record,
+)
 from mainsequence.server.fastapi import install_request_identity
 from src.erp.base.service import BaseError
 from src.erp.base.service import Service as BaseService
@@ -164,15 +171,15 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         ):
             svc = service()
             svc.require("marketing.read")
-            return svc.dependencies.people(
-                page_index=page_index, page_size=page_size, search=search
+            return reference_page(
+                svc.dependencies.people(page_index=page_index, page_size=page_size, search=search)
             )
 
         @app.get(PREFIX + "/references/people/{uid}/")
         def person(uid: UUID):
             svc = service()
             svc.require("marketing.read")
-            return svc.dependencies.person(uid)
+            return reference_record(svc.dependencies.person(uid))
 
         @app.get(PREFIX + "/references/tasks/")
         def tasks(
@@ -183,8 +190,10 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         ):
             svc = service()
             svc.require("marketing.read")
-            return svc.dependencies.tasks(
-                party_uid, page_index=page_index, page_size=page_size, search=search
+            return reference_page(
+                svc.dependencies.tasks(
+                    party_uid, page_index=page_index, page_size=page_size, search=search
+                )
             )
 
         @app.get(PREFIX + "/{resource}/discovery/")
@@ -200,9 +209,10 @@ def create_app(*, enabled=True, local=False, install_identity=True):
             search: SearchText = "",
             state: str | None = Query(None, max_length=32),
         ):
-            return service().collection(
+            result = service().collection(
                 resource, page_index=page_index, page_size=page_size, search=search, state=state
             )
+            return reference_page(result) if resource == "subscribers" else result
 
         @app.post(PREFIX + "/subscribers/", status_code=201)
         def subscribe(payload: SubscriberCreate):
@@ -285,7 +295,8 @@ def create_app(*, enabled=True, local=False, install_identity=True):
 
         @app.get(PREFIX + "/{resource}/{uid}/")
         def get(resource: Resource, uid: UUID):
-            return service().get(resource, uid)
+            result = service().get(resource, uid)
+            return reference_record(result) if resource == "subscribers" else result
 
         @collection_get(app, PREFIX + "/{resource}/{uid}/audit/")
         def audit(

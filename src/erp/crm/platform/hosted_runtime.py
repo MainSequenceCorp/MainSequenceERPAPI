@@ -47,17 +47,39 @@ class PlatformPolicy:
         identity = effective_identity()
         if uuid.UUID(identity.uid) != actor_uid:
             return set()
+        return self._capabilities(identity)
+
+    def for_verified_person(self, person):
+        teams = {str(getattr(team, "uid", team)) for team in person.organization_teams}
+        caps = self._team_capabilities(person.is_organization_admin is True, teams)
+        return VerifiedPersonPolicy(uuid.UUID(str(person.uid)), frozenset(caps))
+
+    def _capabilities(self, identity):
         # Export is not available until its immutable-output live gate passes.
         if identity.is_organization_admin:
             return set(CAPABILITIES - {"crm.transfer.export"})
         teams = identity.in_teams(
             self.reader_team_uids | self.writer_team_uids, max_age_seconds=0
         )
+        return self._team_capabilities(False, teams)
+
+    def _team_capabilities(self, administrator, teams):
+        if administrator:
+            return set(CAPABILITIES - {"crm.transfer.export"})
         if teams & self.writer_team_uids:
             return set(CAPABILITIES - {"crm.transfer.export", "crm.configure"})
         if teams & self.reader_team_uids:
             return {"crm.read"}
         return set()
+
+
+@dataclass(frozen=True)
+class VerifiedPersonPolicy:
+    actor_uid: uuid.UUID
+    granted: frozenset[str]
+
+    def capabilities(self, actor_uid):
+        return self.granted if actor_uid == self.actor_uid else frozenset()
 
 
 class PlatformDirectory:

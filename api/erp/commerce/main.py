@@ -7,8 +7,8 @@ from uuid import UUID
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 
+from api.erp.collections import PageIndex, PageSize, SearchText, collection_get, reference_page
 from mainsequence.server.fastapi import install_request_identity
-from api.erp.collections import PageIndex, PageSize, SearchText, collection_get
 from src.erp.base.service import BaseError
 from src.erp.catalog.service import CatalogError
 from src.erp.commerce.errors import CommerceError
@@ -272,11 +272,13 @@ def create_app(*, enabled_module=True, local=False, install_identity=True):
         ):
             s = current()
             s.require("commerce.read")
-            return (
-                s.collection("sites", page_index=page_index, page_size=page_size, search=search)
-                if resource == "sites"
-                else s.dependencies.collection(
-                    resource, page_index=page_index, page_size=page_size, search=search
+            return reference_page(
+                (
+                    s.collection("sites", page_index=page_index, page_size=page_size, search=search)
+                    if resource == "sites"
+                    else s.dependencies.collection(
+                        resource, page_index=page_index, page_size=page_size, search=search
+                    )
                 )
             )
 

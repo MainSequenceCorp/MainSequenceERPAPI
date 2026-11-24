@@ -18,6 +18,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable
+from src.erp.display_names import display_label
 
 
 def field(label, description, type_, *args, **kwargs):
@@ -81,6 +82,10 @@ class Location(Owned, Tracked, Archivable, PlatformManagedMetaTable, Base):
         String(16),
     )
 
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.code)
+
 
 class StockItem(Owned, Tracked, Archivable, PlatformManagedMetaTable, Base):
     __tablename__ = "erp_inventory__stock_item"
@@ -112,6 +117,11 @@ class StockItem(Owned, Tracked, Archivable, PlatformManagedMetaTable, Base):
     snapshot: Mapped[dict] = field(
         "Snapshot", "Product/company/currency/unit names, versions and rounding at setup.", JSON()
     )
+
+    @property
+    def display_name(self) -> str:
+        snapshot = self.snapshot or {}
+        return display_label(self.name, snapshot.get("item_code"), snapshot.get("company_name"))
 
 
 class Balance(Owned, Tracked, PlatformManagedMetaTable, Base):

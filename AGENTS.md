@@ -26,6 +26,12 @@ where present, `.agents/skills/domains/crm/usage/`. Installed SDK skill
 namespaces remain managed by their installers. Preserve injected identity,
 existing public contracts and the repository's deployment resource identities.
 
+Every ERP model or project ontology change also requires reviewing the shared
+React relationship map in the companion Main Sequence ERP frontend checkout
+(`main-sequence-crm`). Follow its project skill at
+`.agents/skills/domains/erp/development/maintain-erp-relationship-map/SKILL.md`
+and deliver the matching graph update with the model change.
+
 The separately deployed CRM assistant uses `.tau/SYSTEM.md` and its effective
 CRM tool catalogue. In CRM chat, these coding
 instructions do not grant that runtime file editing, shell access, platform

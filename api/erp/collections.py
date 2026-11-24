@@ -6,6 +6,8 @@ from typing import Annotated
 from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.erp.display_names import reference_page as reference_page
+from src.erp.display_names import reference_record as reference_record
 from src.erp.module_access.http import collection_route
 
 PageIndex = Annotated[int, Query(ge=0, le=100000)]

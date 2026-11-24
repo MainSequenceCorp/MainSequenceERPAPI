@@ -104,6 +104,25 @@ def test_task_creation_races_delivery_with_parent_fence(business):
     assert not (saved["state"] == "delivered" and saved["task_counts"].get("todo"))
 
 
+def test_same_task_title_uses_the_related_project_in_list_and_detail(business):
+    svc = business["service"]
+    first, second = business["new"](), business["new"]()
+    title = f"Kickoff {uuid4()}"
+    first_task = business["task"](first, name=title)
+    second_task = business["task"](second, name=title)
+    expected = {
+        first_task["uid"]: f"{title} · {first['name']}",
+        second_task["uid"]: f"{title} · {second['name']}",
+    }
+    page = svc.collection("tasks", search=title)
+    assert {row["uid"]: row["display_name"] for row in page["items"]} == expected
+    assert svc.get("tasks", first_task["uid"])["display_name"] == expected[first_task["uid"]]
+    assert any(
+        row["uid"] == second_task["uid"]
+        for row in svc.collection("tasks", search=second["name"])["items"]
+    )
+
+
 def test_permissions_dates_assignments_and_rollback(business):
     svc = business["service"]
     project = business["new"]()
@@ -268,7 +287,17 @@ from src.erp.projects.metatables import Project
 from sqlalchemy import select
 from uuid import UUID
 import sys
-assert not any(k.startswith(('src.erp.crm','src.erp.sales','src.erp.finance','src.erp.catalog')) for k in sys.modules)
+excluded_namespaces = (
+    "src.erp.crm",
+    "src.erp.sales",
+    "src.erp.finance",
+    "src.erp.catalog",
+)
+assert not any(
+    loaded == namespace or loaded.startswith(namespace + ".")
+    for loaded in sys.modules
+    for namespace in excluded_namespaces
+)
 assert not any(r.path.startswith('/api/projects') for r in create_app(enabled=False).routes)
 print(Store(local_only=True).read(select(Project.__table__).where(Project.uid==UUID(sys.argv[1])))[0]['uid'])
 """
@@ -326,6 +355,7 @@ def test_billing_validation_and_people_lookup(business):
         )
         assert response.status_code == 200, response.text
         assert response.json()["items"][0]["uid"] == business["person"]["uid"]
+        assert response.json()["items"][0]["display_name"] == business["person"]["name"]
         assert all(row["kind"] == "person" for row in response.json()["items"])
         data = {
             "request_uid": str(uuid4()),

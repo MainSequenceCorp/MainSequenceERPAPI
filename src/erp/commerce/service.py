@@ -14,6 +14,7 @@ from mainsequence.client.exceptions import BadRequestError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.collections import read_page
+from src.erp.display_names import reference_page, reference_record
 from src.erp.module_access import module_available, require_module
 
 from .errors import CommerceError
@@ -75,7 +76,7 @@ class Service:
         if resource in {"offers", "grants"}:
             site = self.raw("sites", row["site_uid"])
             row.update(site_name=site["name"], site_slug=site["slug"])
-        return row
+        return reference_record(row, model=Site) if resource in {"sites"} else row
 
     def collection(self, resource, *, page_index=0, page_size=25, search="", state=None):
         self.require("commerce.read")
@@ -96,7 +97,7 @@ class Service:
             page_size=page_size,
         )
         result["items"] = [self.safe(row) for row in result["items"]]
-        return result
+        return reference_page(result, model=Site) if resource in {"sites"} else result
 
     def guard(self, model, row, expected, values=None, *, bump=True):
         if row["version"] != expected:

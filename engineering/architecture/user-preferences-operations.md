@@ -71,7 +71,7 @@ Retired targets retain close-only authorization for existing grant fences.
 
 The ERP local launcher's checkout fixture names the Banking project. The local publisher registers its site in the selected Environment. Finance owns the canonical accounts, matching, allocations and accounting writes. The provider setup and fixtures live in [Banking account setup](https://github.com/MainSequenceCorp/BankingConnectors/blob/main/docs/setup.md).
 
-For the cross-repository Finance test, set `ERP_BANKING_CONNECTOR_PROJECT` to the Banking checkout and run `python -m pytest tests/erp/finance/test_banking_pilot_live.py`. The test uses isolated SQLite and synthetic statements.
+For the cross-repository Finance test, set `ERP_BANKING_CONNECTOR_PROJECT` to the Banking checkout and run `python -m pytest tests/erp/finance/test_banking_pilot_live.py`. The test uses isolated SQLite and synthetic transactions from a loopback Distyra fixture.
 
 ## Local verification
 

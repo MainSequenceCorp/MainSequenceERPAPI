@@ -312,7 +312,16 @@ from api.erp.finance.main import create_app
 from sqlalchemy import select
 from uuid import UUID
 import sys
-assert not any(k.startswith(('src.erp.crm','src.erp.sales','src.erp.catalog')) for k in sys.modules)
+excluded_namespaces = (
+    "src.erp.crm",
+    "src.erp.sales",
+    "src.erp.catalog",
+)
+assert not any(
+    loaded == namespace or loaded.startswith(namespace + ".")
+    for loaded in sys.modules
+    for namespace in excluded_namespaces
+)
 assert not any(r.path.startswith('/api/finance') for r in create_app(enabled=False).routes)
 print(Store(local_only=True).read(select(Invoice.__table__).where(Invoice.uid==UUID(sys.argv[1])))[0]['uid'])
 """

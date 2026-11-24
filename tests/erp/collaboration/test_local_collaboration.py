@@ -134,9 +134,11 @@ def test_atomicity_strict_validation_and_competing_posts(discussions):
     assert len(older["items"]) == 2 and older["items"][-1]["sequence"] == 1
 
 
-def test_project_audience_before_counts_and_revoked_owner_access(discussions):
+def test_project_audience_before_counts_and_revoked_owner_access(discussions, monkeypatch):
     from tests.erp.projects.conftest import business, project_services
 
+    from api.erp.collaboration.local import create_app
+    from src.erp.collaboration import integrations
     from src.erp.projects.service import Service as ProjectsService
 
     f = discussions
@@ -170,6 +172,22 @@ def test_project_audience_before_counts_and_revoked_owner_access(discussions):
         finally:
             ps.capabilities.add("projects.write")
         denied = ProjectsService(ps.store, ps.actor_uid, set(), ps.dependencies)
+        monkeypatch.setenv("COLLABORATION_PROJECTS_ENABLED", "true")
+        monkeypatch.setattr(integrations, "configured_projects", lambda **_: ProjectsPort(ps))
+        with TestClient(
+            create_app(), base_url="http://127.0.0.1", client=("127.0.0.1", 54001)
+        ) as client:
+            path = f"/api/collaboration/v1/references/projects/{project['uid']}/"
+            named = client.get(path)
+            assert named.status_code == 200, named.text
+            assert named.json()["uid"] == project["uid"]
+            assert named.json()["display_name"] == project["display_name"]
+            monkeypatch.setattr(
+                integrations, "configured_projects", lambda **_: ProjectsPort(denied)
+            )
+            unavailable = client.get(path)
+            assert unavailable.status_code == 404 and project["name"] not in unavailable.text
+
         svc.dependencies = Dependencies(lambda: ProjectsPort(denied))
         for operation in [
             lambda: svc.get(row["uid"]),
@@ -214,7 +232,20 @@ from src.erp.collaboration.service import Service
 from src.erp.collaboration.store import Store
 from src.erp.collaboration.dependencies import Dependencies
 import sys,json
-assert not any(k.startswith(('src.erp.crm','src.erp.base','src.erp.people','src.erp.projects','src.erp.finance','src.erp.sales','src.erp.catalog')) for k in sys.modules)
+excluded_namespaces = (
+    "src.erp.crm",
+    "src.erp.base",
+    "src.erp.people",
+    "src.erp.projects",
+    "src.erp.finance",
+    "src.erp.sales",
+    "src.erp.catalog",
+)
+assert not any(
+    loaded == namespace or loaded.startswith(namespace + ".")
+    for loaded in sys.modules
+    for namespace in excluded_namespaces
+)
 print(json.dumps(Service(Store(local_only=True),sys.argv[2],{'collaboration.read'},Dependencies()).get(sys.argv[1])))
 """
     result = subprocess.run(

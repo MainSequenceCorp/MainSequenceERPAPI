@@ -71,6 +71,7 @@ def calendar(request: httpx.Request) -> httpx.Response:
     assert request.url.params["showDeleted"] == "true"
     assert request.url.params["maxResults"] == "50"
     event_ids = ["calendar-review", "calendar-link", "calendar-race"]
+    edited = Path(os.environ["CONTACTS_VERIFICATION_CALENDAR_EDIT"]).exists()
     page_token = request.url.params.get("pageToken")
     if page_token:
         assert page_token == "event-list-tail"
@@ -81,7 +82,7 @@ def calendar(request: httpx.Request) -> httpx.Response:
             "items": [
                 {
                     "id": event_id,
-                    "summary": f"Fixture {event_id}",
+                    "summary": "Changed provider subject" if edited and event_id == "calendar-review" else f"Fixture {event_id}",
                     "start": {"dateTime": "2032-05-04T10:00:00Z", "timeZone": "Europe/Vienna"},
                     "end": {"dateTime": "2032-05-04T10:30:00Z"},
                     "organizer": {"email": "organizer@example.com"},
@@ -176,6 +177,7 @@ def start_connector() -> None:
             assert request.url.params["pageSize"] == "50"
             contacts = [
                 ("people/local-saved", "Saved", "contacts-pilot-saved@example.com"),
+                ("people/local-match", "Another", "contacts-pilot-saved@example.com"),
                 ("people/local-raced", "Raced", "contacts-pilot-raced@example.com"),
             ]
             return httpx.Response(

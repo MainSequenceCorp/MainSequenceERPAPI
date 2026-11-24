@@ -10,6 +10,7 @@ from mainsequence.client.exceptions import BadRequestError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.collections import read_page
+from src.erp.display_names import reference_page, reference_record
 from src.erp.module_access import require_module
 
 from .errors import SalesError
@@ -38,7 +39,7 @@ class Service:
         if not rows:
             raise SalesError(404, "not_found", "Sales order not found")
         return {
-            **rows[0],
+            **reference_record(rows[0], model=Order),
             "lines": self.store.read(
                 select(OrderLine.__table__)
                 .where(OrderLine.order_uid == uid)
@@ -59,7 +60,7 @@ class Service:
             )
         if state:
             terms.append(Order.state == state)
-        return read_page(
+        page = read_page(
             self.store,
             Order.__table__,
             terms,
@@ -67,6 +68,7 @@ class Service:
             page_index=page_index,
             page_size=page_size,
         )
+        return reference_page(page, model=Order)
 
     def transact(self, steps):
         try:

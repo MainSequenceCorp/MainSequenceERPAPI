@@ -19,6 +19,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable
+from src.erp.display_names import display_label
 
 
 def field(label, description, type_, *args, **kwargs):
@@ -77,6 +78,10 @@ class Bom(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Output product and default unit names, versions and stock increment.",
         JSON(),
     )
+
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, (self.snapshot or {}).get("item_name"))
 
 
 class BomLine(Owned, PlatformManagedMetaTable, Base):

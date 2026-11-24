@@ -7,8 +7,8 @@ from uuid import UUID
 from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 
+from api.erp.collections import PageIndex, PageSize, SearchText, reference_page, reference_record
 from mainsequence.server.fastapi import install_request_identity
-from api.erp.collections import PageIndex, PageSize, SearchText
 from src.erp.collaboration.dependencies import Dependencies
 from src.erp.collaboration.errors import CollaborationError
 from src.erp.collaboration.schemas import (
@@ -151,9 +151,17 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         ):
             svc = service()
             svc.require("collaboration.read")
-            return svc.dependencies.projects().collection(
-                page_index=page_index, page_size=page_size, search=search
+            return reference_page(
+                svc.dependencies.projects().collection(
+                    page_index=page_index, page_size=page_size, search=search
+                )
             )
+
+        @app.get(PREFIX + "/references/projects/{uid}/")
+        def project(uid: UUID):
+            svc = service()
+            svc.require("collaboration.read")
+            return reference_record(svc.dependencies.project(uid))
 
         @app.get(PREFIX + "/discussions/discovery/")
         def discover():

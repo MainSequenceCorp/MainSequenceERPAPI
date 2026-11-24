@@ -9,8 +9,8 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     DateTime,
-    ForeignKeyConstraint,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     String,
     Text,
@@ -20,6 +20,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable, schema_table_name
+from src.erp.display_names import display_label
 
 from .base import Base
 
@@ -180,3 +181,9 @@ class Task(PlatformManagedMetaTable, Base):
         nullable=True,
         info={"label": "Source Updated At", "description": "source updated at"},
     )
+
+    @property
+    def display_name(self) -> str:
+        text = " ".join((self.text or "").split())
+        title = text if len(text) <= 96 else text[:95].rstrip() + "…"
+        return display_label(title, f"Due {str(self.due_at)[:10]}" if self.due_at else None)

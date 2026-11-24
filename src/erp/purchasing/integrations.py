@@ -43,8 +43,8 @@ class OwnerPort:
         return self.service.plan_received_guard(*args)
 
     @translate
-    def plan_from_purchase(self, *args):
-        return self.service.plan_from_purchase(*args)
+    def plan_from_purchase(self, *args, **kwargs):
+        return self.service.plan_from_purchase(*args, **kwargs)
 
 
 def configured_inventory(*, local, base, catalog):

@@ -12,6 +12,7 @@ from mainsequence.client.exceptions import BadRequestError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.collections import read_page
+from src.erp.display_names import reference_page, reference_record
 from src.erp.module_access import require_module
 
 from .errors import ManufacturingError
@@ -85,7 +86,7 @@ class Service:
                 .order_by(WorkStep.position)
                 .limit(20)
             )
-        return row
+        return reference_record(row, model=model) if resource in ('boms',) else row
 
     def collection(self, resource, *, page_index=0, page_size=25, search="", state=None):
         self.require("manufacturing.read")
@@ -97,7 +98,7 @@ class Service:
             terms.append(func.lower(model.name).contains(search.lower(), autoescape=True))
         if state:
             terms.append(model.state == state)
-        return read_page(
+        page = read_page(
             self.store,
             model.__table__,
             terms,
@@ -105,6 +106,7 @@ class Service:
             page_index=page_index,
             page_size=page_size,
         )
+        return reference_page(page, model=model) if resource in ('boms',) else page
 
     def guard(self, model, row, expected, values=None):
         if row["version"] != expected:

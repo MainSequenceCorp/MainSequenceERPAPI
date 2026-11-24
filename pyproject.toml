@@ -25,7 +25,7 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["src*", "api*", "config*",]
+include = ["src*", "api*", "config*", "erp_mail_contracts", "erp_mail_contracts.owners*"]
 
 [tool.setuptools.package-data]
 "config.erp" = ["connector-compatibility.yaml"]

@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from metatables.compiled_sql.v1 import GuardedStatement
+from src.erp.display_names import reference_record
 from src.erp.module_access import require_integration
 from src.erp.user_preferences.errors import UserPreferencesError
 from src.erp.user_preferences.evidence import received
@@ -188,19 +189,53 @@ class Banking:
             .limit(100)
         )
 
-    def mapping(self, installation, source_uid):
-        row = self.one(
+    def source_mapping(self, installation, source_uid):
+        return self.one(
             select(BankSourceAccountMap.__table__).where(
                 BankSourceAccountMap.environment_uid == self.scope,
                 BankSourceAccountMap.installation_uid == uid(installation),
                 BankSourceAccountMap.source_account_uid == uid(source_uid),
             )
         )
+
+    def mapping(self, installation, source_uid):
+        row = self.source_mapping(installation, source_uid)
         if not row:
             raise FinanceError(
                 409, "unmapped_account", "Approve the source-to-company account mapping first"
             )
         return row, self.account(row["bank_account_uid"])
+
+    def company_bank_currency(self, company_uid):
+        company = self.finance.dependencies.get("operating-companies", company_uid)
+        currency_uid = uid(company["currency_uid"])
+        return currency_uid, self.finance.dependencies.get("currencies", currency_uid)["code"]
+
+    def account_link_options(self, company_uid, installation_uid, source_account_uid=None):
+        self.finance.require("finance.configure")
+        currency_uid, currency_code = self.company_bank_currency(company_uid)
+        linked_account = None
+        if source_account_uid is not None:
+            previous = self.source_mapping(installation_uid, source_account_uid)
+            if previous:
+                linked_account = self.account(previous["bank_account_uid"])
+                self.require_account_company(linked_account, company_uid)
+                self.require_account_currency(linked_account, currency_uid)
+        accounts = self.store.read(
+            select(BankAccount.uid, BankAccount.masked_label)
+            .where(
+                BankAccount.environment_uid == self.scope,
+                BankAccount.company_uid == company_uid,
+                BankAccount.currency_uid == currency_uid,
+            )
+            .order_by(BankAccount.masked_label, BankAccount.uid)
+            .limit(100)
+        )
+        items = [{"uid": account["uid"], "display_name": account["masked_label"]} for account in accounts]
+        linked_account_uid = linked_account["uid"] if linked_account else None
+        if linked_account_uid is not None and all(item["uid"] != linked_account_uid for item in items):
+            items.insert(0, {"uid": linked_account_uid, "display_name": linked_account["masked_label"]})
+        return {"items": items, "currency_code": currency_code, "linked_account_uid": linked_account_uid}
 
     def save_mapping(self, command):
         self.finance.require("finance.configure")
@@ -210,29 +245,26 @@ class Banking:
             raise FinanceError(
                 403, "source_scope", "This is a different source account"
             )
+        return self.save_source_mapping(source, connector.binding.installation_uid, command.bank_account_uid)
+
+    def save_source_mapping(self, source, installation_uid, bank_account_uid, *, guards=()):
+        self.finance.require("finance.configure")
         company_uid = source.company_uid
-        company = self.finance.dependencies.get("operating-companies", company_uid)
-        currency_uid = uid(company["currency_uid"])
-        currency = self.finance.dependencies.get("currencies", currency_uid)
-        if currency["code"] != source.currency_code:
+        currency_uid, currency_code = self.company_bank_currency(company_uid)
+        if currency_code != source.currency_code:
             raise FinanceError(
                 422,
                 "company_currency",
                 "The mapped account must use the operating-company currency",
             )
-        binding = connector.binding
-        previous = self.one(
-            select(BankSourceAccountMap.__table__).where(
-                BankSourceAccountMap.environment_uid == self.scope,
-                BankSourceAccountMap.installation_uid == binding.installation_uid,
-                BankSourceAccountMap.source_account_uid == source.uid,
-            )
-        )
+        previous = self.source_mapping(installation_uid, source.uid)
         if previous:
-            self.require_account_company(self.account(previous["bank_account_uid"]), company_uid)
+            account = self.account(previous["bank_account_uid"])
+            self.require_account_company(account, company_uid)
+            self.require_account_currency(account, currency_uid)
             if (
-                command.bank_account_uid is not None
-                and uid(previous["bank_account_uid"]) != command.bank_account_uid
+                bank_account_uid is not None
+                and uid(previous["bank_account_uid"]) != bank_account_uid
             ):
                 raise FinanceError(
                     409, "mapping_conflict", "The source already has an approved canonical account"
@@ -242,11 +274,11 @@ class Banking:
                 "bank_account_uid": previous["bank_account_uid"],
                 "version": previous["version"],
             }
-        if source.requires_existing_account and command.bank_account_uid is None:
+        if source.requires_existing_account and bank_account_uid is None:
             raise FinanceError(422, "confirm_account_mapping", "Choose the verified Finance bank account")
         account = (
-            self.account(command.bank_account_uid)
-            if command.bank_account_uid
+            self.account(bank_account_uid)
+            if bank_account_uid
             else self.one(
                 select(BankAccount.__table__).where(
                     BankAccount.environment_uid == self.scope,
@@ -256,13 +288,10 @@ class Banking:
                 )
             )
         )
-        steps = []
+        steps = list(guards)
         if account:
             self.require_account_company(account, company_uid)
-            if uid(account["currency_uid"]) != currency_uid:
-                raise FinanceError(
-                    422, "company_currency", "The canonical account uses a different currency"
-                )
+            self.require_account_currency(account, currency_uid)
             account_uid = uid(account["uid"])
             steps.append(self.account_guard(account))
         else:
@@ -284,7 +313,7 @@ class Banking:
                 insert(BankSourceAccountMap).values(
                     uid=mapping_uid,
                     environment_uid=self.scope,
-                    installation_uid=binding.installation_uid,
+                    installation_uid=uid(installation_uid),
                     source_account_uid=source.uid,
                     bank_account_uid=account_uid,
                     version=1,
@@ -303,6 +332,11 @@ class Banking:
     def require_account_company(account, company_uid):
         if uid(account["company_uid"]) != company_uid:
             raise FinanceError(403, "company_scope", "The bank accounts belong to different operating companies")
+
+    @staticmethod
+    def require_account_currency(account, currency_uid):
+        if uid(account["currency_uid"]) != currency_uid:
+            raise FinanceError(422, "company_currency", "The Finance account uses a different currency")
 
     def validate_evidence(self, connector, evidence):
         if (
@@ -415,6 +449,8 @@ class Banking:
                     Payment.version,
                     Payment.name,
                     Payment.party_uid,
+                    Payment.party_name,
+                    Payment.currency_code,
                     Payment.total,
                 )
                 .where(
@@ -431,7 +467,7 @@ class Banking:
             else []
         )
         payments = [
-            row
+            reference_record(row, model=Payment)
             for row in potential_payments
             if Decimal(row["total"]) == Decimal(transaction.signed_amount)
         ]

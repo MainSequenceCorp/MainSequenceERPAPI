@@ -18,6 +18,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable
+from src.erp.display_names import display_label
 
 
 def field(label, description, type_, *args, **kwargs):
@@ -68,6 +69,10 @@ class Definition(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Literal search phrase passed to each selected owner collection; empty includes all matching records.",
         String(120),
     )
+
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, {"commercial": "Commercial reconciliation", "operations": "Operations status"}.get(self.kind))
 
 
 class Schedule(Owned, Tracked, PlatformManagedMetaTable, Base):

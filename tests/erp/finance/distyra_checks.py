@@ -1,14 +1,25 @@
-"""End-to-end finance assertions for the optional Distyra provider."""
+"""End-to-end Finance assertions against the isolated bank protocol fixture."""
 
 from decimal import Decimal
 from uuid import uuid4
 
-from .test_banking_pilot_live import BANK, BINDING, FIN, body, decision, resolve, submit_bookings
+from .test_banking_pilot_live import (
+    BANK,
+    BINDING,
+    ERP,
+    FIN,
+    body,
+    decision,
+    resolve,
+    submit_bookings,
+)
 
 
-def verify_provider(bank, erp, fixture, seed, invoices, original, account, restart_bank):
+def verify_provider(bank, erp, fixture, seed, invoice, restart_bank, verify_schedule):
     prefix = BANK + "/banking/providers/distyra"
     manifest = body(bank.get(BANK + "/manifest/"))
+    assert manifest["adapters"] == []
+    assert [provider["key"] for provider in manifest["providers"]] == ["distyra"]
     assert manifest["providers"][0]["mode"] == "sandbox"
     scope = {"binding": BINDING}
     company_scope = {**scope, "operating_company_uid": seed["company"]}
@@ -22,7 +33,7 @@ def verify_provider(bank, erp, fixture, seed, invoices, original, account, resta
     body(fixture.post(f"/fixture/{abandoned_upstream}/approve"))
     body(fixture.post(f"/fixture/{abandoned_upstream}/expire"))
     abandoned_url = directory + f"{abandoned['uid']}/"
-    assert bank.get(abandoned_url, params=scope).status_code == 409
+    assert body(bank.get(abandoned_url, params=scope))["state"] == "expired"
     cancel = {**scope, "request_uid": str(uuid4())}
     assert body(bank.post(abandoned_url + "cancel/", json=cancel))["state"] == "cancelled"
     assert body(bank.get(directory, params=company_scope))["attempt"] is None
@@ -35,36 +46,31 @@ def verify_provider(bank, erp, fixture, seed, invoices, original, account, resta
     body(fixture.post(f"/fixture/{upstream}/approve"))
     authorized = body(bank.get(base + "/", params={"binding": BINDING}))
     assert len(authorized["accounts"]) == 2
-    source = body(
-        bank.post(
-            base + "/account/",
-            json={
-                "binding": BINDING,
-                "account_key": "fixture-account",
-            },
-        ),
-        201,
+    options = body(bank.get(base + "/link-options/", params=scope))
+    assert options == {"items": [], "currency_code": "EUR", "linked_account_uid": None}
+    link_command = dict(
+        binding=BINDING, account_key="fixture-account", bank_account_uid=None, request_uid=str(uuid4())
     )
+    grant = body(bank.post(base + "/link/", json=link_command))
+    assert grant["state"] == "active"
+    assert body(bank.post(base + "/link/", json=link_command)) == grant
+    [source] = body(bank.get(BANK + "/banking/source-accounts/", params=scope))["items"]
     assert "fingerprint" not in source
+    assert source["masked_label"].endswith("3201")
+    assert "distyra" not in source["masked_label"].casefold()
+    assert grant["source_uid"] == source["uid"]
+    assert grant["masked_label"] == source["masked_label"]
     grant_command = dict(
         binding=BINDING, source_account_uid=source["uid"], request_uid=str(uuid4())
     )
-    assert bank.post(BANK + "/connections/", json=grant_command).status_code == 422
-    body(bank.post(BANK + f"/banking/source-accounts/{source['uid']}/deliver/", json={}))
-    mapping = body(
-        erp.post(
-            FIN + "/bank-accounts/source-mappings/",
-            json={
-                "binding": BINDING,
-                "source_account_uid": source["uid"],
-                "bank_account_uid": account,
-            },
-        ),
-        201,
-    )
-    assert mapping["bank_account_uid"] == account
-    grant = body(bank.post(base + "/grant/", json=grant_command))
-    assert grant["state"] == "active"
+    retired = body(bank.post(BANK + "/connections/", json=grant_command), 410)
+    assert retired["error"]["code"] == "statement_upload_retired"
+    [account] = body(erp.get(FIN + "/bank-accounts/"))["items"]
+    assert account["masked_label"] == source["masked_label"]
+    linked_options = body(bank.get(base + "/link-options/", params=scope))
+    assert linked_options["linked_account_uid"] == account["uid"]
+    assert linked_options["items"] == [{"uid": account["uid"], "display_name": account["masked_label"]}]
+    assert body(erp.get(ERP + "/intake/finance/"))["items"] == []
     assert body(bank.get(directory, params=company_scope))["attempt"] is None
 
     url = prefix + f"/connections/{grant['uid']}/sync/"
@@ -75,40 +81,43 @@ def verify_provider(bank, erp, fixture, seed, invoices, original, account, resta
     assert bank.post(url, json=command).status_code == 409
     body(fixture.post(f"/fixture/{upstream}/quota"))
     assert bank.post(url, json=command).status_code == 429
+
+    def listed_connection():
+        rows = body(bank.get(BANK + "/connections/", params=scope))["items"]
+        return next(row for row in rows if row["uid"] == grant["uid"])
+
+    before = listed_connection()
+    assert before["linked_at"] == grant["linked_at"] and before["linked_at"]
+    assert before["last_synced_at"] is None and before["has_synced"] is False
     run = body(bank.post(url, json=command), 201)
+    after = listed_connection()
+    assert after["linked_at"] == before["linked_at"]
+    assert after["has_synced"] is True and after["last_synced_at"] >= after["linked_at"]
     assert body(bank.post(url, json=command), 201)["uid"] == run["uid"]
+    assert listed_connection()["last_synced_at"] == after["last_synced_at"]
     assert run["diagnostics"] == {"eligible": 2, "unstable_identity": 1, "not_booked": 1}
 
     def read(sync):
-        return submit_bookings(bank, body(
-            bank.post(
-                prefix + f"/sync/{sync['uid']}/preview/",
-                json={
-                    "binding": BINDING,
-                    "connection_uid": grant["uid"],
-                },
-            )
-        ))["items"]
+        return submit_bookings(
+            bank,
+            body(
+                bank.post(
+                    prefix + f"/sync/{sync['uid']}/preview/",
+                    json={
+                        "binding": BINDING,
+                        "connection_uid": grant["uid"],
+                    },
+                )
+            ),
+        )["items"]
 
-    booked, unstable, overlap, pending = read(run)
+    booked, unstable, second_booking, pending = read(run)
     assert booked["signed_amount"] == "7.1"
     assert not unstable["commit_claim_token"] and not pending["commit_claim_token"]
-    dup = resolve(erp, overlap)
-    assert dup["outcome"] == "duplicate_candidate"
-    linked = body(
-        erp.post(
-            FIN + "/intake/commit/",
-            json=decision(
-                overlap,
-                dup,
-                "link_duplicate",
-                target_movement_uid=original["movement_uid"],
-            ),
-        )
-    )
-    assert linked["payment_uid"] == original["payment_uid"]
-    invoice = body(erp.get(FIN + f"/invoices/{invoices[1]['uid']}/"))
+    assert second_booking["signed_amount"] == "120" and second_booking["commit_claim_token"]
+    invoice = body(erp.get(FIN + f"/invoices/{invoice['uid']}/"))
     review = resolve(erp, booked, seed["party"])
+    assert review["candidate_invoices"][0]["uid"] == invoice["uid"]
     command_post = decision(
         booked,
         review,
@@ -129,6 +138,7 @@ def verify_provider(bank, erp, fixture, seed, invoices, original, account, resta
     }
     repeated = body(bank.post(url, json={**command, "request_uid": str(uuid4())}), 201)
     assert resolve(erp, read(repeated)[0])["outcome"] == "already_recorded"
+    verify_schedule(grant["uid"], upstream)
 
     body(fixture.post(f"/fixture/{upstream}/revoke-error"))
     close = BANK + f"/connections/{grant['uid']}/disconnect/"
@@ -159,3 +169,8 @@ def verify_provider(bank, erp, fixture, seed, invoices, original, account, resta
         )["status"]
         == "revoked"
     )
+
+    [movement] = body(
+        erp.get(FIN + "/bank-movements/", params={"bank_account_uid": account["uid"]})
+    )["items"]
+    assert movement["uid"] == result["movement_uid"]

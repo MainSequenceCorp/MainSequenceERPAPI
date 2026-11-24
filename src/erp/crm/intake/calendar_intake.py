@@ -61,8 +61,7 @@ class ResolveCalendar(CalendarRequest):
     claim_tokens: list[ClaimToken] = Field(min_length=1, max_length=50)
 
 
-class CommitCalendar(CalendarRequest):
-    claim_token: ClaimToken
+class CalendarDecision(CalendarRequest):
     action: Literal["create", "link", "update", "skip"]
     target_uid: UUID | None = None
     expected_version: Annotated[int, Field(strict=True, ge=1)] | None = None
@@ -71,6 +70,10 @@ class CommitCalendar(CalendarRequest):
     deal_uid: UUID | None = None
     subject: str | None = Field(default=None, min_length=1, max_length=255)
     status: Literal["planned", "completed", "cancelled"] | None = None
+
+
+class CommitCalendar(CalendarDecision):
+    claim_token: ClaimToken
 
 
 def interaction_source(source_uid: UUID, external_id: str):
@@ -105,43 +108,44 @@ class CalendarIntake:
         )
 
     def resolve(self, actor: UUID, request: ResolveCalendar):
+        return {"items": [self.inspect(actor, self._redeem(actor, token, "resolve")) for token in request.claim_tokens]}
+
+    def inspect(self, actor, claim):
         target = table("interaction")
         identity = table("source_identity")
-        items = []
-        for token in request.claim_tokens:
-            claim = self._redeem(actor, token, "resolve")
-            if not self.store.read(self._fence(actor, claim)):
-                raise ResourceConflict(
-                    "The Calendar grant has closed. Review it again after connecting."
-                )
-            source_uid = source_account_uid(self.store, claim.account_key, self.binding.registration)
-            rows = self.store.read(
-                select(
-                    identity.c.target_uid,
-                    target.c.version,
-                    target.c.company_uid,
-                    target.c.archived_at,
-                )
-                .select_from(identity.outerjoin(target, identity.c.target_uid == target.c.uid))
-                .where(*interaction_source(source_uid, claim.external_id))
+        if not self.store.read(self._fence(actor, claim)):
+            raise ResourceConflict(
+                "The Calendar grant has closed. Review it again after connecting."
             )
-            existing = rows[0] if rows else {}
-            items.append(
-                {
-                    "external_id": claim.external_id,
-                    "existing_target_uid": existing.get("target_uid"),
-                    "existing_target_version": existing.get("version"),
-                    "existing_company_uid": existing.get("company_uid"),
-                    "existing_target_archived": bool(
-                        rows and (not existing["version"] or existing["archived_at"])
-                    ),
-                    "matches": [],
-                }
+        source_uid = source_account_uid(self.store, claim.account_key, self.binding.registration)
+        rows = self.store.read(
+            select(
+                identity.c.target_uid, identity.c.source_payload_hash, identity.c.last_import_job_uid,
+                target.c.version,
+                target.c.company_uid,
+                target.c.archived_at,
             )
-        return {"items": items}
+            .select_from(identity.outerjoin(target, identity.c.target_uid == target.c.uid))
+            .where(*interaction_source(source_uid, claim.external_id))
+        )
+        existing = rows[0] if rows else {}
+        return {
+                "external_id": claim.external_id,
+                "existing_target_uid": existing.get("target_uid"),
+                "source_hash": existing.get("source_payload_hash"),
+                "operation_uid": existing.get("last_import_job_uid"),
+                "existing_target_version": existing.get("version"),
+                "existing_company_uid": existing.get("company_uid"),
+                "existing_target_archived": bool(
+                    rows and (not existing["version"] or existing["archived_at"])
+                ),
+                "matches": [],
+            }
 
     def commit(self, actor: UUID, request: CommitCalendar):
-        claim = self._redeem(actor, request.claim_token, "commit")
+        return self.apply(actor, request, self._redeem(actor, request.claim_token, "commit"))
+
+    def apply(self, actor, request, claim, operation_uid=None, *, participant_version=None):
         fence = self._fence(actor, claim)
         if request.action == "skip":
             if not self.store.read(fence):
@@ -157,12 +161,15 @@ class CalendarIntake:
             GuardedStatement(fence.with_for_update(), expect_rows=1, label="connector_grant_open")
         ]
         steps.extend(source_statements)
+        if participant_version is not None:
+            person = request.participants[0]
+            steps.append(Resources(self.store).guard("contact", person.contact_uid, participant_version, active=True))
         now = datetime.now(UTC)
         uid, version, change = self._interaction_plan(actor, request, claim, source_uid, now)
         steps.extend(change)
 
         source = table("source_identity")
-        command_uid = uuid4()
+        command_uid = operation_uid or uuid4()
         source_values = dict(
             source_payload_hash=claim.payload_hash,
             last_imported_target_version=version,

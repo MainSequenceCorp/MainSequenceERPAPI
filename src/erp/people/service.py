@@ -9,6 +9,7 @@ from mainsequence.client.exceptions import BadRequestError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.collections import read_page
+from src.erp.display_names import reference_page, reference_record
 from src.erp.module_access import require_module
 
 from .errors import PeopleError
@@ -65,7 +66,7 @@ class Service:
             row["active_members"] = self.count(
                 Employee, Employee.department_uid == key(uid), Employee.state == "active"
             )
-        return row
+        return reference_record(row, model=RESOURCES[resource]) if resource in ('departments', 'employees') else row
 
     def count(self, model, *terms):
         return int(
@@ -107,7 +108,7 @@ class Service:
             if resource == "absences":
                 raise PeopleError(422, "filter", "Company filter requires departments or employees")
             terms.append(model.operating_company_uid == key(operating_company_uid))
-        return read_page(
+        page = read_page(
             self.store,
             model.__table__,
             terms,
@@ -116,6 +117,7 @@ class Service:
             page_size=page_size,
             parent=parent,
         )
+        return reference_page(page, model=RESOURCES[resource]) if resource in ('departments', 'employees') else page
 
     def transact(self, steps):
         try:

@@ -11,6 +11,7 @@ from mainsequence.client.exceptions import BadRequestError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.collections import read_page
+from src.erp.display_names import reference_page, reference_record
 from src.erp.module_access import require_module
 
 from .errors import FinanceError
@@ -90,7 +91,7 @@ class Service:
             .order_by(Posting.occurred_at, Posting.account_role)
             .limit(20)
         )
-        return row
+        return reference_record(row, model=model)
 
     def allocation_collection(self, resource, uid, *, page_index=0, page_size=25):
         self.require("finance.read")
@@ -131,7 +132,7 @@ class Service:
             )
         if state:
             terms.append(model.state == state)
-        return read_page(
+        page = read_page(
             self.store,
             model.__table__,
             terms,
@@ -139,6 +140,7 @@ class Service:
             page_index=page_index,
             page_size=page_size,
         )
+        return reference_page(page, model=model)
 
     def transact(self, steps):
         try:
@@ -182,8 +184,10 @@ class Service:
             label="finance_version",
         )
 
-    def references(self, data):
-        party = self.dependencies.get("parties", data.party_uid)
+    def references(self, data, *, planned_party=None):
+        party = planned_party or self.dependencies.get("parties", data.party_uid)
+        if str(party["uid"]) != str(data.party_uid):
+            raise FinanceError(422, "party_reference", "Invoice party does not match the planned party")
         company = self.dependencies.get("operating-companies", data.operating_company_uid)
         self.dependencies.get("parties", company["party_uid"])
         currency = self.dependencies.get("currencies", data.currency_uid)
@@ -219,9 +223,9 @@ class Service:
         return rounded
 
     @exact
-    def prepare(self, resource, payload, uid):
+    def prepare(self, resource, payload, uid, *, planned_party=None):
         data = (InvoiceInput if resource == "invoices" else PaymentInput).model_validate(payload)
-        refs = self.references(data)
+        refs = self.references(data, planned_party=planned_party)
         values = {**data.model_dump(exclude={"lines", "amount"}), **refs}
         lines = []
         if resource == "invoices":
@@ -267,8 +271,13 @@ class Service:
             result["amount"] = row["total"]
         return result
 
-    @exact
     def save(self, resource, payload, *, uid=None, expected_version=None, request_uid=None):
+        target, steps, _ = self.plan_save(resource, payload, uid=uid, expected_version=expected_version, request_uid=request_uid)
+        self.transact(steps)
+        return self.get(resource, target)
+
+    @exact
+    def plan_save(self, resource, payload, *, uid=None, expected_version=None, request_uid=None, planned_party=None, supplier_reference=None):
         self.require("finance.write")
         model = self.model(resource)
         uid = UUID(str(uid)) if uid else None
@@ -278,7 +287,11 @@ class Service:
                 409, "conflict", "Only the current draft can be edited; reload and review"
             )
         target = uid or UUID(str(request_uid))
-        values, lines = self.prepare(resource, payload, target)
+        values, lines = self.prepare(resource, payload, target, planned_party=planned_party)
+        if resource == "invoices":
+            reference = old["snapshot"].get("supplier_reference") if old else supplier_reference
+            if reference:
+                values["snapshot"]["supplier_reference"] = reference
         if (
             old
             and resource == "invoices"
@@ -333,8 +346,7 @@ class Service:
         steps.append(
             self.audit(resource, target, "update" if old else "create", version, values.keys())
         )
-        self.transact(steps)
-        return self.get(resource, target)
+        return target, steps, values
 
     @exact
     def posting_steps(self, resource, row, phase):
@@ -715,7 +727,7 @@ class Service:
             page_size=page_size,
         )
 
-    def plan_from_purchase(self, order, payload):
+    def plan_from_purchase(self, order, payload, *, supplier_reference=None):
         """Complete Finance-owned bill plan; caller joins its source/receipt guards."""
         self.require("finance.write")
         from .schemas import PurchaseBillInput
@@ -751,6 +763,8 @@ class Service:
             },
             data.request_uid,
         )
+        if supplier_reference:
+            values["snapshot"]["supplier_reference"] = supplier_reference
         for source, line in zip(order["lines"], lines):
             if Decimal(source["net_total"]) != Decimal(line["net_total"]):
                 raise FinanceError(

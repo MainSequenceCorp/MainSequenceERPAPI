@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable, schema_table_name
+from src.erp.display_names import display_label
 
 from .base import Base
 
@@ -244,3 +245,7 @@ class Company(PlatformManagedMetaTable, Base):
         nullable=True,
         info={"label": "Source Updated At", "description": "source updated at"},
     )
+
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.normalized_domain or self.city)

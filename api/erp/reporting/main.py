@@ -7,8 +7,15 @@ from uuid import UUID
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from api.erp.collections import (
+    PageIndex,
+    PageSize,
+    SearchText,
+    collection_get,
+    reference_page,
+    reference_record,
+)
 from mainsequence.server.fastapi import install_request_identity
-from api.erp.collections import PageIndex, PageSize, SearchText, collection_get
 from src.erp.module_access.http import install_module_admission
 from src.erp.modules import resolve_modules
 from src.erp.reporting.errors import ReportingError
@@ -292,9 +299,10 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 and state not in STATES[resource]
             ):
                 raise ReportingError(422, "query", "Unsupported collection query")
-            return current().collection(
+            result = current().collection(
                 resource, page_index=page_index, page_size=page_size, search=search, state=state
             )
+            return reference_page(result) if resource == "definitions" else result
 
         @app.get(PREFIX + "/{resource}/{uid}/audit/")
         def history(resource: Resource, uid: UUID):
@@ -302,7 +310,8 @@ def create_app(*, enabled=True, local=False, install_identity=True):
 
         @app.get(PREFIX + "/{resource}/{uid}/")
         def detail(resource: Resource, uid: UUID):
-            return current().get(resource, uid)
+            result = current().get(resource, uid)
+            return reference_record(result) if resource == "definitions" else result
 
     install_module_admission(app, "reporting")
     if install_identity:

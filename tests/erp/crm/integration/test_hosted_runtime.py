@@ -34,6 +34,21 @@ def memberships(monkeypatch):
     return backend
 
 
+def test_connector_policy_uses_only_the_verified_person_and_their_teams():
+    policy = PlatformPolicy(frozenset({READERS}), frozenset({WRITERS}))
+    actor = uuid.uuid4()
+    person = SimpleNamespace(uid=actor, organization_teams=[SimpleNamespace(uid=READERS)],
+                             is_organization_admin=False)
+    reader = policy.for_verified_person(person)
+    assert reader.capabilities(actor) == {"crm.read"}
+    assert not reader.capabilities(OTHER)
+    person.organization_teams = [WRITERS]
+    writer = policy.for_verified_person(person)
+    assert {"crm.create", "crm.transfer.import"} <= writer.capabilities(actor)
+    person.organization_teams = []
+    assert not policy.for_verified_person(person).capabilities(actor)
+
+
 def hosted_app(monkeypatch):
     monkeypatch.setenv("CRM_WRITER_TEAM_UIDS", WRITERS)
     monkeypatch.setenv("CRM_READER_TEAM_UIDS", READERS)

@@ -2,6 +2,7 @@
 
 import json
 import os
+from datetime import UTC, datetime, timedelta
 from contextlib import nullcontext
 from secrets import token_urlsafe
 from types import SimpleNamespace
@@ -19,6 +20,9 @@ from src.erp.module_access import admission, admission_for, require_integration
 from src.erp.modules import MODULES
 from src.erp.user_preferences.admission import POLICY_LABEL, guard_active, require_active
 from src.erp.user_preferences.errors import UserPreferencesError
+from src.erp.user_preferences.admission import require_integration as require_scope_integration
+from src.erp.user_preferences.evidence import Delivery, accept, received
+from src.erp.user_preferences.metatables import IntakeReceipt
 from src.erp.user_preferences.integrations import LOCAL_TOKEN_HEADER, Binding
 from src.erp.user_preferences.metatables import (
     MODELS,
@@ -79,7 +83,8 @@ def integration_environment(monkeypatch, request):
         pytest.skip("Set ERP_USER_PREFERENCES_TEST_SOURCE_UID to the verified local DataSource")
     configure_local_client()
     monkeypatch.setenv(SOURCE_SETTING, expected)
-    monkeypatch.setenv(MODULES_SETTING, "base,crm")
+    active_modules = getattr(request, "param", ("crm",))
+    monkeypatch.setenv(MODULES_SETTING, ",".join(("base", *active_modules)))
     assert configured_source(local=True) == UUID(expected)
     scope, installation, release, second_release = (uuid4() for _ in range(4))
     local_token = token_urlsafe(32)
@@ -93,7 +98,7 @@ def integration_environment(monkeypatch, request):
     monkeypatch.setenv(LOCAL_TOKEN_SETTING, local_token)
     actor = UUID(str(User.get_authenticated_user_details().uid))
     store = configured_store(local=True)
-    assert Service(store, scope, actor, can_manage=True).seed(["crm"], MODULES.keys())["version"] == 1
+    assert Service(store, scope, actor, can_manage=True).seed(active_modules, MODULES.keys())["version"] == 1
     try:
         yield store, scope, actor, installation, local_token, release, second_release
     finally:
@@ -281,6 +286,24 @@ def test_admin_only_workflow_uses_verified_requester(monkeypatch):
         admission.reset(token)
 
 
+def test_retired_mail_workflow_does_not_invalidate_an_existing_registry():
+    from unittest.mock import Mock
+
+    from src.erp.user_preferences.connector_registry import read_bindings
+    from src.erp.user_preferences.integrations import WORKFLOWS
+
+    common = {"connector_key": "google-workspace", "release_uid": str(uuid4()),
+              "installation_uid": str(uuid4()), "generation": 1, "workload_uid": None}
+    workflows = ["finance.mail-import", "people.mail-import", "base.mail-import", "projects.mail-import"]
+    store = Mock()
+    store.one.return_value = {"bindings": [
+        {**common, "key": "google-workspace." + workflow, "workflow_key": workflow}
+        for workflow in workflows
+    ]}
+    assert set(workflows[1:]).isdisjoint(WORKFLOWS)
+    assert set(read_bindings(store, uuid4(), 1)) == {"google-workspace.finance.mail-import"}
+
+
 def test_binding_settings_preserve_unchanged_generation():
     from src.erp.user_preferences.connector_registry import _replacement_bindings
     from src.erp.user_preferences.integrations import integration_overview
@@ -434,3 +457,55 @@ def test_verified_deployment_adopts_installation_and_survives_job_recreation(
     current.branch_uid = uuid4()
     with pytest.raises(UserPreferencesError, match="verified deployment Job"):
         publish()
+
+
+def test_google_receipt_cutover(integration_environment, monkeypatch):
+    store, scope, actor, installation, token, release, _ = integration_environment
+    with TestClient(
+        create_app(), base_url="http://localhost", client=("127.0.0.1", 49092)
+    ) as client:
+        register_local(client, monkeypatch, "google-workspace")
+        publish(client, "google-workspace", release, ["crm.contacts-import"], 0)
+        response = client.put(
+            GOOGLE_ACTIVATION,
+            json={"enabled": True, "expected_version": 1, "request_uid": str(uuid4())},
+        )
+        assert response.status_code == 200, response.text
+        policy = require_scope_integration(scope, GOOGLE_CONTACTS, local=True)
+        binding = policy["connector_binding"]
+        reference = uuid4()
+        delivery = Delivery(
+            actor_uid=actor,
+            installation_uid=installation,
+            binding_generation=binding.generation,
+            items=[
+                {
+                    "reference": reference,
+                    "purpose": "resolve",
+                    "evidence": {"external_id": "people:legacy"},
+                }
+            ],
+        )
+        accept(scope, policy, delivery, local=True)
+        response = client.post(
+            CONTACTS + "evidence/",
+            json=delivery.model_dump(mode="json"),
+            headers={LOCAL_TOKEN_HEADER: token},
+        )
+        assert response.status_code == 410
+        listing = "/api/erp/v1/intake/crm/"
+        assert [r["reference"] for r in client.get(listing).json()["items"]] == [str(reference)]
+        assert received(scope, binding, actor, "resolve", reference, local=True) == {
+            "external_id": "people:legacy"
+        }
+        store.write(
+            [
+                update(IntakeReceipt.__table__)
+                .where(IntakeReceipt.environment_uid == scope)
+                .values(expires_at=datetime.now(UTC) - timedelta(seconds=1))
+            ]
+        )
+        assert client.get(listing).json()["items"] == []
+        with pytest.raises(UserPreferencesError) as expired:
+            received(scope, binding, actor, "resolve", reference, local=True)
+        assert expired.value.code == "review_expired"

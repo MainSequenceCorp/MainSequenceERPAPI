@@ -18,6 +18,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
 
 from metatables import PlatformManagedMetaTable
+from src.erp.display_names import display_label
 
 
 def field(label, description, type_, *args, **kwargs):
@@ -46,6 +47,11 @@ class Record:
     __metatable_namespace__ = "erp-base"
     __metatable_labels__ = ["erp", "reference-data"]
 
+    @property
+    def display_name(self) -> str:
+        """Human-readable label. Models can override it using their own fields."""
+        return self.name
+
     @declared_attr
     def __tablename__(cls):
         return "erp_base__" + cls.__name__.lower()
@@ -64,6 +70,10 @@ class Country(Record, PlatformManagedMetaTable, Base):
         "Country code", "Uppercase ISO-style two-letter country code.", String(2), unique=True
     )
 
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.code)
+
 
 class Subdivision(Record, PlatformManagedMetaTable, Base):
     __metatable_description__ = "One country subdivision, state or province with its country and stable code, maintained by ERP administrators."
@@ -80,6 +90,10 @@ class Subdivision(Record, PlatformManagedMetaTable, Base):
         unique=True,
     )
 
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.code)
+
 
 class Language(Record, PlatformManagedMetaTable, Base):
     __metatable_description__ = "One supported communication language or regional locale definition, maintained by ERP administrators."
@@ -89,6 +103,10 @@ class Language(Record, PlatformManagedMetaTable, Base):
         String(35),
         unique=True,
     )
+
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.code)
 
 
 class Currency(Record, PlatformManagedMetaTable, Base):
@@ -113,16 +131,20 @@ class Currency(Record, PlatformManagedMetaTable, Base):
         "Rounding", "Tie-breaking convention: half_even or half_up.", String(12)
     )
 
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.code)
+
 
 class Party(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One person or organization business identity with contact methods and communication language; independent of CRM status."
+    __metatable_description__ = "One directory identity for a person or business entity, with contact methods and preferred language."
     __metatable_labels__ = ["erp", "contacts", "organizations"]
     __table_args__ = (
         CheckConstraint("kind IN ('person', 'organization')", name="ck_base_party_kind"),
     )
-    name: Mapped[str] = field("Name", "Full person name or organization name.", String(511))
+    name: Mapped[str] = field("Name", "Full name of the person or business entity.", String(511))
     identity: Mapped[dict] = field(
-        "Identity details", "Structured person or organization details; excludes sales-specific data.", JSON(), default=dict
+        "Identity details", "Structured identity and contact details for a person or business entity.", JSON(), default=dict
     )
     consumers: Mapped[dict] = field(
         "Consumers", "Registered module profiles and their active usage claims; managed by adoption commands.", JSON(), default=dict
@@ -131,7 +153,7 @@ class Party(Record, PlatformManagedMetaTable, Base):
         "Provenance", "Original source timestamps and nullable actor identifiers preserved by controlled extraction.", JSON(), default=dict
     )
     kind: Mapped[str] = field(
-        "Kind", "Person or organization; immutable after creation.", String(20)
+        "Kind", "Person or business entity. The kind stays fixed after creation.", String(20)
     )
     emails: Mapped[list] = field(
         "Emails", "Validated email contact addresses; an empty list means none recorded.", JSON()
@@ -146,9 +168,14 @@ class Party(Record, PlatformManagedMetaTable, Base):
         ForeignKey("erp_base__language.uid", ondelete="RESTRICT"),
     )
 
+    @property
+    def display_name(self) -> str:
+        city = (self.identity or {}).get("city") if self.kind == "organization" else None
+        return display_label(self.name, city)
+
 
 class Affiliation(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One dated relationship between a person and an organization, including role and historical membership."
+    __metatable_description__ = "One dated affiliation between a person and a business entity, including the role and participation dates."
     __table_args__ = (
         CheckConstraint(
             "ends_on IS NULL OR starts_on IS NULL OR ends_on >= starts_on",
@@ -169,8 +196,8 @@ class Affiliation(Record, PlatformManagedMetaTable, Base):
         ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
     )
     organization_uid: Mapped[UUID] = field(
-        "Organization",
-        "Organization participating in the affiliation.",
+        "Business entity",
+        "Business entity participating in the affiliation.",
         Uuid(),
         ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
     )
@@ -182,14 +209,18 @@ class Affiliation(Record, PlatformManagedMetaTable, Base):
         "Ends on", "Inclusive end date; null means open-ended.", Date()
     )
 
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.role)
+
 
 class Address(Record, PlatformManagedMetaTable, Base):
     __metatable_description__ = (
-        "One postal address for a person or organization, with country and optional subdivision."
+        "One postal address for a person or business entity, with country and optional subdivision."
     )
     party_uid: Mapped[UUID] = field(
         "Party",
-        "Person or organization using this address.",
+        "Person or business entity using this address.",
         Uuid(),
         ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
     )
@@ -213,12 +244,16 @@ class Address(Record, PlatformManagedMetaTable, Base):
         String(30),
     )
 
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.city, self.postal_code)
+
 
 class OperatingCompany(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One operating business entity linked to an organization identity, with default currency and optional parent entity."
+    __metatable_description__ = "One operating company linked to a directory business entity, with a default currency and an optional parent company."
     party_uid: Mapped[UUID] = field(
-        "Organization",
-        "Organization representing this operating entity.",
+        "Business entity",
+        "Directory business entity representing this operating company.",
         Uuid(),
         ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
         unique=True,
@@ -308,6 +343,10 @@ class NumberSequence(Record, PlatformManagedMetaTable, Base):
         "Next allocatable positive integer, changed only by allocation.",
         BigInteger(),
     )
+
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.code)
 
 
 class Allocation(PlatformManagedMetaTable, Base):

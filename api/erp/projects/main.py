@@ -8,8 +8,15 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
-from api.erp.collections import PageIndex, PageSize, SearchText, collection_get
 from api.erp.base.identity import actor_and_capabilities as base_identity
+from api.erp.collections import (
+    PageIndex,
+    PageSize,
+    SearchText,
+    collection_get,
+    reference_page,
+    reference_record,
+)
 from mainsequence.server.fastapi import install_request_identity
 from src.erp.base.service import BaseError
 from src.erp.base.service import Service as BaseService
@@ -186,8 +193,10 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         ):
             svc = service()
             svc.require("projects.read")
-            return svc.dependencies.collection(
-                resource, page_index=page_index, page_size=page_size, search=search
+            return reference_page(
+                svc.dependencies.collection(
+                    resource, page_index=page_index, page_size=page_size, search=search
+                )
             )
 
         @app.get(PREFIX + "/sales-orders/{uid}/")
@@ -300,7 +309,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                     and state not in STATES[resource]
                 ):
                     raise ProjectsError(422, "invalid_query", "Unsupported delivery query")
-                return service().collection(
+                result = service().collection(
                     resource,
                     page_index=page_index,
                     page_size=page_size,
@@ -308,10 +317,12 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                     state=state,
                     project_uid=project_uid,
                 )
+                return reference_page(result) if resource == "projects" else result
 
             @app.get(prefix + "/{uid}/", name=resource + "-detail")
             def detail(uid: UUID):
-                return service().get(resource, uid)
+                result = service().get(resource, uid)
+                return reference_record(result) if resource == "projects" else result
 
         for resource in ["projects", "tasks"]:
             mount(resource)

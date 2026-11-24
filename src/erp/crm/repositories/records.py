@@ -152,6 +152,17 @@ def _lead_search() -> str:
     )
 
 
+def _assessment_source(assessment):
+    deal = MODELS["deal"].__table__
+    source = assessment.outerjoin(
+        deal, and_(deal.c.uid == assessment.c.deal_uid, deal.c.archived_at.is_(None))
+    )
+    display_name = func.coalesce(
+        func.nullif(func.trim(deal.c.name), ""), "Opportunity assessment"
+    ).label("display_name")
+    return source, display_name
+
+
 class VersionedRecordStore(GovernedGateway):
     """One small gateway; domain rules stay in Pydantic and SQL predicates."""
 
@@ -226,8 +237,8 @@ class VersionedRecordStore(GovernedGateway):
         if set(filters) - set(spec.filters):
             raise ValueError("Unsupported collection filter")
         context = collection_admission.get() or admission.get()
-        if context is not None and context.local:
-            reader = self._local_leads if resource == "leads" else self._local_records
+        if resource == "assessments" or (context is not None and context.local):
+            reader = self._local_leads if resource == "leads" else self._standard_records
             return reader(spec, page_index=page_index, page_size=page_size, search=search, filters=filters)
         table = MODELS[spec.table].__tablename__
         conditions = ["t.archived_at IS NULL"]
@@ -276,9 +287,15 @@ class VersionedRecordStore(GovernedGateway):
         total = int(rows[0]["total_items"])
         return page_result(items, total, page_index, page_size)
 
-    def _local_records(self, spec, *, page_index, page_size, search, filters):
+    def _standard_records(self, spec, *, page_index, page_size, search, filters):
         relation = MODELS[spec.table].__table__
         predicates = [relation.c.archived_at.is_(None)]
+        search_columns = [relation.c[name] for name in spec.search]
+        projection = source = None
+        if spec.table == "solution_selling":
+            source, display_name = _assessment_source(relation)
+            projection = (*relation.c, display_name)
+            search_columns.append(display_name)
         for name, value in filters.items():
             if spec.table == "interaction" and name == "contact_uid":
                 maximum = next(
@@ -295,13 +312,14 @@ class VersionedRecordStore(GovernedGateway):
                 )
         if search:
             predicates.append(or_(*(
-                func.lower(relation.c[name]).contains(search.casefold(), autoescape=True)
-                for name in spec.search
+                func.lower(column).contains(search.casefold(), autoescape=True)
+                for column in search_columns
             )))
         result = read_page(
             self, relation, predicates,
             (relation.c[spec.order].desc().nulls_last(), relation.c.uid.desc()),
             page_index=page_index, page_size=page_size,
+            projection=projection, from_clause=source, match_from=source if search else None,
         )
         result["items"] = [spec.read.model_validate(row).model_dump(mode="json") for row in result["items"]]
         return result
@@ -364,17 +382,22 @@ class VersionedRecordStore(GovernedGateway):
 
     def detail(self, resource: str, uid: uuid.UUID) -> dict[str, Any]:
         spec = RECORDS[resource]
-        if resource == "interactions":
-            target = MODELS["interaction"].__table__
-            statement = compile_sqlalchemy_statement(
-                select(target).where(target.c.uid == uid, target.c.archived_at.is_(None)),
-                operation="select",
-                data_source_uid=self.registry.data_source_uid,
-                limits={"max_rows": 1, "statement_timeout_ms": 15000},
-            )
-            rows = MetaTable.execute_operation(statement)["rows"]
+        if resource in {"assessments", "interactions"}:
+            target = MODELS[spec.table].__table__
+            query = select(target).where(target.c.uid == uid, target.c.archived_at.is_(None))
+            if resource == "assessments":
+                source, display_name = _assessment_source(target)
+                rows = self.read(query.add_columns(display_name).select_from(source), max_rows=1)
+            else:
+                statement = compile_sqlalchemy_statement(
+                    query,
+                    operation="select",
+                    data_source_uid=self.registry.data_source_uid,
+                    limits={"max_rows": 1, "statement_timeout_ms": 15000},
+                )
+                rows = MetaTable.execute_operation(statement)["rows"]
             if not rows:
-                raise ResourceNotFound("interactions record not found")
+                raise ResourceNotFound(f"{resource} record not found")
             return spec.read.model_validate(rows[0]).model_dump(mode="json")
         table = MODELS[spec.table].__tablename__
         source = f'"{table}"'

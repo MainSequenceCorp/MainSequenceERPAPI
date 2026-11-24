@@ -8,9 +8,9 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
-from api.erp.collections import PageIndex, PageSize, SearchText, collection_get
 from api.erp.base.identity import actor_and_capabilities as base_identity
 from api.erp.catalog.identity import actor_and_capabilities as catalog_identity
+from api.erp.collections import PageIndex, PageSize, SearchText, collection_get, reference_page
 from mainsequence.server.fastapi import install_request_identity
 from src.erp.base.service import BaseError
 from src.erp.base.service import Service as BaseService
@@ -194,8 +194,10 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         ):
             current = service()
             current.require("sales.read")
-            return current.dependencies.collection(
-                resource, page_index=page_index, page_size=page_size, search=search
+            return reference_page(
+                current.dependencies.collection(
+                    resource, page_index=page_index, page_size=page_size, search=search
+                )
             )
 
         @app.get(PREFIX + "/audit/")

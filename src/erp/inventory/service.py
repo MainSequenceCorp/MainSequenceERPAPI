@@ -12,6 +12,7 @@ from mainsequence.client.exceptions import BadRequestError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.collections import decode_json_rows, json_rows, read_page
+from src.erp.display_names import reference_page, reference_record
 from src.erp.module_access import require_module
 
 from .errors import InventoryError
@@ -86,7 +87,7 @@ class Service:
                 .order_by(Entry.location_uid)
             )
             self._entry_quantities(row)
-        return row
+        return reference_record(row, model=RESOURCES[resource]) if resource in {"locations", "stock-items"} else row
 
     @exact
     def _balance_fields(self, row, stock, location_name):
@@ -212,7 +213,7 @@ class Service:
             elif resource == "movements":
                 row["entries"] = decode_json_rows(row["entries"], Entry.__table__)
                 self._entry_quantities(row)
-        return result
+        return reference_page(result, model=RESOURCES[resource]) if resource in {"locations", "stock-items"} else result
 
     def history(self, resource, uid, *, page_index=0, page_size=25):
         self.require("inventory.manage")

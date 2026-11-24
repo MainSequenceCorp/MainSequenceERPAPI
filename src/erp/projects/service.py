@@ -9,6 +9,7 @@ from mainsequence.client.exceptions import BadRequestError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.collections import read_page
+from src.erp.display_names import reference_page, reference_record
 from src.erp.module_access import require_module
 
 from .errors import ProjectsError
@@ -76,7 +77,7 @@ class Service:
                     )
                 )[0]["minutes"]
             )
-        return row
+        return reference_record(row, model=RESOURCES[resource]) if resource in {"projects", "tasks"} else row
 
     def collection(
         self, resource, *, page_index=0, page_size=25, search="", state=None, project_uid=None
@@ -85,14 +86,19 @@ class Service:
         if resource not in {"projects", "tasks"}:
             raise ProjectsError(404, "not_found", "Unknown delivery collection")
         model = RESOURCES[resource]
+        table = model.__table__
+        source = table
+        projection = list(table.c)
+        if resource == "tasks":
+            source = table.join(Project, Project.uid == DeliveryTask.project_uid)
+            projection.append(Project.name.label("project_name"))
         terms = []
         if search:
-            terms.append(
-                or_(
-                    func.lower(model.name).contains(search.lower(), autoescape=True),
-                    func.lower(model.description).contains(search.lower(), autoescape=True),
-                )
-            )
+            related_name = Project.name if resource == "tasks" else Project.customer_name
+            terms.append(or_(*(
+                func.lower(column).contains(search.lower(), autoescape=True)
+                for column in (model.name, model.description, related_name)
+            )))
         if state:
             terms.append(model.state == state)
         parent = None
@@ -104,15 +110,19 @@ class Service:
                 ProjectsError(404, "not_found", "Delivery record not found"),
             )
             terms.append(model.project_uid == key(project_uid))
-        return read_page(
+        page = read_page(
             self.store,
-            model.__table__,
+            table,
             terms,
             (model.created_at.desc(), model.uid),
             page_index=page_index,
             page_size=page_size,
             parent=parent,
+            projection=projection,
+            from_clause=source,
+            match_from=source,
         )
+        return reference_page(page, model=model)
 
     def history(self, task_uid, *, page_index=0, page_size=25):
         self.require("projects.read")

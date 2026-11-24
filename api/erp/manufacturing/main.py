@@ -8,9 +8,9 @@ from uuid import UUID
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 
-from api.erp.collections import PageIndex, PageSize, SearchText, collection_get
 from api.erp.base.identity import actor_and_capabilities as base_identity
 from api.erp.catalog.identity import actor_and_capabilities as catalog_identity
+from api.erp.collections import PageIndex, PageSize, SearchText, collection_get, reference_page
 from api.erp.inventory.identity import actor_and_capabilities as inventory_identity
 from mainsequence.server.fastapi import install_request_identity
 from src.erp.base.service import BaseError
@@ -244,17 +244,19 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         ):
             s = service()
             s.require("manufacturing.read")
-            return (
-                s.collection(
-                    "boms",
-                    state="active",
-                    page_index=page_index,
-                    page_size=page_size,
-                    search=search,
-                )
-                if resource == "boms"
-                else s.dependencies.collection(
-                    resource, page_index=page_index, page_size=page_size, search=search
+            return reference_page(
+                (
+                    s.collection(
+                        "boms",
+                        state="active",
+                        page_index=page_index,
+                        page_size=page_size,
+                        search=search,
+                    )
+                    if resource == "boms"
+                    else s.dependencies.collection(
+                        resource, page_index=page_index, page_size=page_size, search=search
+                    )
                 )
             )
 

@@ -19,6 +19,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
 
 from metatables import PlatformManagedMetaTable
+from src.erp.display_names import display_label
 
 
 def field(label, description, type_, *args, **kwargs):
@@ -64,6 +65,10 @@ class Record:
     @declared_attr
     def __metatable_identifier__(cls):
         return "erp_catalog." + cls.__name__.lower()
+
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.code)
 
 
 class UnitGroup(Record, PlatformManagedMetaTable, Base):

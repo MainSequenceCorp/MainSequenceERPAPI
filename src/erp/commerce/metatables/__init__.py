@@ -17,6 +17,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable
+from src.erp.display_names import display_label
 
 
 def field(label, description, type_, *args, **kwargs):
@@ -69,6 +70,10 @@ class Site(Owned, Tracked, PlatformManagedMetaTable, Base):
     snapshot: Mapped[dict] = field(
         "Reference snapshot", "Company/currency names and precision at creation.", JSON()
     )
+
+    @property
+    def display_name(self) -> str:
+        return display_label(self.name, self.slug)
 
 
 class Offer(Owned, Tracked, PlatformManagedMetaTable, Base):
