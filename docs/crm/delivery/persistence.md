@@ -318,6 +318,11 @@ creates a release, grants access or pushes a repository. Validate and build
 that frontend before its push. Configure the Google OAuth callback on the
 GoogleConnector release. [Connector setup](../google_workspace_module/setup.md)
 
+The ERP API workflow declares `public_ingress: []` to clear the two Google
+OAuth routes retained by older ERP releases. Omitting the field preserves
+the saved routes. The FastAPI launcher checks each declared route at startup
+and rejects a revision that no longer mounts it.
+
 Since 0.1.33, MetaTables uses batched table inventories and physical inspection. Client
 finalization sends at most ten tables per request, starting with the version
 table: the CRM's 27 catalog entries need three requests. After a partial

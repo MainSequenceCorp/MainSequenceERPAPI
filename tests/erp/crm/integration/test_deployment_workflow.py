@@ -134,7 +134,8 @@ def test_api_and_assistant_deploy_only_after_the_migration_job():
     UUID(config["ERP_USER_PREFERENCES_DATA_SOURCE_UID"])
     assert set(config["ERP_USER_PREFERENCES_PROVISIONED_MODULES"].split(",")) == set(MODULES)
 
-    assert "public_ingress" not in resources["crm"]["spec"]
+    # Omitting the field preserves the previously deployed Google callback routes.
+    assert resources["crm"]["spec"]["public_ingress"] == []
     # Every connected step must be admitted by the same promotion policy.
     for item in resources.values():
         assert item["spec"]["automatic_redeployment"] == ERP_RELEASE_TAG

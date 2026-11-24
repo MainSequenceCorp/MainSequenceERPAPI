@@ -13,6 +13,7 @@ resources:
     spec:
       source_path: api/crm/main.py
       mcp_enabled: true
+      public_ingress: []
       cpu_request: "0.5"
       memory_request: 1Gi
       spot: false
