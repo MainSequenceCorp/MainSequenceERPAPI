@@ -20,7 +20,6 @@ resources:
       automatic_deployment: true
       automatic_redeployment:
         enabled: true
-        tag_regex: '^v[0-9]+[.][0-9]+[.][0-9]+-erp-api$'
       revision_retention_count: 3
       env_vars:
         - name: ERP_USER_PREFERENCES_DATA_SOURCE_UID
@@ -49,7 +48,6 @@ resources:
       spot: false
       automatic_redeployment:
         enabled: true
-        tag_regex: '^v[0-9]+[.][0-9]+[.][0-9]+-erp-api$'
 
   - key: crm-assistant
     kind: harness_agent
@@ -81,7 +79,6 @@ resources:
       automatic_deployment: true
       automatic_redeployment:
         enabled: true
-        tag_regex: '^v[0-9]+[.][0-9]+[.][0-9]+-erp-api$'
       revision_retention_count: 3
       env_vars:
         - name: TAU_EXCLUDE_BASE_TOOLS

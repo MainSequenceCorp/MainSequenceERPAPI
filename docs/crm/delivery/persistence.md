@@ -267,10 +267,9 @@ execution:
     deploy_assistant: {deploy: crm-assistant, image_from: image_assistant, needs: [deploy_api, image_assistant]}
 ```
 
-The workflow candidate uses the same `v<major>.<minor>.<patch>-erp-api`
-tag filter for all three resources. The platform rollout requires explicit
-approval and verification of the new workflow. Each module retains its
-provider, revision history and version table.
+Every push to `main` starts the Production workflow for the migration Job,
+API and assistant. Verify locally and obtain release approval before pushing.
+Verify the serving revisions after the workflow completes.
 
 At the current head, the Job still checks physical tables and reconciles
 catalog bindings; `migrated=False` only means the revision did not change.

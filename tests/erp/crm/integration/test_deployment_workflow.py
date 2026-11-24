@@ -15,7 +15,7 @@ from src.erp.modules import MODULES, resolve_modules
 
 ROOT = Path(__file__).resolve().parents[4]
 WORKFLOWS = ROOT / ".mainsequence" / "workflows"
-ERP_RELEASE_TAG = {"enabled": True, "tag_regex": r"^v[0-9]+[.][0-9]+[.][0-9]+-erp-api$"}
+DEPLOY_ON_PUSH = {"enabled": True}
 SOURCE = str(UUID(int=18249))
 BASE_CRM_PROVIDERS = (
     "src.erp.base.migrations:migration",
@@ -136,9 +136,9 @@ def test_api_and_assistant_deploy_only_after_the_migration_job():
 
     # Omitting the field preserves the previously deployed Google callback routes.
     assert resources["crm"]["spec"]["public_ingress"] == []
-    # Every connected step must be admitted by the same promotion policy.
+    # A tag filter on any resource would block the whole group on branch pushes.
     for item in resources.values():
-        assert item["spec"]["automatic_redeployment"] == ERP_RELEASE_TAG
+        assert item["spec"]["automatic_redeployment"] == DEPLOY_ON_PUSH
     assert resources["migrate-crm"]["access"] == {
         "branches": [{"repository": "MetaTables", "policy": "reader"}]
     }
@@ -235,7 +235,7 @@ def test_the_assistant_kept_its_declaration_when_it_moved_into_this_file():
             "tools": [{"application": "crm", "pose": "outreach"}],
         },
         "automatic_deployment": True,
-        "automatic_redeployment": ERP_RELEASE_TAG,
+        "automatic_redeployment": DEPLOY_ON_PUSH,
         "revision_retention_count": 3,
         "env_vars": [
             {"name": "TAU_EXCLUDE_BASE_TOOLS", "value": "true"},
