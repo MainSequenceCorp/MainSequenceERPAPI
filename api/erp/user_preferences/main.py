@@ -440,7 +440,7 @@ def create_app(*, local=False, install_identity=True):
     def connector_deployment_version(request: Request, key: str, job_run_uid: UUID | None = None):
         store, scope, actor = catalog_publisher(request, allow_job_run=not local)
         installation = connector_catalog.authorize_publisher(
-            store, scope, key, actor, job_run_uid=job_run_uid, local=local,
+            store, scope, key, actor, local=local,
         )
         return {"version": installation["version"]}
 

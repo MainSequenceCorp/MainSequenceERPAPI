@@ -5,7 +5,7 @@
 **Status** Accepted. The catalog is deployed. The coordinated registration rollout is pending.
 
 The operator controls now follow [ADR 0009](0009-connector-activation-and-connection.md).
-This ADR continues to define verified deployment publication. Its approval
+The 24 November amendment assigns registration and deployment sequencing to each connector. Its approval
 rules describe the controls that preceded the connector switch.
 
 This ADR supersedes the connector catalog registration and publication rules in
@@ -27,21 +27,20 @@ entry that the file omits.
 Each connector updates its own ERP catalog entry after its deployment succeeds. The hook
 publishes the connector's active Static Site, which ERP uses for **Settings →
 Connectors → Configure**, and can advertise an MCP server, a Main Sequence Agent,
-or both. ERP authorizes the publisher, approves each surface independently, and
-checks each user's access. The embedded site owns its configuration UI, backend
+or both. ERP authenticates the publisher, stores its report, and enforces the installation switch and user access. The embedded site owns its configuration UI, backend
 selection, provider operations, and consent.
 
 | Owner | Responsibility |
 | --- | --- |
 | Connector deployment workflow | Declare access to ERP and run one final registration Job after the API, Static Site, and any Agent deployment steps have succeeded. Report the ready Static Site and optional MCP or Agent references. |
-| Main Sequence | Apply declared workload access and supply authoritative workflow, release, and Agent identities and current resource metadata. |
-| ERP Settings API | Verify the publisher and deployment, persist one entry for the installation, and resolve approved surfaces for the current user. |
-| ERP administrator | Approve or revoke the site and any optional surfaces independently, and manage applicable ERP workflow policy. |
+| Main Sequence | Apply workflow-declared access, authenticate callers and authorize the user when a site is launched. |
+| ERP Settings API | Accept the authenticated connector's report and upsert its own catalog entry in the request Environment. |
+| ERP administrator | Manage the installation switch and applicable ERP workflow policy under ADR 0009. |
 | Embedded connector site | Use its own build configuration and site-scoped runtime delegation to operate its backend. |
 
 ## Deployment and approval flow
 
-ERP authenticates the registration workload and verifies its branch, Environment, JobRun, workflow result, and active site revision. An identical report is idempotent. First registration starts switched off. Later verified deployments retain the installation identity and switch. ERP checks availability and the current user's access when serving Configure. Compatibility approval records and binding versions remain ERP-owned.
+Each connector owns registration. Its deployment workflow schedules the final registration step after its releases succeed. The connector reports its site release UID, revision UID and origin to the ERP catalog. ERP authenticates the workload, scopes the write to its Environment and installation, and stores the report. ERP's connector access is limited to the registered configuration site and the API endpoint specified by the integration. Deployment history, Jobs and repository contents belong to the connector. The registration request carries no proof of CI execution. Repeating the same report is idempotent. The first registration starts switched off. Later registrations preserve the installation UID and switch. Command Center checks the user's access and the site origin when opening Configure.
 
 The [ERP connector contract](https://github.com/MainSequenceCorp/MainSequenceERPAPI/blob/main/docs/crm/api/connector-contract.md) defines registration and optional reference updates. The publisher's discovery, workflow and retry procedure live in the [connector authoring guide](https://github.com/MainSequenceCorp/ERPConnectorBase/blob/main/docs/build-a-connector.md).
 
@@ -50,7 +49,7 @@ The [ERP connector contract](https://github.com/MainSequenceCorp/MainSequenceERP
 `ConnectorDeployment` is a Settings-owned managed MetaTable in the shared ERP
 DataSource. Its physical table name follows the existing User Preferences
 convention, `erp_user_preferences__connectordeployment`. It contains one row
-per installation with a verified ready site. Fields are required unless marked
+per installation with a reported site. Fields are required unless marked
 nullable.
 
 | Column | Type and constraint | Meaning |
@@ -58,8 +57,8 @@ nullable.
 | `installation_uid` | UUID, primary key and foreign key to `ConnectorInstallation.uid` | Stable ERP installation receiving the deployment. |
 | `environment_uid` | UUID | Verified Environment of the installation, used to scope governed catalog reads. |
 | `site_release_uid` | UUID | Static Site release identity, stable across revisions of the release. |
-| `site_revision_uid` | UUID | The verified active revision of the site release. |
-| `site_origin` | String | Platform-verified origin of the reported site. |
+| `site_revision_uid` | UUID | Active revision reported by the connector. |
+| `site_origin` | String | Site origin reported by the connector from its own release metadata. |
 | `mcp_resource_release_uid` | UUID, nullable | The Main Sequence resource release that exposes the connector's optional MCP server. |
 | `agent_uid` | UUID, nullable | The Main Sequence Agent identity offered by the connector. |
 | `registered_by_workload_uid` | UUID | Verified connector deployment workload responsible for the latest registration change. |
@@ -137,8 +136,7 @@ and ERP continues to enforce its business admission rules.
   successful deployment updates the installation with its new workload identity.
 - Fail the API, site, or declared Agent deployment in turn. Verify that the
   workflow blocks registration.
-- Verify that publisher, Environment, and declared site checks reject an
-  unauthorized registration. Exercise concurrent upserts, stale reports,
+- Verify that an unauthenticated caller, another Environment, or another branch cannot overwrite a connector's row. Register with no access from ERP to connector deployment history. Exercise concurrent upserts, stale reports,
   failed registration and retry, and rollback to a platform-active revision.
 - Verify first approval, same-release revision updates, replacement approval,
   revocation, and direct-route access. Confirm the iframe keeps using the

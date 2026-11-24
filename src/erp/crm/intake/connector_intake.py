@@ -12,7 +12,7 @@ from metatables.compiled_sql.v1 import (
     compile_sqlalchemy_statements,
     dialect_insert,
 )
-from metatables.runtime_context import get_runtime_context
+from metatables import get_runtime_context
 from src.erp.crm.base_adoption.contact_intake import plan_contact_import
 from src.erp.crm.base_adoption.reads import table
 from src.erp.crm.base_adoption.runtime import enabled as base_adoption_enabled

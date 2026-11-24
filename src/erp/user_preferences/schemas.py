@@ -81,6 +81,8 @@ class WorkflowSettings(Input):
 class ConnectorDeploymentInput(Input):
     site_release_uid: UUID
     site_revision_uid: UUID
+    site_origin: str | None = Field(default=None, max_length=2048)
+    # Accepted from earlier connector releases.
     job_run_uid: UUID | None = None
     mcp_resource_release_uid: UUID | None = None
     agent_uid: UUID | None = None

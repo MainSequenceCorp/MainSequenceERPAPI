@@ -148,7 +148,7 @@ def test_hosted_connector_lookup_keeps_workload_and_role_checks(
         assert client.post(path, json={"actor_uid": actor}).status_code == 200
 
 
-def test_connector_registration_requires_direct_workflow_workload(monkeypatch, hosted_caller):
+def test_connector_registration_requires_direct_workload(monkeypatch, hosted_caller):
     path = "/api/erp/v1/connector-catalog/google-workspace/deployment/"
     branch, job_run = uuid4(), uuid4()
     caller_uid = hosted_caller.user_uid
@@ -156,16 +156,15 @@ def test_connector_registration_requires_direct_workflow_workload(monkeypatch, h
     store = SimpleNamespace(one=lambda _: installation)
     monkeypatch.setattr(settings_api, "configured_store", lambda: store)
 
-    def verify(scope, key, actor, job_run_uid):
-        assert (str(scope), key) == (hosted_caller.environment_uid, "google-workspace")
-        if str(actor) != caller_uid or job_run_uid != job_run:
+    def publisher_branch(actor):
+        if str(actor) != caller_uid:
             raise settings_api.connector_catalog.publisher_required()
         return branch
 
-    monkeypatch.setattr(settings_api.connector_catalog, "verify_publisher", verify)
+    monkeypatch.setattr(settings_api.connector_catalog, "publisher_branch", publisher_branch)
     query = {"job_run_uid": str(job_run)}
     with TestClient(create_app(), headers=ASSERTION) as client:
-        assert client.get(path).status_code == 403
+        assert client.get(path).json() == {"version": 3}
         assert client.get(path, params=query).json() == {"version": 3}
         assert client.get(path, params={**query, "unexpected": "1"}).status_code == 422
         assert client.put(path.replace("deployment", "enrollment")).status_code == 404

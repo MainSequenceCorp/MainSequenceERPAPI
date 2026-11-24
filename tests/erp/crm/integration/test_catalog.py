@@ -5,8 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from metatables import DataSourceResolutionError
-from metatables.runtime_contract import RuntimeContext
+from metatables import DataSourceResolutionError, RuntimeContext
 from src.erp.crm.metatables import MODELS
 from src.erp.crm.platform.catalog import CatalogRegistry, CatalogValidationError
 
@@ -17,11 +16,11 @@ def runtime(monkeypatch):
         context = RuntimeContext(
             git_source=None,
             dialect=dialect,
-            paramstyle="named" if dialect == "sqlite" else "pyformat",
+            paramstyle="qmark" if dialect == "sqlite" else "pyformat",
             data_source={"uid": uid},
             default_schema="public",
         )
-        monkeypatch.setattr("metatables.runtime_context.get_runtime_context", lambda: context)
+        monkeypatch.setattr("metatables.client.runtime_context.get_runtime_context", lambda: context)
 
     select_runtime()
     return select_runtime
@@ -81,7 +80,8 @@ def test_fresh_registry_queries_public_catalog_and_uses_governed_read(monkeypatc
     assert observed[0]["operation"] == "select"
     assert observed[0]["data_source_uid"] == "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
     assert observed[0]["dialect"] == dialect
-    assert observed[0]["statement"]["parameters"]["param_1"] == 2
+    parameters = observed[0]["statement"]["parameters"]
+    assert parameters == ([2, 0] if dialect == "sqlite" else {"param_1": 2})
     assert "mainsequence_crm__settings" in observed[0]["statement"]["sql"]
     assert observed[0]["limits"]["max_rows"] == 2
     assert observed[0]["limits"]["statement_timeout_ms"] == 5000

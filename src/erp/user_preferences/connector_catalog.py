@@ -1,4 +1,4 @@
-"""Verify connector deployments and manage connector activation in ERP."""
+"""Store connector deployment reports and manage connector activation in ERP."""
 
 import json
 import os
@@ -7,13 +7,13 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import insert, select, update
 
-from mainsequence.client import CodeRepositoryBranch, ResourceRelease
+from mainsequence.client import ResourceRelease
 from mainsequence.client.agent_runtime_models import Agent
 from mainsequence.client.exceptions import ApiError, BadRequestError, ConflictError, NotFoundError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
 
-from .connector_publisher import publisher_required, verify_publisher
+from .connector_publisher import publisher_branch, publisher_required
 from .connector_registry import KEY, SiteReleaseMetadata, read_bindings
 from .errors import UserPreferencesError
 from .integrations import LEGACY
@@ -57,8 +57,8 @@ def require_installation(store, scope, key):
     return installation
 
 
-def authorize_publisher(store, scope, key, actor, *, job_run_uid, local):
-    branch = verify_publisher(scope, _key(key), actor, job_run_uid) if not local else None
+def authorize_publisher(store, scope, key, actor, *, local):
+    branch = publisher_branch(actor) if not local else None
     installation = require_installation(store, scope, key)
     if not local:
         _require_installation_branch(store, scope, installation, branch)
@@ -119,11 +119,6 @@ def _write_change(
     return _result(installation, version=version)
 
 
-def _branch_exists(branch_uid, scope):
-    branch = CodeRepositoryBranch.get(pk=str(branch_uid))
-    return str(branch.uid) == str(branch_uid) and str(branch.organization_environment_uid) == str(scope)
-
-
 def _new_installation(scope, key, *, local):
     legacy_setting = LEGACY.get(key, {}).get("legacy_installation_setting")
     adopted_uid = os.environ.get(legacy_setting) if local and legacy_setting else None
@@ -171,8 +166,6 @@ def _local_site(installation, release_uid, *, current):
 def _platform_site(installation, scope, release_uid, *, current):
     branch_uid = installation["repository_branch_uid"] if current else None
     release = _resolve_site_release(release_uid, branch_uid=branch_uid)
-    if not _branch_exists(release.code_repository_branch_uid, scope):
-        raise ValueError("Site Environment did not match registration")
     return _platform_site_values(release)
 
 
@@ -215,13 +208,12 @@ def _require_installation_branch(store, scope, installation, branch_uid):
             str(binding.release_uid) for binding in read_bindings(store, scope, revision).values()
             if str(binding.installation_uid) == str(installation["uid"])
         }
-        if release_uids:
-            releases = ResourceRelease.filter_admin(
-                uid__in=sorted(release_uids), code_repository_branch_uid=str(branch_uid), release_kind="fastapi",
-            )
-            if {str(release.uid) for release in releases
-                    if str(release.code_repository_branch_uid) == str(branch_uid)
-                    and release.release_kind == "fastapi"} != release_uids:
+        for uid in release_uids:
+            release = ResourceRelease.get(pk=uid)
+            if (
+                str(release.uid) != uid or release.release_kind != "fastapi"
+                or str(release.code_repository_branch_uid) != str(branch_uid)
+            ):
                 raise publisher_required()
     except (NotFoundError, ValueError) as exc:
         raise publisher_required() from exc
@@ -238,10 +230,16 @@ def _site(installation, scope, release_uid, *, current, local):
 
 
 def _reported_site(key, branch_uid, payload, *, local):
+    if not local and payload.site_origin is not None:
+        try:
+            return {"origin": _origin(payload.site_origin, local=False)}
+        except ValueError as exc:
+            raise UserPreferencesError(422, "invalid_site_origin", "Supply an HTTPS origin for the connector site") from exc
     try:
         if local:
             site = _local_site({"connector_key": key}, payload.site_release_uid, current=True)
         else:
+            # Older clients report only the release and revision IDs.
             release = _resolve_site_release(payload.site_release_uid, branch_uid=branch_uid)
             site = _platform_site_values(release)
         if site["revision_uid"] != str(payload.site_revision_uid):
@@ -281,10 +279,7 @@ def _optional_surface(installation, scope, surface, uid, *, local):
 
 def register(store, scope, key, actor, payload, *, local):
     key = _key(key)
-    branch_uid = None if local else verify_publisher(
-        scope, key, actor, payload.job_run_uid,
-        site_release_uid=payload.site_release_uid, site_revision_uid=payload.site_revision_uid,
-    )
+    branch_uid = None if local else publisher_branch(actor)
     for attempt in range(2):
         existing = find_installation(store, scope, key)
         if existing is not None and not local:
@@ -393,7 +388,8 @@ def approve(service, key, payload, *, local):
             raise _conflict()
         try:
             if payload.surface == "site":
-                _site(installation, service.scope, value, current=True, local=local)
+                if not _catalog_site(installation, deployment, service.scope, local=local):
+                    raise ValueError("The registered site is unavailable")
             else:
                 _optional_surface(installation, service.scope, payload.surface, value, local=local)
         except Exception as exc:
@@ -474,6 +470,12 @@ def activate(service, key, payload, *, local):
 
 
 def _catalog_site(installation, deployment, scope, *, local):
+    if deployment is not None and not local:
+        return {
+            "release_uid": str(deployment["site_release_uid"]),
+            "revision_uid": str(deployment["site_revision_uid"]),
+            "origin": deployment["site_origin"],
+        }
     uid = deployment["site_release_uid"] if deployment is not None else installation["approved_site_release_uid"]
     if not uid:
         return None

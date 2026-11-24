@@ -36,11 +36,11 @@ def verify() -> None:
     from metatables.api.app.runtime import LocalIdentity, RuntimeConfig
     from metatables.api.backend.integrations.local_workspace import LocalWorkspace
     from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
-    from metatables.local_connection import (
+    from metatables import (
         clear_development_client,
         publish_development_client,
     )
-    from metatables.runtime import initialize_runtime, upgrade_application
+    from metatables import initialize_runtime, upgrade_application
 
     source = get_git_source_context()
     actor = uuid.uuid4()

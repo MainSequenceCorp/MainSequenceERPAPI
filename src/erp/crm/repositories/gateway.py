@@ -6,9 +6,8 @@ import json
 from time import perf_counter
 from typing import Any
 
-from metatables import MetaTable
+from metatables import MetaTable, MetaTableTransactionStatement
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement, compile_sqlalchemy_statements
-from metatables.models import MetaTableTransactionStatement
 from sqlalchemy import select
 from src.erp.module_access import admitted_guards, execute_write
 from src.erp.module_access.collections import collection_admission

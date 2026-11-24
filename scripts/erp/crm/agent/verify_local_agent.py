@@ -80,7 +80,7 @@ def start_command(command, environment, log, stack):
 
 def isolated_catalog(environment, run, stack):
     """Use the installed local launcher and real SDK identity, never a shared DB."""
-    from metatables.local_connection import read_development_client
+    from metatables import read_development_client
 
     storage = run / "metatables"
     storage.mkdir(mode=0o700)

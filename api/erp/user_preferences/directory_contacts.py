@@ -8,7 +8,7 @@ from sqlalchemy import func, or_, select
 
 from api.erp.base.identity import capabilities_for_person
 from metatables.compiled_sql.v1 import GuardedStatement
-from metatables.runtime_context import get_runtime_context
+from metatables import get_runtime_context
 from src.erp.base.schemas import PartyInput
 from src.erp.base.service import BaseError, Service
 from src.erp.base.store import Store

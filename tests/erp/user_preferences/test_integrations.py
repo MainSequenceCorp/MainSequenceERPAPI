@@ -346,7 +346,7 @@ def test_binding_settings_preserve_unchanged_generation():
 
 
 @pytest.mark.parametrize("imported", ["new", "site-less", "approved"])
-def test_verified_deployment_adopts_installation_and_survives_job_recreation(
+def test_self_registration_adopts_installation_and_survives_job_recreation(
     integration_environment, monkeypatch, imported,
 ):
     from src.erp.user_preferences import connector_catalog, connector_publisher
@@ -354,7 +354,7 @@ def test_verified_deployment_adopts_installation_and_survives_job_recreation(
 
     store, scope, operator, installation_uid, _, legacy_release_uid, _ = integration_environment
     key = "banking"
-    branch_uid, site_uid, revision, deployment_run_uid = (uuid4() for _ in range(4))
+    branch_uid, site_uid, revision = (uuid4() for _ in range(3))
     existing_approval = site_uid if imported == "approved" else None
     if imported != "new":
         store.write([insert(ConnectorInstallation.__table__).values(
@@ -374,32 +374,13 @@ def test_verified_deployment_adopts_installation_and_survives_job_recreation(
             ),
             update(activation).where(activation.c.environment_uid == scope).values(connector_registry_revision=1),
         ])
-    current = SimpleNamespace(
-        branch_uid=branch_uid, actor=uuid4(), job_uid=uuid4(), job_run_uid=uuid4(),
-        api_state="succeeded", site_state="succeeded", promoted_revision=revision,
-    )
+    current = SimpleNamespace(branch_uid=branch_uid, actor=uuid4(), job_uid=uuid4())
 
     def platform_site(pk):
-        assert pk == str(site_uid)
+        assert imported == "approved" and pk == str(site_uid)
         return SimpleNamespace(
             uid=site_uid, code_repository_branch_uid=branch_uid, active_revision=revision,
             release_kind="static_site", public_url="https://banking.example.com",
-        )
-
-    def platform_branch(pk, include):
-        assert (pk, include) == (str(current.branch_uid), "workflow_runs")
-        return SimpleNamespace(
-            uid=current.branch_uid, organization_environment_uid=scope,
-            workflow_runs=[connector_publisher._WorkflowRun(
-                workflow_path=connector_publisher.WORKFLOW_PATH,
-                steps=[
-                    {"operation": "deploy", "resource_key": key, "state": current.api_state},
-                    {"operation": "deploy", "resource_key": key + "-site", "state": current.site_state,
-                     "deployment_run_uid": deployment_run_uid},
-                    {"operation": "run_job", "resource_key": "register-" + key, "state": "running",
-                     "job_run_uid": current.job_run_uid},
-                ],
-            )],
         )
 
     monkeypatch.setattr(connector_publisher, "reads_as_caller", nullcontext)
@@ -407,40 +388,21 @@ def test_verified_deployment_adopts_installation_and_survives_job_recreation(
         uid=current.actor, is_active=True, identity_type="workload", job_uid=current.job_uid,
         code_repository_branch_uid=current.branch_uid,
     ))
-    monkeypatch.setattr(connector_publisher.JobRun, "get", lambda pk: SimpleNamespace(
-        uid=current.job_run_uid, job_uid=current.job_uid, code_repository_branch_uid=current.branch_uid,
-        organization_environment_uid=scope,
-    ))
-    monkeypatch.setattr(connector_publisher._PublisherBranch, "get", platform_branch)
-    monkeypatch.setattr(connector_publisher._SiteDeploymentRun, "get", lambda pk: SimpleNamespace(
-        uid=deployment_run_uid, state="succeeded", code_repository_branch_uid=current.branch_uid,
-        target=SimpleNamespace(uid=site_uid, kind="static_site", revision=SimpleNamespace(uid=current.promoted_revision)),
-    ))
     monkeypatch.setattr(connector_catalog.SiteReleaseMetadata, "get", platform_site)
-    def legacy_release(uid__in, code_repository_branch_uid, release_kind):
-        assert (uid__in, code_repository_branch_uid, release_kind) == (
-            [str(legacy_release_uid)], str(branch_uid), "fastapi",
-        )
-        return [SimpleNamespace(uid=legacy_release_uid, release_kind="fastapi", code_repository_branch_uid=branch_uid)]
 
-    monkeypatch.setattr(connector_catalog.ResourceRelease, "filter_admin", legacy_release)
+    def legacy_release(pk):
+        assert imported == "site-less" and pk == str(legacy_release_uid)
+        return SimpleNamespace(uid=legacy_release_uid, release_kind="fastapi", code_repository_branch_uid=branch_uid)
+
+    monkeypatch.setattr(connector_catalog.ResourceRelease, "get", legacy_release)
 
     def publish():
         return connector_catalog.register(
             store, scope, key, current.actor,
-            ConnectorDeploymentInput(site_release_uid=site_uid, site_revision_uid=revision, job_run_uid=current.job_run_uid),
+            ConnectorDeploymentInput(site_release_uid=site_uid, site_revision_uid=revision, site_origin="https://banking.example.com"),
             local=False,
         )
 
-    for attr in ("api_state", "site_state"):
-        setattr(current, attr, "failed")
-        with pytest.raises(UserPreferencesError, match="verified deployment Job"):
-            publish()
-        setattr(current, attr, "succeeded")
-    current.promoted_revision = uuid4()
-    with pytest.raises(UserPreferencesError, match="verified deployment Job"):
-        publish()
-    current.promoted_revision = revision
     assert (connector_catalog.find_installation(store, scope, key) is None) == (imported == "new")
     registered = publish()
     saved = connector_catalog.find_installation(store, scope, key)
@@ -452,10 +414,10 @@ def test_verified_deployment_adopts_installation_and_survives_job_recreation(
         assert registered["installation_uid"] == str(installation_uid)
     if imported == "site-less":
         assert connector_catalog.read_bindings(store, scope, 1)[binding.key] == binding
-    current.actor, current.job_uid, current.job_run_uid = (uuid4() for _ in range(3))
+    current.actor, current.job_uid = uuid4(), uuid4()
     assert publish() == registered
     current.branch_uid = uuid4()
-    with pytest.raises(UserPreferencesError, match="verified deployment Job"):
+    with pytest.raises(UserPreferencesError, match="its own workload"):
         publish()
 
 

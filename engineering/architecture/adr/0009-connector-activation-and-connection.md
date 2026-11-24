@@ -8,7 +8,7 @@ This decision replaces the operator-facing workflow activation in
 [ADR 0002](0002-provider-connectors-and-intake-ports.md#optional-routing-and-access)
 and per-surface approval in
 [ADR 0008](0008-connector-self-registration.md#deployment-and-approval-flow).
-It builds on verified deployment publication in ADR 0008 and transaction
+It builds on connector-owned registration in amended ADR 0008 and transaction
 admission in
 [ADR 0001](0001-user-preferences-and-module-activation.md#enforcement-and-transaction-safety).
 
@@ -29,7 +29,7 @@ its configuration site is available. A new installation begins off. Turning it
 on grants eligibility under current access policy and leaves account setup
 to the person using Configure.
 
-A verified deployment supplies the site's, API's and any optional resources'
+The connector's registration supplies the site's, API's and any optional resources'
 identities. Registration populates the catalog without a separate operator
 approval. A deployment of an existing connector keeps its switch value,
 including on a rollback. If a required resource becomes unavailable, ERP
@@ -59,9 +59,7 @@ provider settings and business records as the operator configured them.
 | Connector job or session | Installation UID, admitted activation generation, and the workload or delegated principal's authorized scope. Integration-specific attempts, grants and claim tokens retain their additional generation checks. |
 
 The registered API is a Main Sequence FastAPI release. The publication job
-reports its release and active revision UIDs from the successful workflow. ERP
-validates that deployment against the connector's verified branch and
-Environment, then resolves the canonical endpoint through Main Sequence.
+reports its release and active revision UIDs from the successful workflow. The connector resolves the canonical endpoint in its Environment and reports it through its authenticated registration.
 `api_endpoint` is derived routing metadata. Runtime calls target the release
 identity through the authenticated SDK flow. The site retains its existing
 origin and target-scoped delegation checks.
