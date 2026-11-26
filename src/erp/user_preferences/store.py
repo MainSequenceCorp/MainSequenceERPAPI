@@ -42,11 +42,11 @@ class Store:
     def _matches_binding(self, row, model):
         expected_namespaces = {OWNER_NAMESPACE, *getattr(model, "__metatable_namespaces__", ())}
         revisions = {
-            IntakeReceipt: {"0004", "0005", "0006"},
-            ConnectorRegistryRevision: {"0003", "0004", "0005", "0006"},
-            IntegrationActivationChange: {"0002", "0003", "0004", "0005", "0006"},
-            **{catalog_model: {"0006"} for catalog_model in CATALOG_MODELS},
-        }.get(model, {"0001", "0002", "0003", "0004", "0005", "0006"})
+            IntakeReceipt: {"0004", "0005", "0006", "0007"},
+            ConnectorRegistryRevision: {"0003", "0004", "0005", "0006", "0007"},
+            IntegrationActivationChange: {"0002", "0003", "0004", "0005", "0006", "0007"},
+            **{catalog_model: {"0006", "0007"} for catalog_model in CATALOG_MODELS},
+        }.get(model, {"0001", "0002", "0003", "0004", "0005", "0006", "0007"})
         return (
             row.physical_table_name == model.__tablename__
             and row.physical_schema in (None, "", "public")
