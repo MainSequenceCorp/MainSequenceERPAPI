@@ -296,7 +296,7 @@ def test_google_contacts_live_local_services(tmp_path):
         registration = body(
             settings.put(
                 "/api/erp/v1/connector-catalog/google-workspace/deployment/",
-                json={"site_release_uid": site_uid, "site_revision_uid": site_revision_uid},
+                json={"site_release_uid": site_uid, "site_revision_uid": site_revision_uid, "required_module_keys": []},
             )
         )
         assert registration["installation_uid"] == env["ERP_GOOGLE_CONTACTS_INSTALLATION_UID"]

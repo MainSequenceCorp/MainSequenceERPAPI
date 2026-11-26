@@ -12,6 +12,7 @@ from mainsequence.client.agent_runtime_models import Agent
 from mainsequence.client.exceptions import ApiError, BadRequestError, ConflictError, NotFoundError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
+from src.erp.modules import MODULES, REQUIRED_MODULES, module_closure
 
 from .connector_publisher import publisher_branch, publisher_required
 from .connector_registry import KEY, SiteReleaseMetadata, read_bindings
@@ -23,6 +24,7 @@ from .metatables import (
     ConnectorInstallation,
     EnvironmentModuleActivation,
 )
+from .scope import provisioned_module_keys
 from .service import now
 
 LOCAL_SITES_SETTING = "ERP_CONNECTOR_LOCAL_CATALOG_SITES"
@@ -309,10 +311,14 @@ def _register(store, scope, key, actor, payload, site, branch_uid, existing, *, 
     if branch_uid is not None and _uuid_string(installation.get("repository_branch_uid")) != str(branch_uid):
         authority["repository_branch_uid"] = branch_uid
     previous = _deployment(store, installation) if existing is not None else None
+    required_modules = payload.required_module_keys
+    if required_modules is None and previous is not None:
+        required_modules = previous["required_module_keys"]
     values = {
         "site_release_uid": payload.site_release_uid,
         "site_revision_uid": payload.site_revision_uid,
         "site_origin": site["origin"],
+        "required_module_keys": required_modules,
         "mcp_resource_release_uid": None,
         "agent_uid": None,
     }
@@ -334,7 +340,7 @@ def _register(store, scope, key, actor, payload, site, branch_uid, existing, *, 
         if uid is None and installation.get("approved_" + field) is not None:
             approvals["approved_" + field] = None
 
-    details = {name: _uuid_string(value) for name, value in values.items()}
+    details = {name: str(value) if isinstance(value, UUID) else value for name, value in values.items()}
     if (
         previous is not None and not authority and not approvals
         and all(previous[name] == value for name, value in details.items())
@@ -418,6 +424,29 @@ def _activation_replay(service, installation, payload):
     return _result(installation, version=event["version"])
 
 
+def _available_modules(policy):
+    return (frozenset(policy["active_module_keys"]) | REQUIRED_MODULES) & provisioned_module_keys()
+
+
+def _activation_blocker(deployment, available_modules):
+    requirements = deployment["required_module_keys"] if deployment else None
+    if requirements is None:
+        return {
+            "code": "connector_module_requirements_missing",
+            "module_keys": [],
+            "message": "This connector has yet to declare its required ERP modules.",
+        }
+    missing = sorted(module_closure(requirements) - available_modules)
+    if not missing:
+        return None
+    names = ", ".join(MODULES[key].title for key in missing)
+    return {
+        "code": "connector_required_modules_inactive",
+        "module_keys": missing,
+        "message": f"This connector requires {names}. Activate the required modules in ERP Settings.",
+    }
+
+
 def activate(service, key, payload, *, local):
     """Apply the catalog switch and its existing ERP workflow admission atomically."""
     from .admission import lock_admission
@@ -429,14 +458,17 @@ def activate(service, key, payload, *, local):
         return replay
     if installation["version"] != payload.expected_version:
         raise _conflict()
+    policy = service.integration_policy()
+    if not policy["version"]:
+        raise UserPreferencesError(409, "module_policy_unavailable", "Initialize ERP settings before activating connectors")
     if payload.enabled:
         deployment = _deployment(service.store, installation)
         if _catalog_site(installation, deployment, service.scope, local=local) is None:
             raise _unavailable("Connector configuration is unavailable until its site is deployed")
+        blocker = _activation_blocker(deployment, _available_modules(policy))
+        if blocker:
+            raise UserPreferencesError(409, blocker["code"], blocker["message"])
 
-    policy = service.integration_policy()
-    if not policy["version"]:
-        raise UserPreferencesError(409, "module_policy_unavailable", "Initialize ERP settings before activating connectors")
     bindings = read_bindings(service.store, service.scope, policy["connector_registry_revision"])
     installation_uid = UUID(str(installation["uid"]))
     keys = {key for key, binding in bindings.items() if binding.installation_uid == installation_uid}
@@ -496,8 +528,9 @@ def _catalog_optional(installation, deployment, scope, surface, *, local):
         return None
 
 
-def catalog(service, *, may_access, local):
+def catalog(service, policy, *, may_access, local):
     records = []
+    available_modules = _available_modules(policy)
     last_key = ""
     while True:
         rows = service.store.rows(
@@ -527,6 +560,8 @@ def catalog(service, *, may_access, local):
             records.append({
                 "key": installation["connector_key"], **_result(installation),
                 "enabled": enabled, "site": site, "mcp": mcp, "agent": agent,
+                "required_module_keys": deployment["required_module_keys"] if deployment else None,
+                "activation_blocker": _activation_blocker(deployment, available_modules),
                 "approved": approved, "pending": pending,
             })
         last_key = rows[-1]["connector_key"]

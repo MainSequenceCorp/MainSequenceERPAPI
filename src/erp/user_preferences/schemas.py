@@ -11,7 +11,7 @@ from pydantic import (
     model_validator,
 )
 
-from src.erp.modules import OPTIONAL_MODULES
+from src.erp.modules import MODULES, OPTIONAL_MODULES
 
 
 def optional_keys(keys):
@@ -82,11 +82,21 @@ class ConnectorDeploymentInput(Input):
     site_release_uid: UUID
     site_revision_uid: UUID
     site_origin: str | None = Field(default=None, max_length=2048)
+    required_module_keys: list[str] | None = Field(default=None, max_length=len(MODULES))
     # Accepted from earlier connector releases.
     job_run_uid: UUID | None = None
     mcp_resource_release_uid: UUID | None = None
     agent_uid: UUID | None = None
     expected_version: int | None = Field(default=None, ge=1, strict=True)
+
+    @field_validator("required_module_keys")
+    @classmethod
+    def valid_required_modules(cls, keys):
+        if keys is None:
+            raise ValueError("Declare required ERP modules as a list")
+        if len(set(keys)) != len(keys) or set(keys) - MODULES.keys():
+            raise ValueError("Required ERP module keys must be registered and unique")
+        return sorted(keys)
 
 
 class ConnectorApprovalInput(Input):

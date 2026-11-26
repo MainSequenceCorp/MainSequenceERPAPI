@@ -12,6 +12,7 @@ from .metatables import (
     CATALOG_MODELS,
     MODELS,
     OWNER_NAMESPACE,
+    ConnectorDeployment,
     ConnectorRegistryRevision,
     IntakeReceipt,
     IntegrationActivationChange,
@@ -46,6 +47,7 @@ class Store:
             ConnectorRegistryRevision: {"0003", "0004", "0005", "0006", "0007"},
             IntegrationActivationChange: {"0002", "0003", "0004", "0005", "0006", "0007"},
             **{catalog_model: {"0006", "0007"} for catalog_model in CATALOG_MODELS},
+            ConnectorDeployment: {"0007"},
         }.get(model, {"0001", "0002", "0003", "0004", "0005", "0006", "0007"})
         return (
             row.physical_table_name == model.__tablename__

@@ -26,11 +26,13 @@ entrypoint for the connector to connect a person or an organization.
 permission to manage connectors in the Environment can turn it on or off.
 An authorized person can open **Configure** when the installation is on and
 its configuration site is available. A new installation begins off. Turning it
-on grants eligibility under current access policy and leaves account setup
-to the person using Configure.
+on grants eligibility under current access policy once the connector's required
+ERP modules and their prerequisites are active. Account setup stays with
+the person using Configure.
 
 The connector's registration supplies the site's, API's and any optional resources'
-identities. Registration populates the catalog without a separate operator
+identities and declares the ERP modules required for activation. Registration
+populates the catalog without a separate operator
 approval. A deployment of an existing connector keeps its switch value,
 including on a rollback. If a required resource becomes unavailable, ERP
 reports that availability and stops opening Configure until the resource is
@@ -87,7 +89,12 @@ installation switch. Example request
 }
 ```
 
-ERP verifies management access. It records the new switch value, version,
+ERP verifies management access and rejects enabling when the deployment's
+module declaration is missing or a required module is inactive. Settings
+shows the blocker with the switch. A later module change can block an
+enabled installation. An administrator can still turn it off.
+
+ERP records the new switch value, version,
 activation generation and audit event in one guarded transaction. It returns the
 committed state and restores the same response on an identical retry with the
 same request UID. Conflicting versions require a fresh read. A repeated request

@@ -398,9 +398,9 @@ def create_app(*, local=False, install_identity=True):
     @app.get(PREFIX + "/connector-catalog/")
     def connector_catalog_overview(request: Request):
         current = service(request)
-        if current.can_manage:
-            return connector_catalog.catalog(current, may_access=lambda _key: True, local=local)
         policy = current.integration_policy()
+        if current.can_manage:
+            return connector_catalog.catalog(current, policy, may_access=lambda _key: True, local=local)
         active_modules = (frozenset(policy["active_module_keys"]) | REQUIRED_MODULES) & provisioned_module_keys()
         bindings = read_bindings(current.store, current.scope, policy["connector_registry_revision"])
         bound = {binding.connector_key for binding in bindings.values()}
@@ -411,7 +411,7 @@ def create_app(*, local=False, install_identity=True):
         }
         # Catalog-only connectors use Environment-wide access at the ERP layer.
         return connector_catalog.catalog(
-            current, may_access=lambda key: key not in bound or key in permitted, local=local,
+            current, policy, may_access=lambda key: key not in bound or key in permitted, local=local,
         )
 
     @app.put(PREFIX + "/connector-catalog/{key}/approval/")

@@ -13,6 +13,7 @@ from mainsequence.client import User
 from metatables import configure_local_client
 from src.erp.modules import MODULES
 from src.erp.user_preferences.metatables import MODELS
+from src.erp.user_preferences.schemas import ActivationInput
 from src.erp.user_preferences.scope import (
     LOCAL_SCOPE_SETTING,
     MODULES_SETTING,
@@ -62,7 +63,7 @@ def test_connector_switch_controls_current_site(integration_environment, monkeyp
         monkeypatch.setenv(setting, json.dumps({
             release_uid: {"origin": site_origin, "revision_uid": revision_uid, "connector_key": key},
         }))
-        return {"site_release_uid": release_uid, "site_revision_uid": revision_uid}
+        return {"site_release_uid": release_uid, "site_revision_uid": revision_uid, "required_module_keys": []}
 
     payload = select_site(site, revision, origin)
     with TestClient(create_app(), base_url="http://localhost", client=("127.0.0.1", 49092)) as client:
@@ -102,13 +103,76 @@ def test_connector_switch_controls_current_site(integration_environment, monkeyp
         assert client.get(CATALOG).json()["connectors"][0]["site"] is None
 
 
+def test_connector_switch_requires_declared_active_modules(integration_environment, monkeypatch):
+    actor, _ = integration_environment
+    monkeypatch.setenv(MODULES_SETTING, "base,crm,finance")
+    scope = UUID(os.environ[LOCAL_SCOPE_SETTING])
+    service = Service(configured_store(local=True), scope, actor, can_manage=True)
+    site, revision = str(uuid4()), str(uuid4())
+    path = CATALOG + "fixture-connector/"
+    registration = {"site_release_uid": site, "site_revision_uid": revision}
+    monkeypatch.setenv("ERP_CONNECTOR_LOCAL_CATALOG_SITES", json.dumps({
+        site: {"origin": "http://127.0.0.1:49411", "revision_uid": revision, "connector_key": "fixture-connector"},
+    }))
+
+    def set_modules(keys):
+        return service.save_activation(ActivationInput(
+            active_module_keys=keys,
+            expected_version=service.integration_policy()["version"],
+            request_uid=uuid4(),
+        ), set(MODULES))
+
+    with TestClient(create_app(), base_url="http://localhost", client=("127.0.0.1", 49092)) as client:
+        def entry():
+            return client.get(CATALOG).json()["connectors"][0]
+
+        def toggle(enabled, version):
+            return client.put(path + "activation/", json={
+                "enabled": enabled, "expected_version": version, "request_uid": str(uuid4()),
+            })
+
+        legacy = client.put(path + "deployment/", json=registration)
+        assert legacy.status_code == 200, legacy.text
+        assert entry()["required_module_keys"] is None
+        blocked = toggle(True, legacy.json()["version"])
+        assert blocked.status_code == 409
+        assert blocked.json()["error"]["code"] == "connector_module_requirements_missing"
+
+        for invalid in (None, ["unknown"], ["finance", "finance"]):
+            assert client.put(path + "deployment/", json={
+                **registration, "required_module_keys": invalid,
+            }).status_code == 422
+        declared = client.put(path + "deployment/", json={**registration, "required_module_keys": ["finance"]})
+        assert declared.status_code == 200, declared.text
+        assert client.put(path + "deployment/", json=registration).json() == declared.json()
+        version = declared.json()["version"]
+        current = entry()
+        assert current["required_module_keys"] == ["finance"]
+        assert current["activation_blocker"]["module_keys"] == ["finance"]
+        blocked = toggle(True, version)
+        assert blocked.status_code == 409
+        assert blocked.json()["error"]["code"] == "connector_required_modules_inactive"
+        assert not entry()["enabled"]
+        assert entry()["version"] == version
+
+        set_modules(["crm", "finance"])
+        assert entry()["activation_blocker"] is None
+        enabled = toggle(True, version)
+        assert enabled.status_code == 200, enabled.text
+        set_modules(["crm"])
+        assert entry()["enabled"]
+        assert entry()["activation_blocker"]["module_keys"] == ["finance"]
+        assert toggle(False, enabled.json()["version"]).status_code == 200
+        assert not entry()["enabled"]
+
+
 def test_connector_switch_controls_optional_resources(integration_environment, monkeypatch):
     from src.erp.user_preferences import connector_catalog
 
     site, revision, mcp, agent, replacement, unavailable = (str(uuid4()) for _ in range(6))
     key = "google-workspace"
     path = CATALOG + key + "/"
-    payload = {"site_release_uid": site, "site_revision_uid": revision}
+    payload = {"site_release_uid": site, "site_revision_uid": revision, "required_module_keys": []}
     monkeypatch.setenv("ERP_CONNECTOR_LOCAL_CATALOG_SITES", json.dumps({
         site: {"origin": "http://127.0.0.1:49411", "revision_uid": revision, "connector_key": key},
     }))

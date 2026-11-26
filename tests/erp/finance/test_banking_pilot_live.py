@@ -339,7 +339,7 @@ def test_erp_banking_end_to_end(tmp_path, with_browser):
         body(
             erp.put(
                 ERP + "/connector-catalog/banking/deployment/",
-                json={"site_release_uid": site_uid, "site_revision_uid": site_revision_uid},
+                json={"site_release_uid": site_uid, "site_revision_uid": site_revision_uid, "required_module_keys": ["finance"]},
             )
         )
         assert save_bindings(erp, release) == {"revision": 1}
@@ -350,7 +350,9 @@ def test_erp_banking_end_to_end(tmp_path, with_browser):
         banking = body(erp.get(ERP + "/integrations/"))["integrations"][0]
         assert banking["active"] and banking["can_access"]
         assert banking["placement"] == "module_menu" and banking["binding_generation"] == 1
-        assert body(bank.get(BANK + "/configuration/")) == {"can_configure": True}
+        assert body(bank.get(BANK + "/configuration/")) == {
+            "can_read": True, "can_configure": True, "erp_status": "ready",
+        }
         assert body(bank.get(BANK + "/operating-companies/"))["items"] == []
         seed["company"] = body(
             erp.post(
@@ -405,5 +407,8 @@ def test_erp_banking_end_to_end(tmp_path, with_browser):
 
         verify_provider(bank, erp, fixture, seed, invoice, start_bank, verify_schedule)
         switch_banking(erp, False)
-        assert bank.get(BANK + "/configuration/").status_code == 403
+        assert body(bank.get(BANK + "/configuration/")) == {
+            "can_read": False, "can_configure": False, "erp_status": "inactive",
+        }
+        assert bank.get(BANK + "/operating-companies/").status_code == 403
         assert save_bindings(erp, release, version=2, install=False) == {"revision": 3}

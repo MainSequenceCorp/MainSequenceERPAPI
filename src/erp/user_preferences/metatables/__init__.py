@@ -270,8 +270,8 @@ class ConnectorInstallation(Owned, ScopeFields, UpdatedFields, PlatformManagedMe
 
 class ConnectorDeployment(Owned, ScopeFields, PlatformManagedMetaTable, Base):
     __metatable_description__ = (
-        "One row per registered ERP connector installation. Stores the latest verified configuration "
-        "site release and revision with optional MCP server and Main Sequence Agent references."
+        "One row per registered ERP connector installation. Records its verified configuration "
+        "site, required ERP modules, and optional MCP server and Main Sequence Agent."
     )
     __table_args__ = (CheckConstraint("version > 0", name="ck_erp_connector_deployment_version"),)
     installation_uid: Mapped[UUID] = mapped_column(
@@ -287,6 +287,11 @@ class ConnectorDeployment(Owned, ScopeFields, PlatformManagedMetaTable, Base):
     )
     site_origin: Mapped[str] = field(
         "Site origin", "Verified platform origin for the registered configuration site.", String(2048)
+    )
+    required_module_keys: Mapped[list[str] | None] = field(
+        "Required ERP modules",
+        "ERP module keys declared by the connector as prerequisites for enabling the installation.",
+        JSON(none_as_null=True),
     )
     mcp_resource_release_uid: Mapped[UUID | None] = field(
         "MCP release", "Release UID exposing the connector's optional MCP server.", Uuid()

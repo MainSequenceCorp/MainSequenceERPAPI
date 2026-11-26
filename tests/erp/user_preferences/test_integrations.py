@@ -62,7 +62,7 @@ def register_local(client, monkeypatch, key):
     sites[site] = {"origin": "http://127.0.0.1:49411", "revision_uid": revision, "connector_key": key}
     monkeypatch.setenv(setting, json.dumps(sites))
     response = client.put(CATALOG + key + "/deployment/", json={
-        "site_release_uid": site, "site_revision_uid": revision,
+        "site_release_uid": site, "site_revision_uid": revision, "required_module_keys": [],
     })
     assert response.status_code == 200, response.text
     return response.json()
