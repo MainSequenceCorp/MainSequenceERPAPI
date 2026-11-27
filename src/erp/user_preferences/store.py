@@ -49,6 +49,8 @@ class Store:
             **{catalog_model: {"0006", "0007"} for catalog_model in CATALOG_MODELS},
             ConnectorDeployment: {"0007"},
         }.get(model, {"0001", "0002", "0003", "0004", "0005", "0006", "0007"})
+        # Revision 0008 adds connector API metadata without changing existing columns.
+        revisions = revisions | {"0008"}
         return (
             row.physical_table_name == model.__tablename__
             and row.physical_schema in (None, "", "public")
