@@ -19,8 +19,8 @@ from src.erp.finance.errors import FinanceError
 from src.erp.user_preferences.admission import guard_active, lock_admission, require_integration
 from src.erp.user_preferences.connector_registry import banking_registration, cleanup_registrations, local_target
 from src.erp.user_preferences.errors import UserPreferencesError
-from src.erp.user_preferences.identity import connector_request_person, require_workflow_admin
-from src.erp.user_preferences.integrations import BANKING_CONNECTOR, LOCAL_TOKEN_HEADER
+from src.erp.user_preferences.identity import banking_requester, connector_request_person, require_workflow_admin
+from src.erp.user_preferences.integrations import BANKING_ADMISSION_KEY, BANKING_CONNECTOR, LOCAL_TOKEN_HEADER
 from src.erp.user_preferences.scope import scope_for_request
 from src.erp.user_preferences.store import configured_store
 
@@ -127,9 +127,16 @@ def banking_routes(service, store, *, local):
                 raise FinanceError(
                     403, "forbidden", "Only the approved Banking connector may open this grant"
                 )
-            require_workflow_admin(
-                binding, lambda: connector_request_person(payload.actor_uid, scope, local=local)
-            )
+            if not local and binding.key == BANKING_ADMISSION_KEY:
+                try:
+                    requester = banking_requester(payload.actor_uid, operation="configure")
+                    require_workflow_admin(binding, lambda: requester)
+                except UserPreferencesError as exc:
+                    raise FinanceError(exc.status, exc.code, exc.message) from exc
+            else:
+                require_workflow_admin(
+                    binding, lambda: connector_request_person(payload.actor_uid, scope, local=local)
+                )
             Banking(service(), scope, local=local).mapping(
                 payload.installation_uid, payload.source_account_uid
             )

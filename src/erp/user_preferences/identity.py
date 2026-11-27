@@ -75,3 +75,17 @@ def connector_request_person(actor_uid, scope, *, local):
     ):
         return person
     return None
+
+
+def banking_requester(actor_uid, *, operation):
+    """Authorize the signed person behind a verified Banking workload request."""
+    from api.erp.finance.identity import actor_and_capabilities
+
+    requester = User.get_requester()
+    if requester is None or str(requester.uid) != str(actor_uid):
+        raise UserPreferencesError(403, "forbidden", "A verified Banking requester is required")
+    _, capabilities = actor_and_capabilities()
+    required = "finance.configure" if operation == "configure" else "finance.read"
+    if required not in capabilities:
+        raise UserPreferencesError(403, "forbidden", "Finance permission is required")
+    return requester

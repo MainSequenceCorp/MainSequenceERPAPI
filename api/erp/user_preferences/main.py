@@ -38,6 +38,7 @@ from src.erp.user_preferences.errors import UserPreferencesError
 from src.erp.user_preferences.evidence import Delivery, accept, pending
 from src.erp.user_preferences.identity import (
     active_hosted_person,
+    banking_requester,
     require_workflow_admin,
 )
 from src.erp.user_preferences.identity import (
@@ -115,6 +116,10 @@ def _connector_actor(request, actor, scope, binding, *, local, operation):
     caller = User.get_logged_user()
     if binding.workload_uid != UUID(str(caller.uid)):
         raise UserPreferencesError(403, "forbidden", "Connector authorization is required")
+    if binding.key == BANKING_ADMISSION_KEY:
+        requester = banking_requester(actor, operation=operation)
+        require_workflow_admin(binding, lambda: requester)
+        return requester
     from src.erp.crm.platform.hosted_runtime import PlatformPolicy
 
     # Directory facts are read under the settings caller's authority. The
