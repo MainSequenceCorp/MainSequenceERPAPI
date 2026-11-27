@@ -14,10 +14,10 @@ from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.modules import MODULES, REQUIRED_MODULES, module_closure
 
-from .connector_publisher import publisher_branch, publisher_required
-from .connector_registry import KEY, SiteReleaseMetadata, read_bindings
+from .connector_publisher import directory_workload, publisher_branch, publisher_required
+from .connector_registry import KEY, SiteReleaseMetadata, local_target, read_bindings
 from .errors import UserPreferencesError
-from .integrations import LEGACY
+from .integrations import BANKING_ADMISSION_KEY, BANKING_CONNECTOR, LEGACY
 from .metatables import (
     ConnectorCatalogChange,
     ConnectorDeployment,
@@ -299,6 +299,62 @@ def register(store, scope, key, actor, payload, *, local):
                 raise _conflict() from exc
 
 
+def _api_registration(release_uid, workload_uid, branch_uid, *, local):
+    if local:
+        local_target(release_uid)
+        return None
+    if workload_uid is None:
+        raise _unavailable("An API release requires its workload UID")
+    # The organization directory exposes the workload's owner even when the
+    # calling application has no access to the connector repository.
+    workload = directory_workload(workload_uid)
+    if (
+        str(workload.resource_release_uid) != str(release_uid)
+        or workload.code_repository_branch_uid != branch_uid or workload.agent_uid or workload.job_uid
+    ):
+        raise _unavailable("The API workload must belong to the API release on the publishing connector branch")
+    return workload_uid
+
+
+def _api_values(store, scope, key, installation, previous, payload, branch_uid, *, local):
+    from .admission import lock_admission, read_policy
+
+    fields = ("api_release_uid", "api_workload_uid", "api_generation")
+    values = {field: previous[field] if previous else None for field in fields}
+    release_uid = payload.api_release_uid
+    if release_uid is None:
+        return values, []
+
+    workload_uid = _api_registration(release_uid, payload.api_workload_uid, branch_uid, local=local)
+    if (values["api_release_uid"], values["api_workload_uid"]) == (str(release_uid), _uuid_string(workload_uid)):
+        return values, []
+
+    policy = read_policy(store, scope, allow_uninitialized=True, include_integrations=True)
+    registry_revision = policy["connector_registry_revision"] if policy else 0
+    generation = (values["api_generation"] or registry_revision) + 1
+    if key == BANKING_CONNECTOR and values["api_generation"] is None:
+        legacy = read_bindings(store, scope, registry_revision).get(BANKING_ADMISSION_KEY)
+        if legacy and (
+            legacy.installation_uid == UUID(str(installation["uid"]))
+            and legacy.release_uid == release_uid and legacy.workload_uid == workload_uid
+        ):
+            generation = legacy.generation
+    guards = []
+    if policy:
+        state = EnvironmentModuleActivation.__table__
+        guards = [
+            lock_admission(scope),
+            GuardedStatement(
+                update(state)
+                .where(state.c.environment_uid == scope, state.c.version == policy["version"])
+                .values(version=policy["version"] + 1)
+                .returning(state.c.environment_uid),
+                expect_rows=1, label="erp_connector_api_policy_version",
+            ),
+        ]
+    return dict(zip(fields, (release_uid, workload_uid, generation), strict=True)), guards
+
+
 def _register(store, scope, key, actor, payload, site, branch_uid, existing, *, local):
     optional_fields = OPTIONAL_SURFACES.keys() & payload.model_fields_set
     if (
@@ -322,6 +378,10 @@ def _register(store, scope, key, actor, payload, site, branch_uid, existing, *, 
         "mcp_resource_release_uid": None,
         "agent_uid": None,
     }
+    api_values, guards = _api_values(
+        store, scope, key, installation, previous, payload, branch_uid, local=local,
+    )
+    values.update(api_values)
     approvals = {}
     errors = {}
     for field, surface in OPTIONAL_SURFACES.items():
@@ -363,16 +423,20 @@ def _register(store, scope, key, actor, payload, site, branch_uid, existing, *, 
         deployment_write = insert(DEPLOYMENTS).values(installation_uid=uid, environment_uid=scope, **registration)
     details.update({name: _uuid_string(value) for name, value in authority.items()})
     if existing is None:
-        store.write([
-            insert(INSTALLATIONS).values(**installation, **authority, publisher_workload_uids=[], updated_at=stamp),
-            deployment_write,
-            _audit(installation, actor, installation["version"], "deployment", details, stamp),
-        ])
+        try:
+            store.write([
+                *guards,
+                insert(INSTALLATIONS).values(**installation, **authority, publisher_workload_uids=[], updated_at=stamp),
+                deployment_write,
+                _audit(installation, actor, installation["version"], "deployment", details, stamp),
+            ])
+        except MetaTableTransactionGuardError as exc:
+            raise _conflict() from exc
         result = _result(installation)
     else:
         result = _write_change(
             store, installation, actor, "deployment", details,
-            policy={**authority, **approvals}, statements=[deployment_write],
+            policy={**authority, **approvals}, statements=[deployment_write], guards=guards,
         )
     return {**result, "optional_errors": errors}
 

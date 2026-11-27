@@ -12,9 +12,9 @@ from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.modules import MODULES, REQUIRED_MODULES, WORKFLOWS, active_modules, module_closure
 
 from .admission import lock_admission, read_policy
-from .connector_registry import read_bindings
+from .connector_registry import banking_registration, read_bindings
 from .errors import UserPreferencesError
-from .integrations import integration_provisioned, known_binding
+from .integrations import BANKING_ADMISSION_KEY, integration_provisioned, known_binding
 from .metatables import (
     ConnectorInstallation,
     EnvironmentModuleActivation,
@@ -176,6 +176,10 @@ class Service:
             if self._integration_replayed(key, payload):
                 return self.integration_policy()
             raise conflict()
+        if key == BANKING_ADMISSION_KEY and banking_registration(self.store, self.scope):
+            raise UserPreferencesError(
+                409, "connector_managed_workflow", "Manage Banking through its installation switch"
+            )
         bindings = read_bindings(self.store, self.scope, policy["connector_registry_revision"])
         binding = known_binding(bindings, key)
         if payload.active:

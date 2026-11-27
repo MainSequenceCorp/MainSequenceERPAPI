@@ -72,23 +72,6 @@ def body(response, status=200):
     return response.json()
 
 
-def save_bindings(erp, release, *, version=0, install=True, placement=None):
-    entry = {
-        "release_uid": release,
-        "workflows": ["finance.bank-reconciliation"] if install else [],
-    }
-    if placement:
-        entry["workflow_settings"] = {
-            "finance.bank-reconciliation": {"admin_only": False, "placement": placement}
-        }
-    return body(
-        erp.put(
-            ERP + "/connector-bindings/banking/",
-            json={"expected_revision": version, **entry},
-        ),
-    )
-
-
 def switch_banking(erp, enabled):
     settings = body(erp.get(ERP + "/connector-catalog/"))
     banking = next(item for item in settings["connectors"] if item["key"] == "banking")
@@ -336,17 +319,22 @@ def test_erp_banking_end_to_end(tmp_path, with_browser):
         start_bank()
         assert body(erp.get(FIN + "/ready/"))["data_source_uid"] == source
         assert body(erp.get(ERP + "/integrations/"))["integrations"] == []
-        body(
-            erp.put(
-                ERP + "/connector-catalog/banking/deployment/",
-                json={"site_release_uid": site_uid, "site_revision_uid": site_revision_uid, "required_module_keys": ["finance"]},
-            )
-        )
-        assert save_bindings(erp, release) == {"revision": 1}
+        deployment_path = ERP + "/connector-catalog/banking/deployment/"
+        deployment = {
+            "site_release_uid": site_uid, "site_revision_uid": site_revision_uid,
+            "api_release_uid": release, "required_module_keys": ["finance"],
+        }
+        reported = body(erp.put(deployment_path, json=deployment))
+        assert body(erp.put(deployment_path, json=deployment)) == reported
+        assert body(erp.get(ERP + "/connector-registry/")) == {"revision": 0, "bindings": []}
         assert body(erp.get(ERP + "/integrations/"))["integrations"][0]["active"] is False
         switch_banking(erp, True)
-        assert body(erp.get(ERP + "/integrations/"))["integrations"][0]["can_access"] is True
-        assert save_bindings(erp, release, version=1, placement="module_menu") == {"revision": 2}
+        assert body(
+            erp.put(ERP + "/connector-bindings/banking/", json={
+                "release_uid": release, "workflows": ["finance.bank-reconciliation"], "expected_revision": 0,
+            }),
+            409,
+        )["error"]["code"] == "connector_managed_workflow"
         banking = body(erp.get(ERP + "/integrations/"))["integrations"][0]
         assert banking["active"] and banking["can_access"]
         assert banking["placement"] == "module_menu" and banking["binding_generation"] == 1
@@ -411,4 +399,4 @@ def test_erp_banking_end_to_end(tmp_path, with_browser):
             "can_read": False, "can_configure": False, "erp_status": "inactive",
         }
         assert bank.get(BANK + "/operating-companies/").status_code == 403
-        assert save_bindings(erp, release, version=2, install=False) == {"revision": 3}
+        assert body(erp.get(ERP + "/connector-registry/")) == {"revision": 0, "bindings": []}

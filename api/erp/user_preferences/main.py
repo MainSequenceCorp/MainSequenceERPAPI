@@ -28,7 +28,7 @@ from src.erp.finance.banking_contracts import (
 from src.erp.finance.errors import FinanceError
 from src.erp.modules import REQUIRED_MODULES, module_closure
 from src.erp.user_preferences import connector_catalog
-from src.erp.user_preferences.admission import guard_active, require_integration
+from src.erp.user_preferences.admission import guard_active, require_integration, runtime_integrations
 from src.erp.user_preferences.connector_registry import (
     local_target,
     publish_bindings,
@@ -43,7 +43,7 @@ from src.erp.user_preferences.identity import (
 from src.erp.user_preferences.identity import (
     request_person as _person,
 )
-from src.erp.user_preferences.integrations import LOCAL_TOKEN_HEADER, integration_overview
+from src.erp.user_preferences.integrations import BANKING_ADMISSION_KEY, LOCAL_TOKEN_HEADER, integration_overview
 from src.erp.user_preferences.schemas import (
     ActivationInput,
     ActivationProposal,
@@ -176,7 +176,7 @@ def _banking_account_peer(request, key, payload, *, local):
     from src.erp.finance.service import Service as FinanceService
     from src.erp.finance.store import Store as FinanceStore
 
-    if key != "banking.finance.bank-reconciliation":
+    if key != BANKING_ADMISSION_KEY:
         raise UserPreferencesError(404, "not_found", "Unknown Banking workflow")
     if request.query_params:
         raise UserPreferencesError(422, "invalid_query", "Bank account linking accepts no query fields")
@@ -351,10 +351,10 @@ def create_app(*, local=False, install_identity=True):
             current.save_activation(payload, ready), ready, _reader(current.actor, local=local)
         )
 
-    def overview(current, policy):
+    def overview(current, policy, bindings):
         return integration_overview(
             policy,
-            read_bindings(current.store, current.scope, policy["connector_registry_revision"]),
+            bindings,
             provisioned_module_keys(),
             may_use=lambda workflow: _workflow_access(current.actor, workflow, local=local),
             can_manage=current.can_manage,
@@ -363,14 +363,13 @@ def create_app(*, local=False, install_identity=True):
     @app.get(PREFIX + "/integrations/")
     def integrations(request: Request):
         current = service(request)
-        return overview(current, current.integration_policy())
+        return overview(current, *runtime_integrations(current.store, current.scope, current.integration_policy()))
 
     @app.get(PREFIX + "/intake/{module}/")
     def pending_evidence(request: Request, module: str):
         current = service(request)
-        policy = current.integration_policy()
-        bindings = read_bindings(current.store, current.scope, policy["connector_registry_revision"])
-        permitted = {item["key"] for item in overview(current, policy)["integrations"] if item["can_access"]}
+        policy, bindings = runtime_integrations(current.store, current.scope, current.integration_policy())
+        permitted = {item["key"] for item in overview(current, policy, bindings)["integrations"] if item["can_access"]}
         items = []
         for key, binding in bindings.items():
             if key in permitted and binding.workflow.module == module:
@@ -402,7 +401,7 @@ def create_app(*, local=False, install_identity=True):
         if current.can_manage:
             return connector_catalog.catalog(current, policy, may_access=lambda _key: True, local=local)
         active_modules = (frozenset(policy["active_module_keys"]) | REQUIRED_MODULES) & provisioned_module_keys()
-        bindings = read_bindings(current.store, current.scope, policy["connector_registry_revision"])
+        _, bindings = runtime_integrations(current.store, current.scope, policy)
         bound = {binding.connector_key for binding in bindings.values()}
         permitted = {
             binding.connector_key for binding in bindings.values()
@@ -453,7 +452,7 @@ def create_app(*, local=False, install_identity=True):
     def save_integration(request: Request, key: str, payload: IntegrationActivationInput):
         current = service(request)
         policy = current.save_integration(key, payload, provisioned_module_keys())
-        return overview(current, policy)
+        return overview(current, *runtime_integrations(current.store, current.scope, policy))
 
     @app.post(PREFIX + "/integrations/{key}/admission/")
     def connector_admission(request: Request, key: str, payload: IntegrationAdmissionInput):

@@ -19,10 +19,10 @@ def publisher_required():
     )
 
 
-def publisher_branch(actor):
+def directory_workload(uid):
     try:
         with reads_as_caller():
-            caller = _DirectoryUser.get_by_uid(str(actor))
+            workload = _DirectoryUser.get_by_uid(str(uid))
     except (NotFoundError, PermissionDeniedError) as exc:
         raise publisher_required() from exc
     except ApiError as exc:
@@ -30,9 +30,13 @@ def publisher_branch(actor):
             503, "connector_publisher_unavailable", "Connector workload identity is temporarily unavailable"
         ) from exc
     if (
-        str(caller.uid) != str(actor) or caller.identity_type != "workload"
-        or caller.is_active is not True or not caller.code_repository_branch_uid
-        or not (caller.job_uid or caller.resource_release_uid)
+        str(workload.uid) != str(uid) or workload.identity_type != "workload"
+        or workload.is_active is not True or not workload.code_repository_branch_uid
+        or not (workload.job_uid or workload.resource_release_uid)
     ):
         raise publisher_required()
-    return caller.code_repository_branch_uid
+    return workload
+
+
+def publisher_branch(actor):
+    return directory_workload(actor).code_repository_branch_uid

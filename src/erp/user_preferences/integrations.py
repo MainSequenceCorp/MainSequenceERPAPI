@@ -14,6 +14,9 @@ from .schemas import WorkflowSettings
 LEGACY = yaml.safe_load(files("config.erp").joinpath("connector-compatibility.yaml").read_text(encoding="utf-8"))
 CRM_IMPORT_PERMISSIONS = frozenset({"crm.read", "crm.transfer.import"})
 LOCAL_TOKEN_HEADER = "X-ERP-Connector-Local-Token"
+BANKING_CONNECTOR = "banking"
+BANKING_WORKFLOW = "finance.bank-reconciliation"
+BANKING_ADMISSION_KEY = f"{BANKING_CONNECTOR}.{BANKING_WORKFLOW}"
 
 
 @dataclass(frozen=True)
@@ -42,7 +45,7 @@ WORKFLOWS = {
             ("gmail.erp-import",), frozenset({"finance.read", "finance.write"}),
         ),
         Workflow(
-            "finance.bank-reconciliation", "finance", "Bank reconciliation", "banking.transactions",
+            BANKING_WORKFLOW, "finance", "Bank reconciliation", "banking.transactions",
             ("banking.transactions",), frozenset({"finance.read"}),
         ),
         Workflow(

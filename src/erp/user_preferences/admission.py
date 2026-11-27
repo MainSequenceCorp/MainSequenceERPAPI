@@ -13,9 +13,9 @@ from src.erp.modules import (
     module_closure,
 )
 
-from .connector_registry import read_bindings
+from .connector_registry import banking_registration, read_bindings
 from .errors import UserPreferencesError
-from .integrations import known_binding
+from .integrations import BANKING_ADMISSION_KEY, known_binding
 from .metatables import EnvironmentModuleActivation, ModuleAdmissionLock
 from .scope import provisioned_module_keys, require_local_runtime
 from .store import configured_store
@@ -87,20 +87,36 @@ def require_active(scope, module_keys, *, local=False, include_integrations=Fals
 
 
 
-def integration_snapshot(scope, *, local=False):
-    store = configured_store(local=local, policy_only=True)
-    policy = read_policy(store, scope, include_integrations=True)
-    return policy, read_bindings(store, scope, policy["connector_registry_revision"])
+def runtime_integrations(store, scope, policy):
+    bindings = read_bindings(store, scope, policy["connector_registry_revision"])
+    registration = banking_registration(store, scope)
+    if registration:
+        binding, enabled, _ = registration
+        bindings[binding.key] = binding
+        active = set(policy["active_integration_keys"])
+        active.discard(binding.key)
+        if enabled:
+            active.add(binding.key)
+        policy = {**policy, "active_integration_keys": sorted(active)}
+    return policy, bindings
 
 
 def require_integration(scope, key, *, local=False):
     """Admit one registered workflow and pin it to the shared policy version."""
-    policy, bindings = integration_snapshot(scope, local=local)
-    binding = known_binding(bindings, key)
+    store = configured_store(local=local, policy_only=key != BANKING_ADMISSION_KEY)
+    policy = read_policy(store, scope, include_integrations=True)
+    registration = banking_registration(store, scope) if key == BANKING_ADMISSION_KEY else None
+    if registration:
+        binding, enabled, required_modules = registration
+    else:
+        bindings = read_bindings(store, scope, policy["connector_registry_revision"])
+        binding = known_binding(bindings, key)
+        enabled = key in policy["active_integration_keys"]
+        required_modules = []
     effective = (frozenset(policy["active_module_keys"]) | REQUIRED_MODULES) & provisioned_module_keys()
-    if module_closure((binding.workflow.module,)) - effective:
+    if module_closure((binding.workflow.module, *required_modules)) - effective:
         raise UserPreferencesError(403, "module_disabled", "A required ERP module is inactive")
-    if key not in policy["active_integration_keys"]:
+    if not enabled:
         raise UserPreferencesError(403, "integration_disabled", "This ERP integration is inactive")
     return {**policy, "connector_binding": binding}
 

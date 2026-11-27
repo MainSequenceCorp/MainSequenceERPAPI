@@ -17,11 +17,15 @@ from metatables.compiled_sql.v1 import GuardedStatement
 
 from .errors import UserPreferencesError
 from .integrations import (
+    BANKING_ADMISSION_KEY,
+    BANKING_CONNECTOR,
+    BANKING_WORKFLOW,
     LEGACY,
     WORKFLOWS,
     Binding,
 )
 from .metatables import (
+    ConnectorDeployment,
     ConnectorInstallation,
     ConnectorRegistryRevision,
     EnvironmentModuleActivation,
@@ -115,6 +119,31 @@ def read_bindings(store, scope, revision):
         raise invalid("The published ERP connector revision is invalid", "connector_registry_unavailable", 503) from exc
 
 
+def banking_registration(store, scope):
+    """Project the registered Banking API onto the existing Finance wire contract."""
+    installation = ConnectorInstallation.__table__
+    deployment = ConnectorDeployment.__table__
+    row = store.one(
+        select(
+            installation.c.uid, installation.c.enabled, deployment.c.api_release_uid,
+            deployment.c.api_workload_uid, deployment.c.api_generation, deployment.c.required_module_keys,
+        )
+        .join(deployment, deployment.c.installation_uid == installation.c.uid)
+        .where(
+            installation.c.environment_uid == scope, installation.c.connector_key == BANKING_CONNECTOR,
+            deployment.c.environment_uid == scope, deployment.c.api_release_uid.is_not(None),
+        )
+    )
+    if row is None:
+        return None
+    binding = Binding(
+        key=BANKING_ADMISSION_KEY, workflow_key=BANKING_WORKFLOW, connector_key=BANKING_CONNECTOR,
+        release_uid=row["api_release_uid"], workload_uid=row["api_workload_uid"],
+        installation_uid=row["uid"], generation=row["api_generation"], placement="module_menu",
+    )
+    return binding, row["enabled"], row["required_module_keys"] or []
+
+
 def cleanup_registrations(store, scope, connector_key, installation_uid, *, workload_uid=None):
     """Find historically approved targets for a close-only lifecycle request."""
     table = ConnectorRegistryRevision.__table__
@@ -170,6 +199,9 @@ def publish_bindings(service, connector_key, installation, payload, *, local):
     from .admission import lock_admission
 
     service.require_manager()
+    if connector_key == BANKING_CONNECTOR and BANKING_WORKFLOW in payload.workflows:
+        if banking_registration(service.store, service.scope):
+            raise invalid("Manage Banking through its installation switch", "connector_managed_workflow", 409)
     if set(payload.workflows) - WORKFLOWS.keys():
         raise invalid("An ERP workflow in this binding update is unsupported", "unknown_workflow")
     policy = service.integration_policy()

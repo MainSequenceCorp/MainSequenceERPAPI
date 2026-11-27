@@ -2,7 +2,7 @@
 
 **Date** 23 November 2026
 
-**Status** The installation switch and Configure interaction are implemented. API revision publication, installation activation generations, hosted job enforcement and the reserved `POST /connect` route are proposed. [Implemented contract](../../../docs/crm/api/connector-contract.md)
+**Status** The installation switch and Configure interaction are implemented. Banking uses its registered API and installation state for Finance admission. API revision publication, installation activation generations, hosted job enforcement and the reserved `POST /connect` route are proposed. [Implemented contract](../../../docs/crm/api/connector-contract.md)
 
 This decision replaces the operator-facing workflow activation in
 [ADR 0002](0002-provider-connectors-and-intake-ports.md#optional-routing-and-access)

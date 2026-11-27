@@ -2,6 +2,7 @@
 
 import json
 import os
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -12,6 +13,8 @@ from api.erp.user_preferences.local import create_app
 from mainsequence.client import User
 from metatables import configure_local_client
 from src.erp.modules import MODULES
+from src.erp.user_preferences import connector_catalog
+from src.erp.user_preferences.errors import UserPreferencesError
 from src.erp.user_preferences.metatables import MODELS
 from src.erp.user_preferences.schemas import ActivationInput
 from src.erp.user_preferences.scope import (
@@ -24,6 +27,26 @@ from src.erp.user_preferences.service import Service
 from src.erp.user_preferences.store import configured_store
 
 CATALOG = "/api/erp/v1/connector-catalog/"
+
+
+def test_hosted_registration_matches_the_api_workload_to_the_publishing_branch(monkeypatch):
+    branch, release, workload_uid = (uuid4() for _ in range(3))
+    directory_entry = SimpleNamespace(
+        code_repository_branch_uid=branch, resource_release_uid=release, agent_uid=None, job_uid=None,
+    )
+    looked_up = []
+
+    def lookup(uid):
+        looked_up.append(uid)
+        return directory_entry
+
+    monkeypatch.setattr(connector_catalog, "directory_workload", lookup)
+    assert connector_catalog._api_registration(release, workload_uid, branch, local=False) == workload_uid
+    assert looked_up == [workload_uid]
+    for other_release, other_branch in ((uuid4(), branch), (release, uuid4())):
+        with pytest.raises(UserPreferencesError) as rejected:
+            connector_catalog._api_registration(other_release, workload_uid, other_branch, local=False)
+        assert rejected.value.status == 422
 
 
 @pytest.fixture

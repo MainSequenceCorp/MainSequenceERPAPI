@@ -271,7 +271,7 @@ class ConnectorInstallation(Owned, ScopeFields, UpdatedFields, PlatformManagedMe
 class ConnectorDeployment(Owned, ScopeFields, PlatformManagedMetaTable, Base):
     __metatable_description__ = (
         "One row per registered ERP connector installation. Records its verified configuration "
-        "site, required ERP modules, and optional MCP server and Main Sequence Agent."
+        "site, optional API identity, required ERP modules, and optional MCP server and Main Sequence Agent."
     )
     __table_args__ = (CheckConstraint("version > 0", name="ck_erp_connector_deployment_version"),)
     installation_uid: Mapped[UUID] = mapped_column(
@@ -287,6 +287,15 @@ class ConnectorDeployment(Owned, ScopeFields, PlatformManagedMetaTable, Base):
     )
     site_origin: Mapped[str] = field(
         "Site origin", "Verified platform origin for the registered configuration site.", String(2048)
+    )
+    api_release_uid: Mapped[UUID | None] = field(
+        "API release", "Verified FastAPI release used by this connector for ERP operations.", Uuid()
+    )
+    api_workload_uid: Mapped[UUID | None] = field(
+        "API workload", "Verified workload identity of the connector API release.", Uuid()
+    )
+    api_generation: Mapped[int | None] = field(
+        "API generation", "Authority generation of the registered connector API.", BigInteger()
     )
     required_module_keys: Mapped[list[str] | None] = field(
         "Required ERP modules",

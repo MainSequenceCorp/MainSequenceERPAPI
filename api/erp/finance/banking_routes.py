@@ -17,10 +17,10 @@ from src.erp.finance.banking_contracts import (
 )
 from src.erp.finance.errors import FinanceError
 from src.erp.user_preferences.admission import guard_active, lock_admission, require_integration
-from src.erp.user_preferences.connector_registry import cleanup_registrations, local_target
+from src.erp.user_preferences.connector_registry import banking_registration, cleanup_registrations, local_target
 from src.erp.user_preferences.errors import UserPreferencesError
 from src.erp.user_preferences.identity import connector_request_person, require_workflow_admin
-from src.erp.user_preferences.integrations import LOCAL_TOKEN_HEADER
+from src.erp.user_preferences.integrations import BANKING_CONNECTOR, LOCAL_TOKEN_HEADER
 from src.erp.user_preferences.scope import scope_for_request
 from src.erp.user_preferences.store import configured_store
 
@@ -142,17 +142,24 @@ def banking_routes(service, store, *, local):
             )
         else:
             caller = UUID(str(User.get_logged_user().uid))
-            previous = cleanup_registrations(
-                configured_store(local=local, policy_only=True),
-                scope,
-                connector,
-                payload.installation_uid,
-                workload_uid=None if local else caller,
-            )
-            if not any(
-                authorize_peer(request, binding, payload.actor_uid, local=local)
-                for binding in previous
-            ):
+            preferences = configured_store(local=local)
+            registration = banking_registration(preferences, scope) if connector == BANKING_CONNECTOR else None
+            allowed = False
+            if registration:
+                binding, _, _ = registration
+                allowed = binding.installation_uid == payload.installation_uid and authorize_peer(
+                    request, binding, payload.actor_uid, local=local,
+                )
+            if not allowed:
+                previous = cleanup_registrations(
+                    preferences, scope, connector, payload.installation_uid,
+                    workload_uid=None if local else caller,
+                )
+                allowed = any(
+                    authorize_peer(request, binding, payload.actor_uid, local=local)
+                    for binding in previous
+                )
+            if not allowed:
                 raise FinanceError(
                     403, "forbidden", "No approved Banking connector can close this grant"
                 )
