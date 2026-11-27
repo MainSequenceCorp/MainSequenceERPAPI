@@ -62,6 +62,23 @@ def deployment_public_ingress(monkeypatch) -> tuple[tuple[str, str], ...]:
 
 
 @pytest.fixture
+def expected_crm_tool_names():
+    """Read the authored tool allocation independently of the MCP server."""
+    tool_map = ROOT / ".tau/skills/crm/crm-core/references/tool-map.json"
+    allocations = json.loads(tool_map.read_text(encoding="utf-8"))["skills"]
+
+    def names(*, solution_selling=True):
+        return sorted(
+            name
+            for skill, tools in allocations.items()
+            if solution_selling or not skill.startswith("solution-selling/")
+            for name in tools
+        )
+
+    return names
+
+
+@pytest.fixture
 def config_file(tmp_path, monkeypatch):
     path = tmp_path / "crm.yaml"
     monkeypatch.setattr("src.erp.crm.config.CONFIG_PATH", path)

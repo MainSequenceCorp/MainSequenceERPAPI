@@ -60,4 +60,11 @@ reusing preserves its business fields and only adds the source reference. A
 previously linked open Task is reused by default. Creates require create and edit;
 reuse needs edit. Task, optional Lead linkage and audit commit together.
 
-The CRM MCP exposes `crm_email_messages_list`, `crm_email_messages_get`, `crm_email_messages_create` and `crm_email_messages_follow_up` under the same permissions. The detail includes the audience, creator, source owner and possible duplicates across accounts.
+The CRM MCP exposes `crm_email_messages_list`, `crm_email_messages_get`,
+`crm_email_messages_create` and `crm_email_messages_follow_up` under the same
+permissions. The detail includes the audience, creator, source owner and
+possible duplicates across accounts. `crm_email_import_submission` publishes
+one reviewed message from a valid connector commit reference. It requires the
+Gmail integration, `crm.read`, `crm.transfer.import`, `crm.create`, and the
+explicit `shared_crm_readers` audience. Source search and private review use the
+Google Workspace connector.

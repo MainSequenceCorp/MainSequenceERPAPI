@@ -43,7 +43,7 @@ def rpc(client, method, params=None):
 @pytest.mark.parametrize("identity_fixture", ["local_backend", "signed_caller"])
 @pytest.mark.parametrize("solution_selling", [True, False])
 def test_published_pack_matches_files_and_all_links_are_served(
-    request, config_file, identity_fixture, solution_selling
+    request, config_file, identity_fixture, solution_selling, expected_crm_tool_names
 ):
     identity = request.getfixturevalue(identity_fixture)
     headers = identity.sign_in(ACTOR) if identity_fixture == "local_backend" else identity(ACTOR)
@@ -79,7 +79,9 @@ def test_published_pack_matches_files_and_all_links_are_served(
                     destination = destination.replace("https://", "skill://", 1)
                 assert destination.split("#", 1)[0] in served, (uri, target)
         tools = rpc(client, "tools/list")["result"]["tools"]
-        assert len(tools) == (104 if solution_selling else 80)
+        assert sorted(tool["name"] for tool in tools) == expected_crm_tool_names(
+            solution_selling=solution_selling
+        )
 
 
 def test_skill_methods_require_identity_and_approved_origin(local_backend):
@@ -116,7 +118,7 @@ def test_only_files_in_published_skills_are_readable(local_backend):
 
 
 def test_modern_client_discovers_skill_extension_from_any_working_directory(
-    local_backend, monkeypatch, tmp_path
+    local_backend, monkeypatch, tmp_path, config_file, expected_crm_tool_names
 ):
     monkeypatch.chdir(tmp_path)
     app = create_app()
@@ -134,6 +136,7 @@ def test_modern_client_discovers_skill_extension_from_any_working_directory(
                     assert len(skills.skills) == 25
                     result = await session.read_resource("skill://crm/crm-core/SKILL.md")
                     assert result.contents[0].text == (PACK / "crm/crm-core/SKILL.md").read_text()
-                    assert len((await session.list_tools()).tools) == 104
+                    tools = (await session.list_tools()).tools
+                    assert sorted(tool.name for tool in tools) == expected_crm_tool_names()
 
     anyio.run(scenario)

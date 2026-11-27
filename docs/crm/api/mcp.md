@@ -93,9 +93,9 @@ reason, and—when policy rejects the call—the required capability. They never
 include credentials, assertions, or tool arguments. See [the authorization
 amendment](../crm_core/adrs/0005-crm-application-mcp.md).
 
-Archive/restore, merge execution and import commit are absent. Merge preview,
-ordinary typed create/update, task completion/reopen, pipeline reads, deal
-moves, settings and the enabled module operations remain available. A missing
+Archive/restore, merge execution and bulk transfer import commit are absent.
+Merge preview, ordinary typed create/update, task completion/reopen, pipeline
+reads, deal moves, settings and the enabled module operations remain available. A missing
 tool name returns `not_found`. MCP annotations describe behavior; they never
 grant permission or substitute for confirmation.
 
@@ -120,17 +120,18 @@ advertises the current tool names and module-grouped skills.
 
 | Skill | Primary tools | Business workflow |
 | --- | --- | --- |
-| `crm-core` | 50 | Contacts, Companies, affiliations, Notes, tags, activity, Tasks, Interactions, read-only Agent Prompts, owner selection, settings and Contact merge previews. |
+| `crm-core` | 44 | Contacts, Companies, affiliations, Notes, tags, activity, Tasks, Interactions, email history, read-only Agent Prompts, owner selection, settings and Contact merge previews. |
 | `crm-deals` | 9 | Deal records, pipeline metadata, stages, boards and versioned moves. |
 | `solution-selling/crm-prospecting` | 8 | Prospecting profiles and the required-prompter outreach workflow, actual Interaction recording, Lead state and linking the next Contact Task. |
 | `solution-selling/crm-prompters` | 6 | Template maintenance, subject/body rendering and validation of edited unsaved drafts. |
 | `solution-selling/crm-discovery` | 10 | Diagnosis preparation and records, Deal assessments and Solution Selling context. |
 | `crm-outreach-sequences` | 21 | Sequence graphs and step prompts, explicit enrollment, Task briefings, outcomes, waits, blocks, reconciliation and A/B interpretation. |
 
-The allocation covers all 104 business tools exactly once; workflows can reuse
-another skill's operations. With Solution Selling disabled, 80 tools remain;
-with Campaigns disabled, its 21 tools are not advertised. Simple record operations stay grouped in core; separate skills cover
-the workflows with distinct decisions and evidence requirements.
+The allocation covers 98 business tools with both optional modules enabled.
+Disabling Solution Selling removes 24 tools. Disabling Campaigns removes its
+21 Outreach Sequence tools. Each tool has one primary skill, and workflows
+can use operations from multiple skills. Shared ERP discovery also applies the
+current person's access and module readiness.
 
 `crm-core/references/tool-map.json` records the exact primary allocation.
 `crm-core/references/mcp-usage.md` centralizes discovery, effective-user permissions,
@@ -231,11 +232,11 @@ Origin as tools. They expose authored instructions, require no CRM database
 readiness and grant no business permissions. Every business operation retains
 its effective-person capability checks.
 
-In-process tests exercise the actual CRM application with local Bearer and
-signed hosted caller verification, all five manifests, all eight file digests,
-published links, denied unauthenticated reads, URI isolation, module activation
-and modern client discovery. Hosted release availability remains unverified
-until these changes are deployed; no deployment or push was performed.
+In-process tests exercise the CRM application with local Bearer and signed
+hosted caller verification. They compare every served manifest and file digest
+with the authored pack, validate links and URI access, and check the exact tool
+names with Solution Selling enabled and disabled. A modern MCP client also
+checks skill and tool discovery from a different working directory.
 
 ## Solution Selling read workflows
 

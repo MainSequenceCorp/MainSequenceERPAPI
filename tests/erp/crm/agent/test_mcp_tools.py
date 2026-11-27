@@ -243,7 +243,9 @@ def test_mcp_contact_create_update_match_http_shared_commands(signed_caller):
         assert tool_store.calls == http_store.calls
 
 
-def test_protocol_initialize_catalogue_and_strict_validation(signed_caller):
+def test_protocol_initialize_catalogue_and_strict_validation(
+    signed_caller, config_file, expected_crm_tool_names
+):
     store = Store()
     with TestClient(app_for(Policy(), store), headers=delegated(signed_caller)) as client:
         init = rpc(client, "initialize", {
@@ -252,11 +254,11 @@ def test_protocol_initialize_catalogue_and_strict_validation(signed_caller):
         })
         assert init["serverInfo"]["name"] == "crm"
         catalogue = rpc(client, "tools/list")["tools"]
-        assert len(catalogue) == 104
+        assert sorted(tool["name"] for tool in catalogue) == expected_crm_tool_names()
         names = {tool["name"] for tool in catalogue}
         assert "crm_contacts_archive" not in names
         assert "crm_contacts_merge_execute" not in names
-        assert sum(t["annotations"]["readOnlyHint"] for t in catalogue) == 54
+        assert sum(t["annotations"]["readOnlyHint"] for t in catalogue) == 51
         result = call(client, "crm_contacts_create", {"payload": {"first_name": "Ada"}})
         assert result["structuredContent"]["code"] == "forbidden"
         result = call(client, "crm_contacts_create", {
@@ -323,11 +325,15 @@ def test_concurrent_mcp_calls_keep_each_requester(signed_caller):
         }
 
 
-def test_disabled_module_runtime_unavailable_and_transport_guard(signed_caller, config_file):
+def test_disabled_module_runtime_unavailable_and_transport_guard(
+    signed_caller, config_file, expected_crm_tool_names
+):
     config_file(solution_selling=False)
     with TestClient(app_for(), headers=delegated(signed_caller)) as client:
         tools = rpc(client, "tools/list")["tools"]
-        assert len(tools) == 80
+        assert sorted(tool["name"] for tool in tools) == expected_crm_tool_names(
+            solution_selling=False
+        )
         assert "crm_leads_list" not in {t["name"] for t in tools}
         assert call(client, "crm_leads_list")["structuredContent"]["code"] == "not_found"
         assert call(client, "crm_contacts_list")["structuredContent"]["code"] == "unavailable"
@@ -380,7 +386,9 @@ def test_cancellation_never_replays_a_started_write():
     assert len(store.calls) == 1
 
 
-def test_local_bridge_uses_real_mcp_protocol_and_no_duplicate_tools(monkeypatch, local_sign_in):
+def test_local_bridge_uses_real_mcp_protocol_and_no_duplicate_tools(
+    monkeypatch, local_sign_in, config_file, expected_crm_tool_names
+):
     from api.erp.crm.local import create_app as local_app
 
     monkeypatch.setenv("TAU_LOCAL_MODE", "true")
@@ -397,7 +405,8 @@ def test_local_bridge_uses_real_mcp_protocol_and_no_duplicate_tools(monkeypatch,
     async def scenario():
         async with app.router.lifespan_context(app):
             catalogue = await tools["crm__list_tools"].execute("list", {})
-            assert len(catalogue.details["tools"]) == 104
+            advertised = catalogue.details["tools"]
+            assert sorted(tool["name"] for tool in advertised) == expected_crm_tool_names()
             result = await tools["crm__call_tool"].execute("create", {
                 "tool": "crm_contacts_create", "arguments": {"payload": {"first_name": "Ada"}},
             })

@@ -19,6 +19,19 @@ must accompany material changes. The running FastAPI OpenAPI document can be
 compared with the [mounted route index](../api/route-index.md);
 `tests/erp/crm/documentation/test_documentation.py` enforces method/path parity.
 
+### Assistant trace propagation (2026-11-27)
+
+The updated ERP assistant dependency selects Tau SDK `3.0.5`. The SDK links
+the launcher and runtime request spans to the Agent run, turn, model, tool and
+dependency spans under the same W3C trace ID in its structured logs. Search the authorized runtime logs by
+`trace_id` and match each `parent_span_id` to its parent `span_id`.
+[Distributed tracing contract](https://github.com/mainsequence-sdk/ms-tau-sdk/blob/v3.0.5/docs/reference/runtime-contract.md#distributed-tracing)
+
+The local `/version` check through the deployed entrypoint returned HTTP 200
+and logged a child span of the simulated launcher. The SDK's 27 trace tests
+passed, including a simulated turn and platform call. Verification of the
+serving revision and hosted log ingestion requires an approved deployment.
+
 ### Outreach Sequences public rename (2026-11-18)
 
 The Phase 5 draft retains the older HTTP paths, MCP tool names and skill
