@@ -70,3 +70,68 @@ consumes the owner read through its optional adapter. No statutory GL is implied
 Purchasing handoff uses Finance-owned plan_from_purchase (no arbitrary HTTP snapshot route).
 Invoice.source_purchase_order_uid is distinct from source_order_uid; draft commercial
 source locks also cover vendor bills. The API returns that field on invoice details.
+
+## Banking vendor charges
+
+The Banking connector owns matching, merchant aliases and the pending review
+queue. Finance records booked debits and validates the reviewed accounting
+decision. A vendor is an active Business Directory Party acting as a supplier.
+Banking uses the same BankMovement, vendor Invoice, Payment and Allocation
+records as Finance. The existing customer-receipt intake stays available.
+
+The approved Banking installation uses the
+`banking.finance.bank-reconciliation` binding. For the new commands, `scope`
+contains `binding`, `installation_uid`, `connection_uid`, `source_account_uid`,
+`binding_generation` and `grant_generation`. Send UUIDs for IDs, positive integer
+versions, ISO dates and decimal strings for amounts. Use the current installation
+and grant. The existing account-link response supplies the mapping `version`.
+
+| Route | Request and result |
+| --- | --- |
+| GET `intake/?binding=banking.finance.bank-reconciliation&source_account_uid={uid}` | For a verified requester and an admitted mapped source, returns `bank_charge_contract: "erp.finance.bank-charges@v1"`, `bank_account_uid` and `mapping_version`. Unscoped discovery retains its legacy projection. |
+| POST `bank-movements/register/` | Accepts `request_uid`, `binding`, `expected_mapping_version`, normalized `evidence` and optional `duplicate_resolution`. Returns `outcome`, `movement_uid`, `movement_version` and `bank_account_uid`. Registration writes the booked debit and its source together. |
+| POST `bank-movements/{uid}/reconciliation/candidates/` | Accepts `scope`, `expected_movement_version`, optional `party_uid`, `merchant_query`, `cursor` and `limit`. Returns the movement and linked payment IDs and version, candidate parties, posted vendor bills with balances, compatible vendor payments with allocations, and `next_cursor`. |
+| POST `bank-movements/{uid}/reconciliation/vendor-payment/` | Accepts `request_uid`, `scope`, `expected_movement_version`, `party_uid`, `payment_choice` and `allocations`. Returns movement and payment UIDs and versions, new `allocation_uids` and `unallocated_amount`. |
+| GET `intake/operations/{request_uid}/?binding=banking.finance.bank-reconciliation` | Recovers the previous operation for the verified requester in the same Environment and installation. Unscoped requests continue to recover legacy operations. |
+| PUT `intake/reconciliation-enrollment/` | The verified owner sends `{scope, mode}`. Modes are `disabled`, `register` and `automatic`. The owner must be able to write Finance, with posting access for automatic settlement. |
+
+Registration uses the existing Evidence shape. The digest is the SHA-256 of
+the canonical, normalized Transaction JSON. Supply one stable provider booking
+identity or the existing statement hash and row locator. Distinct evidence for an
+already registered identity returns `409 correction_review` with the current
+movement UID and version. A probable duplicate returns `409 duplicate_candidate`
+with candidate UIDs and versions. A verified reviewer may choose
+`{mode: "link_existing", movement_uid, expected_movement_version}` or
+`{mode: "register_distinct", reason}`. Identical evidence returns the canonical
+movement. Registration creates no payment or allocation.
+
+Use a merchant query to find active Base parties, then request bills and payments
+for the chosen party. Finance derives company and currency from the movement.
+Bills include `reference`, `supplier_reference`, dates, versions and remaining
+amounts. The original supplier reference is used where recorded. Otherwise the
+vendor bill's reference is returned. The movement's linked payment and active
+allocations remain visible after full allocation. The opaque cursor is bound to
+the caller, source, movement version and filters. Its default limit is 25 and
+its maximum is 50.
+
+For settlement, send `payment_choice: {mode: "create"}` or
+`{mode: "use_existing", payment_uid, expected_payment_version}`. Each allocation
+specifies `invoice_uid`, `expected_version` and positive `amount`. An empty
+allocation list can link an already allocated payment. Finance derives the total
+from the booked debit, validates current versions and remaining balances, and
+commits posting or reuse, allocations and movement linkage together.
+
+Discovery and candidates require Finance read. Registration requires Finance
+read and write. Settlement requires Finance post. A background worker must be the
+approved Banking workload and resolve the owner of an explicitly enrolled active
+source grant. Bank-read scheduling alone permits no charge write. Automatic
+settlement is limited to a new payment against one eligible bill with an exact
+trusted bank reference and matching full balances. Duplicate decisions and all
+other settlement choices require a verified person. Grant rotation or close
+invalidates scheduled authority. A worker can replay its identical command
+while enrolled. Requester-bound recovery uses the operation endpoint.
+
+Retry a lost response with the same request UID and canonical payload. A changed
+payload returns `409 request_conflict`. A stale movement or balance returns
+`409 stale_review` and includes the current movement UID and version when
+authorized. Refresh candidates and use a new operation UID for a revised decision.

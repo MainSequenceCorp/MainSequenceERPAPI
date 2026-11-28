@@ -4,23 +4,42 @@ from hmac import compare_digest
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request
+from sqlalchemy import select
 
 from mainsequence.client import User
-from src.erp.finance.banking import FENCE_PATH, WORKFLOW, Banking, change_fence
+from src.erp.finance.bank_charges import CONTRACT, BankCharges, grant_required
+from src.erp.finance.banking import FENCE_PATH, WORKFLOW, Banking, change_fence, fence_uid
 from src.erp.finance.banking_contracts import (
+    BankChargeCandidates,
+    BankChargeEnrollment,
     CommitBankRow,
     CommitSavedMovement,
     FenceChange,
+    RegisterBankCharge,
     ResolveBankRows,
     SaveCounterpartyAlias,
+    SettleBankCharge,
     SourceMapping,
 )
 from src.erp.finance.errors import FinanceError
+from src.erp.finance.metatables import BankGrantFence
 from src.erp.user_preferences.admission import guard_active, lock_admission, require_integration
-from src.erp.user_preferences.connector_registry import banking_registration, cleanup_registrations, local_target
+from src.erp.user_preferences.connector_registry import (
+    banking_registration,
+    cleanup_registrations,
+    local_target,
+)
 from src.erp.user_preferences.errors import UserPreferencesError
-from src.erp.user_preferences.identity import banking_requester, connector_request_person, require_workflow_admin
-from src.erp.user_preferences.integrations import BANKING_ADMISSION_KEY, BANKING_CONNECTOR, LOCAL_TOKEN_HEADER
+from src.erp.user_preferences.identity import (
+    banking_requester,
+    connector_request_person,
+    require_workflow_admin,
+)
+from src.erp.user_preferences.integrations import (
+    BANKING_ADMISSION_KEY,
+    BANKING_CONNECTOR,
+    LOCAL_TOKEN_HEADER,
+)
 from src.erp.user_preferences.scope import scope_for_request
 from src.erp.user_preferences.store import configured_store
 
@@ -43,21 +62,152 @@ def authorize_peer(request, binding, actor, *, local):
     )
 
 
+def enrolled_finance(store, environment, charge_scope):
+    """Resolve the owner of an existing grant for an authenticated Banking workload."""
+    from api.erp.base.identity import capabilities_for_person
+    from api.erp.finance.identity import finance_capabilities, finance_role_groups
+    from src.erp.base.service import Service as Directory
+    from src.erp.base.store import Store as DirectoryStore
+    from src.erp.finance.dependencies import Dependencies
+    from src.erp.finance.service import Service as Finance
+
+    key = fence_uid(
+        environment,
+        charge_scope.binding,
+        charge_scope.installation_uid,
+        charge_scope.binding_generation,
+        charge_scope.connection_uid,
+    )
+    rows = store.read(
+        select(BankGrantFence.actor_uid)
+        .where(
+            BankGrantFence.uid == key,
+            BankGrantFence.source_account_uid == charge_scope.source_account_uid,
+            BankGrantFence.generation == charge_scope.grant_generation,
+            BankGrantFence.state == "open",
+        )
+        .limit(1),
+        max_rows=1,
+    )
+    if not rows:
+        raise grant_required()
+    actor = UUID(str(rows[0]["actor_uid"]))
+    person = connector_request_person(actor, environment, local=False)
+    if not person:
+        raise grant_required()
+    memberships = {str(getattr(team, "uid", team)) for team in person.organization_teams}
+    capabilities = finance_capabilities(
+        memberships, person.is_organization_admin is True, finance_role_groups()
+    )
+    directory = Directory(DirectoryStore(), actor, capabilities_for_person(person))
+    return Finance(store, actor, capabilities, Dependencies(directory)), person
+
+
 def banking_routes(service, store, *, local):
     router = APIRouter()
 
     def bank(request):
         return Banking(service(), scope_for_request(request, local=local), local=local)
 
+    def charge_peer(request, binding_key, charge_scope=None, *, requester_required=False):
+        if binding_key != BANKING_ADMISSION_KEY:
+            raise FinanceError(404, "not_found", "Unknown Banking charge workflow")
+        environment = scope_for_request(request, local=local)
+        policy = require_integration(environment, binding_key, local=local)
+        binding = policy["connector_binding"]
+        if binding.workflow_key != WORKFLOW:
+            raise grant_required()
+        if charge_scope and (binding.installation_uid, binding.generation) != (
+            charge_scope.installation_uid,
+            charge_scope.binding_generation,
+        ):
+            raise grant_required()
+        requester = User.get_requester()
+        scheduled = not local and requester is None
+        if scheduled:
+            if (
+                requester_required
+                or not charge_scope
+                or not authorize_peer(request, binding, None, local=False)
+            ):
+                raise FinanceError(
+                    403, "forbidden", "This operation requires a verified Banking requester"
+                )
+            finance, owner = enrolled_finance(store, environment, charge_scope)
+        else:
+            finance = service()
+            if not authorize_peer(request, binding, finance.actor_uid, local=local):
+                raise FinanceError(
+                    403, "forbidden", "Only the approved Banking connector may use this operation"
+                )
+            owner = (
+                connector_request_person(finance.actor_uid, environment, local=True)
+                if local
+                else banking_requester(finance.actor_uid, operation="read")
+            )
+        if not owner:
+            raise grant_required()
+        require_workflow_admin(binding, lambda: owner)
+        return BankCharges(finance, environment, policy, local=local, scheduled=scheduled)
+
     @router.get(ROOT + "/intake/")
-    def discovery(request: Request, operating_company_uid: UUID | None = None):
+    def discovery(
+        request: Request,
+        operating_company_uid: UUID | None = None,
+        binding: str | None = None,
+        source_account_uid: UUID | None = None,
+    ):
         current = bank(request)
         current.finance.require("finance.read")
         company_details = {}
+        if binding is not None or source_account_uid is not None:
+            if binding is None or source_account_uid is None:
+                raise FinanceError(
+                    422, "source_scope", "Select the Banking binding and source account"
+                )
+            charges = charge_peer(request, binding, requester_required=True)
+            charges.finance.require("finance.read")
+            source_grants = charges.store.read(
+                select(BankGrantFence.__table__)
+                .where(
+                    BankGrantFence.environment_uid == charges.scope,
+                    BankGrantFence.installation_uid == charges.binding.installation_uid,
+                    BankGrantFence.binding_key == binding,
+                    BankGrantFence.binding_generation == charges.binding.generation,
+                    BankGrantFence.source_account_uid == source_account_uid,
+                    BankGrantFence.actor_uid == charges.actor,
+                    BankGrantFence.state == "open",
+                )
+                .limit(100)
+            )
+            if not any(
+                str(
+                    fence_uid(
+                        charges.scope,
+                        binding,
+                        charges.binding.installation_uid,
+                        charges.binding.generation,
+                        row["connection_uid"],
+                    )
+                )
+                == row["uid"]
+                for row in source_grants
+            ):
+                raise grant_required()
+            mapping, account = charges.mapping(charges.binding.installation_uid, source_account_uid)
+            if operating_company_uid is not None:
+                charges.require_account_company(account, operating_company_uid)
+            company_details.update(
+                bank_charge_contract=CONTRACT,
+                bank_account_uid=mapping["bank_account_uid"],
+                mapping_version=mapping["version"],
+            )
         if operating_company_uid is not None:
             company = current.finance.dependencies.get("operating-companies", operating_company_uid)
             currency = current.finance.dependencies.get("currencies", company["currency_uid"])
-            company_details = {"currency_code": currency["code"], "operating_company_uid": operating_company_uid}
+            company_details.update(
+                currency_code=currency["code"], operating_company_uid=operating_company_uid
+            )
         return {
             "contract_version": "erp.intake@v1",
             "workflow": WORKFLOW,
@@ -87,8 +237,35 @@ def banking_routes(service, store, *, local):
         return bank(request).commit(payload)
 
     @router.get(ROOT + "/intake/operations/{request_uid}/")
-    def operation(request: Request, request_uid: UUID):
-        return bank(request).operation_result(request_uid)
+    def operation(request: Request, request_uid: UUID, binding: str | None = None):
+        if binding is None:
+            return bank(request).operation_result(request_uid)
+        return charge_peer(request, binding, requester_required=True).recover(request_uid)
+
+    @router.put(ROOT + "/intake/reconciliation-enrollment/")
+    def reconciliation_enrollment(request: Request, payload: BankChargeEnrollment):
+        return charge_peer(
+            request,
+            payload.scope.binding,
+            payload.scope,
+            requester_required=True,
+        ).set_enrollment(payload)
+
+    @router.post(ROOT + "/bank-movements/register/")
+    def register_charge(request: Request, payload: RegisterBankCharge):
+        return charge_peer(request, payload.binding, payload.scope).register(payload)
+
+    @router.post(ROOT + "/bank-movements/{movement_uid}/reconciliation/candidates/")
+    def charge_candidates(request: Request, movement_uid: UUID, payload: BankChargeCandidates):
+        return charge_peer(request, payload.scope.binding, payload.scope).candidates(
+            movement_uid, payload
+        )
+
+    @router.post(ROOT + "/bank-movements/{movement_uid}/reconciliation/vendor-payment/")
+    def settle_charge(request: Request, movement_uid: UUID, payload: SettleBankCharge):
+        return charge_peer(request, payload.scope.binding, payload.scope).settle(
+            movement_uid, payload
+        )
 
     @router.get(ROOT + "/bank-movements/")
     def movements(
@@ -150,16 +327,24 @@ def banking_routes(service, store, *, local):
         else:
             caller = UUID(str(User.get_logged_user().uid))
             preferences = configured_store(local=local)
-            registration = banking_registration(preferences, scope) if connector == BANKING_CONNECTOR else None
+            registration = (
+                banking_registration(preferences, scope) if connector == BANKING_CONNECTOR else None
+            )
             allowed = False
             if registration:
                 binding, _, _ = registration
                 allowed = binding.installation_uid == payload.installation_uid and authorize_peer(
-                    request, binding, payload.actor_uid, local=local,
+                    request,
+                    binding,
+                    payload.actor_uid,
+                    local=local,
                 )
             if not allowed:
                 previous = cleanup_registrations(
-                    preferences, scope, connector, payload.installation_uid,
+                    preferences,
+                    scope,
+                    connector,
+                    payload.installation_uid,
                     workload_uid=None if local else caller,
                 )
                 allowed = any(

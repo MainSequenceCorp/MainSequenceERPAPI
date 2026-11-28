@@ -174,6 +174,12 @@ def transactions(
                 {**row, "status": "PDNG"},
             ],
         }
+    if date_to == "2024-03-05":
+        return {"complete": True, "transactions": [{
+            **row, "entry_reference": "open-ai-oct-123", "booking_date": date_to,
+            "credit_debit": "DBIT", "amount": -24.00, "counterparty_name": "OPEN-AI",
+            "remittance_information": ["OA-123"],
+        }]}
     if date_to and date_to != "2024-02-07":
         return {"complete": True, "transactions": [{
             **row, "entry_reference": "scheduled-booking", "booking_date": date_to,

@@ -173,3 +173,93 @@ class SaveCounterpartyAlias(Input):
     party_uid: UUID
     expected_movement_version: Version
     request_uid: UUID
+
+
+class BankChargeScope(Input):
+    binding: Literal["banking.finance.bank-reconciliation"]
+    installation_uid: UUID
+    connection_uid: UUID
+    source_account_uid: UUID
+    binding_generation: Version
+    grant_generation: Version
+
+    @property
+    def generation(self):
+        return self.grant_generation
+
+
+class LinkExistingMovement(Input):
+    mode: Literal["link_existing"]
+    movement_uid: UUID
+    expected_movement_version: Version
+
+
+class RegisterDistinctMovement(Input):
+    mode: Literal["register_distinct"]
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class RegisterBankCharge(Input):
+    request_uid: UUID
+    binding: Literal["banking.finance.bank-reconciliation"]
+    expected_mapping_version: Version
+    evidence: Evidence
+    duplicate_resolution: (
+        Annotated[LinkExistingMovement | RegisterDistinctMovement, Field(discriminator="mode")]
+        | None
+    ) = None
+
+    @property
+    def scope(self):
+        evidence = self.evidence
+        return BankChargeScope(
+            binding=self.binding,
+            installation_uid=evidence.installation_uid,
+            connection_uid=evidence.connection_uid,
+            source_account_uid=evidence.source_account_uid,
+            binding_generation=evidence.binding_generation,
+            grant_generation=evidence.generation,
+        )
+
+
+class BankChargeCandidates(Input):
+    scope: BankChargeScope
+    expected_movement_version: Version
+    party_uid: UUID | None = None
+    merchant_query: str | None = Field(default=None, min_length=1, max_length=250)
+    cursor: str | None = Field(default=None, min_length=1, max_length=500)
+    limit: int = Field(default=25, ge=1, le=50, strict=True)
+
+
+class CreateVendorPayment(Input):
+    mode: Literal["create"]
+
+
+class UseVendorPayment(Input):
+    mode: Literal["use_existing"]
+    payment_uid: UUID
+    expected_payment_version: Version
+
+
+class SettleBankCharge(Input):
+    request_uid: UUID
+    scope: BankChargeScope
+    expected_movement_version: Version
+    party_uid: UUID
+    payment_choice: Annotated[CreateVendorPayment | UseVendorPayment, Field(discriminator="mode")]
+    allocations: list[ReviewedAllocation] = Field(max_length=25)
+
+    @model_validator(mode="after")
+    def validate_allocations(self):
+        if not self.allocations and self.payment_choice.mode == "create":
+            raise ValueError("Select at least one bill for a new vendor payment")
+        if len({item.invoice_uid for item in self.allocations}) != len(self.allocations):
+            raise ValueError("Each bill can be allocated once per operation")
+        if any(Decimal(item.amount) <= 0 for item in self.allocations):
+            raise ValueError("Each allocation requires a positive amount")
+        return self
+
+
+class BankChargeEnrollment(Input):
+    scope: BankChargeScope
+    mode: Literal["disabled", "register", "automatic"]

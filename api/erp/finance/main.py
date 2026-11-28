@@ -127,7 +127,8 @@ def create_app(*, enabled=True, local=False, install_identity=True):
 
     async def domain_error(_request, error):
         return JSONResponse(
-            {"error": {"code": error.code, "message": error.message}}, status_code=error.status
+            {"error": {"code": error.code, "message": error.message, **getattr(error, "details", {})}},
+            status_code=error.status
         )
 
     for error in [FinanceError, BaseError]:
