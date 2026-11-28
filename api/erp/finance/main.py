@@ -2,12 +2,16 @@
 
 import logging
 import os
-from typing import Literal
+from typing import Annotated, Literal
+from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from erp_mail_contracts.commands import INVOICE_FILE_MAX_BASE64, InvoiceFileUpload
+from fastapi import FastAPI, Query, Request
+from fastapi.responses import JSONResponse, Response
+from pydantic import ValidationError
 from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
 
 from api.erp.base.identity import actor_and_capabilities as base_identity
 from api.erp.collections import (
@@ -24,6 +28,7 @@ from src.erp.base.service import Service as BaseService
 from src.erp.base.store import Store as BaseStore
 from src.erp.finance.dependencies import Dependencies
 from src.erp.finance.errors import FinanceError
+from src.erp.finance.invoice_files import InvoiceFiles, OriginalInvoice
 from src.erp.finance.metatables import AuditEvent
 from src.erp.finance.schemas import (
     AllocationInput,
@@ -222,6 +227,60 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         @app.get(PREFIX + "/inventory-valuations/{uid}/")
         def inventory_valuation(uid: UUID):
             return service().inventory_valuation(uid)
+
+        @app.put(
+            PREFIX + "/invoices/{uid}/invoice-file/",
+            openapi_extra={
+                "requestBody": {
+                    "required": True,
+                    "content": {"application/json": {"schema": InvoiceFileUpload.model_json_schema()}},
+                }
+            },
+        )
+        async def attach_invoice_file(
+            uid: UUID, expected_version: Annotated[int, Query(ge=1)], request: Request
+        ):
+            current = await run_in_threadpool(service)
+            current.require("finance.write")
+            media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            if media_type != "application/json":
+                raise FinanceError(
+                    415, "invalid_invoice_file", "Send the original invoice file as JSON"
+                )
+            body = bytearray()
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > INVOICE_FILE_MAX_BASE64 + 4096:
+                    raise FinanceError(
+                        413, "invoice_file_too_large", "The original invoice file must be 2 MB or smaller"
+                    )
+                body.extend(chunk)
+            try:
+                upload = InvoiceFileUpload.model_validate_json(body)
+            except ValidationError:
+                raise FinanceError(
+                    422,
+                    "invalid_invoice_file",
+                    "Send a filename, media type and Base64 original invoice file",
+                ) from None
+            original = OriginalInvoice.from_upload(upload)
+            row = await run_in_threadpool(
+                InvoiceFiles(current).attach, uid, original, expected_version=expected_version
+            )
+            return reference_record(row)
+
+        @app.get(PREFIX + "/invoices/{uid}/invoice-file/", response_class=Response)
+        def download_invoice_file(uid: UUID):
+            descriptor, content = InvoiceFiles(service()).download(uid)
+            filename = quote(descriptor["filename"], safe="")
+            return Response(
+                content,
+                media_type=descriptor["media_type"],
+                headers={
+                    "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+                    "Cache-Control": "private, no-store",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
 
         def mount(resource, create_schema, update_schema):
             prefix = PREFIX + "/" + resource

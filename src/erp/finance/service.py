@@ -289,6 +289,10 @@ class Service:
         target = uid or UUID(str(request_uid))
         values, lines = self.prepare(resource, payload, target, planned_party=planned_party)
         if resource == "invoices":
+            if old and old["invoice_file"] and values["kind"] != "vendor":
+                raise FinanceError(
+                    422, "invoice_file_vendor_only", "A bill with an original invoice file must remain a vendor bill"
+                )
             reference = old["snapshot"].get("supplier_reference") if old else supplier_reference
             if reference:
                 values["snapshot"]["supplier_reference"] = reference

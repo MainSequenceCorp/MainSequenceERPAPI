@@ -14,6 +14,7 @@ require Base access. Sales conversion requires Sales configure/read access.
 | GET / PUT `{resource}/{uid}/` | Detail or full draft replacement with `expected_version`. |
 | POST `{resource}/{uid}/post/` | Positive `expected_version`; requires finance.post. |
 | POST `{resource}/{uid}/void/` | Expected version and nonempty `reason`; requires finance.post. |
+| PUT / GET `invoices/{uid}/invoice-file/` | Attach a missing original to a vendor bill or download it through the bill. |
 | POST `invoices/from-sales/` | Request UUID, order UID/version, invoice reference/dates and simple tax percentage. |
 | GET `sales-orders/{uid}/` | Authorized optional Sales source read. |
 | GET `references/{resource}/` | Parties, companies, currencies or optional confirmed orders. |
@@ -50,6 +51,71 @@ and complete owner-authored guarded statements. It retains Finance validation/au
 and the Sales owner link plan; same-source callers commit the entire plan with their
 own guard. Existing `from_sales` executes that plan and returns the saved invoice.
 No schema or HTTP behavior changes. A failed caller guard rolls all owners back.
+
+## Original vendor invoice file
+
+Invoice rows return `invoice_file: null` while no original is attached. Once
+attached, `invoice_file` contains `artifact_uid`, `filename`, `media_type` and
+`sha256`. The descriptor holds no storage URL. The original supplier file is
+separate from source-email provenance.
+
+`PUT /api/finance/v1/invoices/{uid}/invoice-file/?expected_version={version}`
+requires `finance.write` and the current version of a saved vendor bill.
+Send an `application/json` body with the same file input below. A successful
+attach returns HTTP 200 with the updated bill detail and increments its version.
+Replaying the same bytes returns the current bill even if the original
+`expected_version` is now stale. Different bytes return HTTP 409 with
+`invoice_file_conflict` and preserve the original.
+
+`GET /api/finance/v1/invoices/{uid}/invoice-file/` checks current bill access
+(`finance.read`) and returns the original bytes as an attachment with their
+validated media type. It returns 403 for denied bill access and 404 for a missing
+bill or original. The ERP workload resolves Artifacts in the bill's Environment
+and checks the recorded SHA-256 before returning data. The bill endpoint authorizes
+the download, so Finance users use their existing bill access.
+
+Hosted ERP uses the Environment's `erp-finance-invoice-files` Bucket. The ERP
+workload needs contributor access to upload and visibility of its Artifacts to
+retrieve them. Local ERP uses a directory partitioned by local scope, configurable
+with `FINANCE_LOCAL_ARTIFACT_DIR`; it defaults to `.local/finance-invoice-files`.
+Retries reuse staged bytes with the same bill identity and digest. If a transaction
+fails before linking the Artifact, the staged file stays private and is eligible
+for reuse on the identical retry.
+
+### GoogleConnector #1 vendor-bill import contract
+
+Use the existing authorized
+`POST /api/erp/v1/integrations/google-workspace.finance.mail-import/mail-import/`
+path with the enrolled actor, installation, active binding generation, and stable
+`event_uid`. The version-1 command accepts optional `invoice_file` at the top
+level for `stream: "inbox"` with `assertion.classification: "finance.vendor_bill"`.
+It is defined by `erp_mail_contracts.commands.InvoiceFileUpload` in package
+`erp-mail-contracts` 0.1.4. Omit the field if the import has no original to retain.
+Do not put it in the extraction assertion or reviewer answers.
+
+| Field | Value |
+| --- | --- |
+| `filename` | Original basename, 1–255 characters, without path separators or control characters. |
+| `media_type` | `application/pdf`, `image/png`, or `image/jpeg`. |
+| `content_base64` | Standard padded Base64 of the unchanged original bytes, up to 2,000,000 decoded bytes. |
+
+Send the same selected file and stable event UID in preflight and execute, including
+when resuming after review. Preflight (`execute: false`) validates the file and
+returns `ready` for a new or matched bill that can receive it, without uploading
+or linking anything. A terminal preflight result for an already-linked bill means
+no execute call is needed. Finance calculates the SHA-256 and assigns the Artifact
+UID. Apply the normal Gmail admission rules before reading the selected attachment,
+and keep the original bytes out of model inputs and ordinary logs.
+
+Execute with `execute: true` and the existing review fields. The existing
+`automatically_classified`, `created_after_review`, or `already_exists` outcome
+returns the same `invoice_uid` on a successful replay. Use the Finance bill detail
+for the descriptor and Finance download access. On a timeout or HTTP 503, replay
+the same authorized command and file. HTTP 409 with `invoice_file_conflict`
+means the bill already holds different bytes. Surface it for review, preserving
+the original. Distinguish a stale binding (also 409) by its error code. Invalid
+file input returns 422 or 413. Leave document selection, Gmail retrieval, and sending
+the bytes to [GoogleConnector #1](https://github.com/MainSequenceCorp/GoogleConnector/issues/1).
 
 ## Inventory valuation extension (locally verified)
 

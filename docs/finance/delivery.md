@@ -12,7 +12,7 @@ Revision 0001 creates only Finance's six tables and separate version table.
 It was reviewed and formatted before application. No application startup migration
 is allowed. The local wrapper verifies runtime/source, loopback origin and SDK
 sign-in; hosted deployment must use `api/erp/finance/main.py`, never `local.py`.
-Readiness must report local true, revision 0002 and matching Finance/Base sources.
+Readiness must report local true, revision 0006 and matching Finance/Base sources.
 `FINANCE_SALES_ENABLED=false` disables the optional link without removing standalone
 Finance. Source conversion also needs already applied Sales/Catalog foundations.
 

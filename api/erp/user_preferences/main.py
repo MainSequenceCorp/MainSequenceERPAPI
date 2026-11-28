@@ -9,18 +9,20 @@ from uuid import UUID
 from erp_mail_contracts import FINANCE_MAIL, ImportCommand, ImportResult
 from erp_mail_contracts.commands import WORKFLOW_CLASSES
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import TypeAdapter
 from starlette.concurrency import run_in_threadpool
 
+from api.erp.user_preferences.directory_contacts import DirectoryContact, add_person
 from mainsequence.client import OrganizationEnvironment, User
 from mainsequence.server.fastapi import install_request_identity
 from src.agents.assistant_contracts import AssistantMetadata
 from src.agents.crm.discovery import resolve_assistant
-from api.erp.user_preferences.directory_contacts import DirectoryContact, add_person
 from src.erp.base.service import BaseError
-from src.erp.crm.intake.google_records import GoogleRecordCommand
 from src.erp.catalog_bindings import load_active_catalog
+from src.erp.crm.intake.google_records import GoogleRecordCommand
 from src.erp.finance.banking_contracts import (
     BankingConnectorAccountLink,
     BankingConnectorAccountOptions,
@@ -28,7 +30,11 @@ from src.erp.finance.banking_contracts import (
 from src.erp.finance.errors import FinanceError
 from src.erp.modules import REQUIRED_MODULES, module_closure
 from src.erp.user_preferences import connector_catalog
-from src.erp.user_preferences.admission import guard_active, require_integration, runtime_integrations
+from src.erp.user_preferences.admission import (
+    guard_active,
+    require_integration,
+    runtime_integrations,
+)
 from src.erp.user_preferences.connector_registry import (
     local_target,
     publish_bindings,
@@ -43,7 +49,11 @@ from src.erp.user_preferences.identity import (
 from src.erp.user_preferences.identity import (
     request_person as _person,
 )
-from src.erp.user_preferences.integrations import BANKING_ADMISSION_KEY, LOCAL_TOKEN_HEADER, integration_overview
+from src.erp.user_preferences.integrations import (
+    BANKING_ADMISSION_KEY,
+    LOCAL_TOKEN_HEADER,
+    integration_overview,
+)
 from src.erp.user_preferences.schemas import (
     ActivationInput,
     ActivationProposal,
@@ -284,6 +294,17 @@ def create_app(*, local=False, install_identity=True):
                 422, "invalid_query", "These settings accept no query fields"
             )
         return service_for(request, local=local)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, error):
+        if request.url.path.endswith("/mail-import/"):
+            # A model-level error can carry the entire submitted original in its input.
+            details = [
+                {key: item[key] for key in ("type", "loc", "msg")}
+                for item in error.errors()
+            ]
+            return JSONResponse({"detail": details}, status_code=422)
+        return await request_validation_exception_handler(request, error)
 
     @app.exception_handler(UserPreferencesError)
     async def domain_error(_request, error):

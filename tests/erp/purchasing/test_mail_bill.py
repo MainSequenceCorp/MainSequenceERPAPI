@@ -1,16 +1,22 @@
 from uuid import UUID, uuid4
 
+from erp_mail_contracts.commands import InvoiceFileUpload
+
+from src.erp.finance.invoice_files import InvoiceFiles
 from src.erp.finance.mail_import import BillImport
+from tests.erp.mail_fixtures import INVOICE_PNG, invoice_upload
 from tests.erp.mail_fixtures import command as fixture_command
 
 
-def test_emailed_bill_requires_receipt_and_links_the_order(purchase):
+def test_emailed_bill_requires_receipt_and_links_the_order(purchase, monkeypatch, tmp_path):
+    monkeypatch.setenv("FINANCE_LOCAL_ARTIFACT_DIR", str(tmp_path))
     purchasing, base, finance = purchase["purchasing"], purchase["base"], purchase["finance"]
     order = purchase["confirm_purchase"](
         lines=[{"item_uid": purchase["service_item"]["uid"], "quantity": "1", "unit_price": "50"}]
     )
     supplier = base.get("parties", order["supplier_uid"])
-    importer = BillImport(finance, base, uuid4(), lambda: [], lambda: purchasing)
+    scope = uuid4()
+    importer = BillImport(finance, base, scope, lambda: [], lambda: purchasing)
     command = fixture_command(
         actor_uid=finance.actor_uid,
         installation_uid=uuid4(),
@@ -40,6 +46,13 @@ def test_emailed_bill_requires_receipt_and_links_the_order(purchase):
             "evidence": [],
         },
     )
+    command = command.model_copy(
+        update={
+            "invoice_file": InvoiceFileUpload.model_validate(
+                invoice_upload("Supplier invoice.png", "image/png", INVOICE_PNG)
+            )
+        }
+    )
     result = importer.run(command)
     assert [i.path for i in result.issues] == ["bill.fulfillment"]
     assert not purchasing.get(order["uid"])["bill_uid"]
@@ -56,4 +69,5 @@ def test_emailed_bill_requires_receipt_and_links_the_order(purchase):
     purchase["purchase_bills"].append(result.invoice_uid)
     assert UUID(purchasing.get(order["uid"])["bill_uid"]) == result.invoice_uid
     assert finance.get("invoices", result.invoice_uid)["snapshot"]["supplier_reference"] == "S-4711"
+    assert InvoiceFiles(finance, scope=scope).download(result.invoice_uid)[1] == INVOICE_PNG
     assert importer.run(command) == result

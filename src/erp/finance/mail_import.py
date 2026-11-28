@@ -10,6 +10,7 @@ from sqlalchemy import func, or_, select
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.base.metatables import Currency, OperatingCompany, Party
 from src.erp.finance.errors import FinanceError
+from src.erp.finance.invoice_files import InvoiceFiles, OriginalInvoice
 from src.erp.finance.metatables import Invoice
 from src.erp.finance.schemas import InvoiceCreate
 
@@ -57,6 +58,10 @@ class BillImport:
             raise FinanceError(
                 503, "source_mismatch", "Directory and Finance must share a governed data source"
             )
+        files = InvoiceFiles(self.finance, scope=self.scope)
+        original = (
+            OriginalInvoice.from_upload(command.invoice_file) if command.invoice_file else None
+        )
         event = command.assertion
         answers = command.answers
         issues = []
@@ -224,7 +229,16 @@ class BillImport:
                 for i in issues
             ):
                 result = self.existing_vendor(
-                    command, name, number, supplier, company, currency, order, fields
+                    command,
+                    name,
+                    number,
+                    supplier,
+                    company,
+                    currency,
+                    order,
+                    fields,
+                    files=files,
+                    original=original,
                 )
                 if result:
                     if result.status == "needs_review":
@@ -326,6 +340,10 @@ class BillImport:
                     label="mail_reference_changed",
                 )
             )
+        if original is not None:
+            descriptor = files.stage(invoice_uid, original)
+            new_bill = {"uid": str(invoice_uid), "version": 1, "state": "draft"}
+            invoice_steps.extend(files.link_steps(new_bill, descriptor))
         (purchasing or self.finance).transact([*guards, *steps, *invoice_steps])
         result = self.finance.get("invoices", invoice_uid)
         return ImportResult(
@@ -334,7 +352,9 @@ class BillImport:
             invoice_uid=result["uid"],
         )
 
-    def existing_vendor(self, command, name, number, supplier, company, currency, order, fields):
+    def existing_vendor(
+        self, command, name, number, supplier, company, currency, order, fields, *, files, original
+    ):
         identities = [
             Invoice.uid == command.event_uid,
             Invoice.name == name,
@@ -370,6 +390,22 @@ class BillImport:
                         question="The existing invoice conflicts with this document. Verify the supplier invoice number or reconcile its terms in Finance.",
                     )
                 ],
+            )
+        if original is not None and not files.already_attached(row, original):
+            if not command.execute:
+                return ImportResult(
+                    status="ready",
+                    objects={
+                        "bill": ObjectDecision(
+                            label=row["name"],
+                            candidate_path="/record",
+                            action="match",
+                            uid=row["uid"],
+                        )
+                    },
+                )
+            row = files.attach(
+                row["uid"], original, expected_version=row["version"], guards=self.policy_guards
             )
         own = str(row["uid"]) == str(command.event_uid)
         status = (

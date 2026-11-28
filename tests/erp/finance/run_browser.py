@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import insert
 from tests.erp.finance.conftest import business, finance_services
+from tests.erp.mail_fixtures import INVOICE_PNG, invoice_pdf
 from tests.erp.sales.conftest import business as sales_business
 from tests.erp.sales.conftest import services as sales_services
 
@@ -68,6 +69,14 @@ def main():
                     for _ in range(25)
                 ]
             )
+            originals = []
+            for filename, content in [
+                ("Original Rechnung.pdf", invoice_pdf()),
+                ("Original invoice.png", INVOICE_PNG),
+            ]:
+                original = Path(directory) / filename
+                original.write_bytes(content)
+                originals.append(str(original))
             source.write_text(
                 json.dumps(
                     {
@@ -76,6 +85,7 @@ def main():
                         "company_name": data["company"]["name"],
                         "currency_name": data["currency"]["name"],
                         "order": order,
+                        "originals": originals,
                         "history": {
                             "payment_uid": payment["uid"],
                             "allocation_uid": allocated["allocation_uid"],

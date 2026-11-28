@@ -121,7 +121,7 @@ def document_checks(prefix):
 class Invoice(Document, Owned, PlatformManagedMetaTable, Base):
     __tablename__ = "erp_finance__invoice"
     __metatable_identifier__ = "erp_finance.invoice"
-    __metatable_description__ = "One customer invoice or vendor bill with exact net/tax/gross amounts, payment allocation balance, lifecycle, party/company snapshots and optional source Sales or Purchasing order."
+    __metatable_description__ = "One customer invoice or vendor bill with exact net/tax/gross amounts, payment allocation balance, lifecycle, party/company snapshots and optional source Sales or Purchasing order and original vendor invoice file."
     __table_args__ = (
         *document_checks("finance_invoice"),
         UniqueConstraint("source_purchase_order_uid", name="uq_finance_invoice_purchase_order"),
@@ -149,6 +149,11 @@ class Invoice(Document, Owned, PlatformManagedMetaTable, Base):
         "Purchase order",
         "Optional unique confirmed Purchasing source for one full received-order vendor bill.",
         Uuid(),
+    )
+    invoice_file: Mapped[dict | None] = field(
+        "Original invoice file",
+        "Optional original supplier document linked by Artifact UID, filename, media type and SHA-256.",
+        JSON(none_as_null=True),
     )
 
 
