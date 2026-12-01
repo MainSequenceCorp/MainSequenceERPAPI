@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from api.erp.main import create_app
 from api.erp.user_preferences import main as settings_api
 from mainsequence.client import OrganizationEnvironment, User
+from mainsequence.client.models_user import RequestUserIdentity
 from mainsequence.server import fastapi as identity
 
 ASSERTION = {"X-MainSequence-Caller-Assertion": "fixture"}
@@ -91,7 +92,6 @@ def test_hosted_bootstrap_requires_exact_active_human_proof(
 
 @pytest.mark.parametrize(("module", "path", "team_variable"), [
     ("crm", "/api/erp/v1/integrations/crm.google-contacts/admission/", "CRM_WRITER_TEAM_UIDS"),
-    ("finance", "/api/erp/v1/integrations/banking.finance.bank-reconciliation/admission/", "FINANCE_READER_TEAM_UIDS"),
     ("base", "/api/erp/v1/integrations/google-workspace.base.people-import/admission/", "BASE_READER_TEAM_UIDS"),
 ])
 def test_hosted_connector_lookup_keeps_workload_and_role_checks(
@@ -146,6 +146,37 @@ def test_hosted_connector_lookup_keeps_workload_and_role_checks(
         assert denied.json()["error"]["code"] == "integration_admin_required"
         person.is_organization_admin = True
         assert client.post(path, json={"actor_uid": actor}).status_code == 200
+
+
+def test_banking_admission_requires_exact_signed_person_and_finance_access(monkeypatch, hosted_caller):
+    from src.erp.user_preferences.integrations import BANKING_ADMISSION_KEY
+
+    actor = str(uuid4())
+    team = str(uuid4())
+    path = f"/api/erp/v1/integrations/{BANKING_ADMISSION_KEY}/admission/"
+    registration = SimpleNamespace(
+        key=BANKING_ADMISSION_KEY, workload_uid=uuid4(),
+        installation_uid=uuid4(), generation=1, admin_only=False,
+    )
+    monkeypatch.setattr(
+        settings_api, "require_integration",
+        lambda *_args, **_kwargs: {"version": 1, "connector_binding": registration},
+    )
+    monkeypatch.setattr(User, "get_by_uid", lambda *_: pytest.fail("called the directory"))
+    monkeypatch.setattr(RequestUserIdentity, "in_teams", lambda self, teams, **kwargs: {team} & set(teams))
+    monkeypatch.setenv("FINANCE_READER_TEAM_UIDS", team)
+    with TestClient(create_app(), headers=ASSERTION) as client:
+        hosted_caller._requester = SimpleNamespace(user_uid=actor, is_organization_admin=False)
+        assert client.post(path, json={"actor_uid": actor}).status_code == 403
+        registration.workload_uid = UUID(hosted_caller.user_uid)
+        assert client.post(path, json={"actor_uid": str(uuid4())}).status_code == 403
+        assert client.post(path, json={"actor_uid": actor}).status_code == 200
+        configure = {"actor_uid": actor, "operation": "configure"}
+        assert client.post(path, json=configure).status_code == 403
+        hosted_caller._requester.is_organization_admin = True
+        assert client.post(path, json=configure).status_code == 200
+        hosted_caller._requester = None
+        assert client.post(path, json=configure).status_code == 403
 
 
 def test_connector_registration_requires_direct_workload(monkeypatch, hosted_caller):

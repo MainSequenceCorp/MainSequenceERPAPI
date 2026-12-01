@@ -36,6 +36,12 @@ Banking's registration Job reads its active FastAPI release and publishes `api_r
 
 ## Connector endpoints
 
+For hosted Banking setup, Banking calls ERP for the signed-in person. ERP
+matches the caller to the registered Banking API workload and the submitted
+actor reference to the verified requester. The person's Finance roles govern
+account setup and reads. The platform bounds the handoff to the current
+request and Environment.
+
 Both existing connector APIs implement `GET /api/connector/v1/manifest/` for their configured applications. The common fields are `connector_key`, `contract_version` (currently `erp.connector@v1`), and `capabilities`, keyed by capability with its supported operations. Additional fields and schemas describe the provider. A client may use a capability only when its workflow supports it. A manifest is distinct from a deployment report.
 
 Both applications also expose configuration and connection views for their own sites. Their provider setup, preview, claims, and disconnect payloads are owned by the corresponding capability. Consult the owning module for the ERP end of a business operation. [CRM intake](google-workspace.md)

@@ -14,6 +14,8 @@ import httpx
 import pytest
 from scripts.erp.crm.agent.verify_local_agent import isolated_catalog, port, stop, wait_for_http
 
+from src.erp.user_preferences.integrations import LOCAL_TOKEN_HEADER
+
 ROOT = Path(__file__).resolve().parents[3]
 BANK_PROJECT = os.environ.get("ERP_BANKING_CONNECTOR_PROJECT")
 BINDING = "banking.finance.bank-reconciliation"
@@ -41,7 +43,7 @@ eur = base.collection("currencies", search="EUR")["items"][0]
 issuer = base.save("parties", {"name": "Pilot issuer fixture", "kind": "organization"})
 customer = base.save("parties", {"name": "Pilot customer fixture", "kind": "organization"})
 Path(sys.argv[2]).write_text(json.dumps({
-    "issuer": str(issuer["uid"]),
+    "actor": str(actor), "issuer": str(issuer["uid"]),
     "party": str(customer["uid"]), "currency": str(eur["uid"]),
 }))
 """
@@ -393,7 +395,31 @@ def test_erp_banking_end_to_end(tmp_path, with_browser):
             ])
             assert "Completed scheduled windows: 1" in (tmp_path / "banking.log").read_text()
 
-        verify_provider(bank, erp, fixture, seed, invoice, start_bank, verify_schedule)
+        def load_charge_evidence(reference):
+            script = """
+import json, sys
+from uuid import UUID
+from metatables import configure_local_client, get_runtime_status
+from src.erp.user_preferences.admission import require_integration
+from src.erp.user_preferences.evidence import received
+configure_local_client()
+scope, actor, reference, source = sys.argv[1:]
+state = get_runtime_status()
+assert state["local_mode"] and state["dialect"] == "sqlite" and state["data_source"]["uid"] == source
+key = "banking.finance.bank-reconciliation"
+binding = require_integration(UUID(scope), key, local=True)["connector_binding"]
+print(json.dumps(received(UUID(scope), binding, UUID(actor), "resolve", UUID(reference), local=True)))
+"""
+            data = subprocess.check_output(
+                [sys.executable, "-c", script, scope, seed["actor"], reference, source],
+                cwd=ROOT, env=env, text=True, timeout=30,
+            )
+            return json.loads(data)
+
+        verify_provider(
+            bank, erp, fixture, seed, invoice, start_bank, verify_schedule,
+            load_charge_evidence, {LOCAL_TOKEN_HEADER: token},
+        )
         switch_banking(erp, False)
         assert body(bank.get(BANK + "/configuration/")) == {
             "can_read": False, "can_configure": False, "erp_status": "inactive",
