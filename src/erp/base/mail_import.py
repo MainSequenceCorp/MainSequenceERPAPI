@@ -1,6 +1,7 @@
 """Resolve Directory parties referenced by an ERP email import."""
 
-from dataclasses import dataclass, field as dataclass_field
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from uuid import UUID, uuid5
 
 from erp_mail_contracts import Choice, Issue, ObjectDecision
@@ -9,6 +10,7 @@ from sqlalchemy import func, or_, select
 
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.base.metatables import Party
+from src.erp.base.party_references import MERGES, alternate_names
 from src.erp.base.schemas import PartyInput
 
 
@@ -42,17 +44,33 @@ def plan_party(directory, scope, key, path, candidate, answers):
                 Issue(path=f"{key}.name", question=f"What is the registered name of the {key}?")
             ],
         )
+    table = Party.__table__
     normalized_column = func.lower(Party.name)
+    normalized_alternate = func.lower(MERGES.c.previous_name)
     normalized_name = (name or "").lower()
     for separator in (" ", ".", "-", ",", "'"):
         normalized_column = func.replace(normalized_column, separator, "")
+        normalized_alternate = func.replace(normalized_alternate, separator, "")
         normalized_name = normalized_name.replace(separator, "")
-    predicate = normalized_column == normalized_name if name else False
+    aliases = alternate_names(table)
+    predicate = (
+        or_(
+            normalized_column == normalized_name,
+            aliases.where(normalized_alternate == normalized_name).exists(),
+        )
+        if name
+        else False
+    )
     if tax:
         predicate = or_(
             predicate, func.lower(Party.identity["tax_identifier"].as_string()) == tax.lower()
         )
-    rows = directory.store.read(select(Party.__table__).where(predicate).limit(100), max_rows=100)
+    predicate = (
+        predicate & ~select(MERGES.c.source_uid).where(MERGES.c.source_uid == Party.uid).exists()
+    )
+    rows = directory.store.read(
+        select(*directory.party_projection(table)).where(predicate).limit(100), max_rows=100
+    )
     if not rows:
         missing = [
             Issue(path=f"{key}.{field}", question=f"What is the {field} of the new {key}?")
@@ -93,7 +111,7 @@ def plan_party(directory, scope, key, path, candidate, answers):
         decision.action = "create"
         return Plan(decision, {"uid": uid, "name": name, "kind": kind, "version": 1}, steps)
     compatible = [
-        r
+        directory.party_read(r)
         for r in rows
         if not r["archived_at"]
         and (not kind or r["kind"] == kind)
@@ -107,7 +125,14 @@ def plan_party(directory, scope, key, path, candidate, answers):
         row = next((r for r in compatible if str(r["uid"]) == selected), None)
     elif (
         len(rows) == len(compatible) == 1
-        and (not name or compatible[0]["name"].casefold() == name.casefold())
+        and (
+            not name
+            or name.casefold()
+            in [
+                candidate_name.casefold()
+                for candidate_name in [compatible[0]["name"], *compatible[0]["alternate_names"]]
+            ]
+        )
         and (
             not tax
             or (compatible[0]["identity"].get("tax_identifier") or "").casefold() == tax.casefold()

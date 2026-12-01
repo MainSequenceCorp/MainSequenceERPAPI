@@ -128,6 +128,24 @@ def test_vendor_flow_and_immutable_posted_terms(business):
         )
 
 
+def test_merged_vendor_resolves_for_documents_without_rewriting_snapshots(business):
+    finance = business["service"]
+    former = business["party"]
+    bill = posted(business, kind="vendor")
+    survivor = business["merge_supplier"]()
+    payment = posted(business, "payments", kind="vendor", party_uid=survivor["uid"])
+    assert finance.dependencies.get("parties", bill["party_uid"])["uid"] == survivor["uid"]
+    assert finance.dependencies.get("parties", payment["party_uid"])["uid"] == survivor["uid"]
+    result = finance.allocate(request(bill, payment))
+    assert result["invoice"]["payment_status"] == "paid"
+    assert result["invoice"]["party_uid"] == former["uid"]
+    assert result["invoice"]["party_name"] == former["name"]
+    assert result["invoice"]["snapshot"] == bill["snapshot"]
+    assert result["payment"]["party_name"] == survivor["name"]
+    later = business["new"](kind="vendor", party_uid=former["uid"])
+    assert later["party_name"] == survivor["name"]
+
+
 def test_concurrent_allocations_and_atomic_rollback(business):
     svc = business["service"]
     invoice = posted(business)

@@ -456,13 +456,13 @@ class BankCharges(Banking):
         return transaction
 
     @staticmethod
-    def records(model, account, party_uid):
+    def records(model, account, party_uids):
         return (
             model.operating_company_uid == uid(account["company_uid"]),
             model.currency_uid == uid(account["currency_uid"]),
             model.state == "posted",
             model.kind == "vendor",
-            model.party_uid == party_uid,
+            model.party_uid.in_(sorted(party_uids)),
         )
 
     def allocations(self, payment_uid):
@@ -508,8 +508,9 @@ class BankCharges(Banking):
         if party_uid:
             party = self.finance.dependencies.get("parties", party_uid)
             parties = [party]
+            party_uids = self.finance.dependencies.party_uids(party_uid)
             invoice_query = select(Invoice.__table__).where(
-                *self.records(Invoice, account, party_uid),
+                *self.records(Invoice, account, party_uids),
                 Invoice.currency_code == transaction.currency_code,
                 Invoice.total != Invoice.allocated,
             )
@@ -525,7 +526,7 @@ class BankCharges(Banking):
                 str(abs(Decimal(movement["signed_amount"]))), currency, strict=True
             )
             payment_query = select(Payment.__table__).where(
-                *self.records(Payment, account, party_uid),
+                *self.records(Payment, account, party_uids),
                 Payment.currency_code == transaction.currency_code,
                 Payment.total == str(total),
                 ~select(BankMovement.uid).where(BankMovement.payment_uid == Payment.uid).exists(),
@@ -607,7 +608,9 @@ class BankCharges(Banking):
             "next_cursor": encode_cursor(context, following) if following else None,
         }
 
-    def require_automatic_match(self, command, account, transaction, invoices, total, movement):
+    def require_automatic_match(
+        self, command, account, transaction, invoices, total, movement, party_uids
+    ):
         refs = {
             value.strip().casefold()
             for value in (transaction.structured_reference, transaction.end_to_end_reference)
@@ -634,7 +637,7 @@ class BankCharges(Banking):
                 Invoice.snapshot,
             )
             .where(
-                *self.records(Invoice, account, command.party_uid),
+                *self.records(Invoice, account, party_uids),
                 Invoice.currency_code == transaction.currency_code,
                 Invoice.total != Invoice.allocated,
             )
@@ -660,10 +663,10 @@ class BankCharges(Banking):
         transaction = self.validate_movement(movement, account, command.expected_movement_version)
         if transaction.booking_date > now().date():
             raise FinanceError(422, "invalid_bank_charge", "The booked debit is future dated")
-        if movement["party_uid"] and uid(movement["party_uid"]) != command.party_uid:
-            raise stale_movement(movement)
-
         self.finance.dependencies.get("parties", command.party_uid)
+        party_uids = self.finance.dependencies.party_uids(command.party_uid)
+        if movement["party_uid"] and uid(movement["party_uid"]) not in party_uids:
+            raise stale_movement(movement)
         currency = self.finance.dependencies.get("currencies", account["currency_uid"])
         total = self.finance.quantize(
             str(abs(Decimal(movement["signed_amount"]))), currency, strict=True
@@ -682,7 +685,7 @@ class BankCharges(Banking):
                 payment["version"] != choice.expected_payment_version
                 or payment["state"] != "posted"
                 or payment["kind"] != "vendor"
-                or uid(payment["party_uid"]) != command.party_uid
+                or uid(payment["party_uid"]) not in party_uids
                 or uid(payment["operating_company_uid"]) != uid(account["company_uid"])
                 or uid(payment["currency_uid"]) != uid(account["currency_uid"])
                 or payment["currency_code"] != transaction.currency_code
@@ -710,7 +713,7 @@ class BankCharges(Banking):
                 invoice["version"] != item.expected_version
                 or invoice["state"] != "posted"
                 or invoice["kind"] != "vendor"
-                or uid(invoice["party_uid"]) != command.party_uid
+                or uid(invoice["party_uid"]) not in party_uids
                 or uid(invoice["operating_company_uid"]) != uid(account["company_uid"])
                 or uid(invoice["currency_uid"]) != uid(account["currency_uid"])
                 or invoice["currency_code"] != transaction.currency_code
@@ -754,7 +757,9 @@ class BankCharges(Banking):
             )
 
         if self.scheduled:
-            self.require_automatic_match(command, account, transaction, invoices, total, movement)
+            self.require_automatic_match(
+                command, account, transaction, invoices, total, movement, party_uids
+            )
         steps = [
             *self.policy_steps(scope, mapping, purpose="automatic"),
             self.account_guard(account),

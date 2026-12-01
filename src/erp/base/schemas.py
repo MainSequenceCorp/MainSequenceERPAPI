@@ -145,6 +145,11 @@ class AllocationInput(VersionInput):
     request_uid: UUID
 
 
+class PartyMergeInput(VersionInput):
+    target_uid: UUID
+    expected_target_version: int = Field(ge=1, strict=True)
+
+
 class RoundInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     amount: str = Field(pattern=r"^-?[0-9]{1,24}(?:\.[0-9]{1,12})?$")

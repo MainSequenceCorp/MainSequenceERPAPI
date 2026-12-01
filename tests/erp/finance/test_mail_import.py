@@ -65,6 +65,12 @@ def test_atomic_party_bill_and_replay(business, missing_due_date):
         duplicate = importer.run(command.model_copy(update={"event_uid": uuid4()}))
         assert duplicate.status == "already_exists"
         assert duplicate.invoice_uid == event_uid
+        if not missing_due_date:
+            survivor = business["merge_supplier"](base.get("parties", own_party))
+            after_merge = importer.run(command.model_copy(update={"event_uid": uuid4()}))
+            assert after_merge.status == "already_exists" and after_merge.invoice_uid == event_uid
+            assert finance.get("invoices", event_uid)["party_name"] == party_name
+            assert base.get("parties", own_party)["uid"] == survivor["uid"]
     finally:
         if own_party:
             # The fixture removes the invoice before its referenced party.

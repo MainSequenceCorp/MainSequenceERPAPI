@@ -8,7 +8,7 @@ from sqlalchemy import delete
 from api.erp.base.identity import ALL_CAPABILITIES
 from mainsequence.client import User
 from metatables import configure_local_client, upgrade_application
-from src.erp.base.metatables import RESOURCES, Allocation, AuditEvent
+from src.erp.base.metatables import RESOURCES, Allocation, AuditEvent, PartyMerge
 from src.erp.base.seed import seed
 from src.erp.base.service import Service
 from src.erp.base.store import Store, require_local_runtime
@@ -36,6 +36,9 @@ def records(base_service):
 
     yield create
     # Delete only this test's explicit fixture IDs, in reverse dependency order.
+    parties = [uid for resource, uid in created if resource == "parties"]
+    if parties:
+        base_service.store.write([delete(PartyMerge).where(PartyMerge.source_uid.in_(parties))])
     for resource, uid in reversed(created):
         steps = [delete(AuditEvent.__table__).where(AuditEvent.record_uid == uid)]
         if resource == "number-sequences":

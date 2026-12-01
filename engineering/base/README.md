@@ -111,7 +111,20 @@ SDK identity verification.
 Storage commands use parameterized SQLAlchemy compiled through MetaTables.
 Writes, version/reference guards and audit are atomic. Audit stores changed
 field names, actor, time and version, not a second copy of personal values.
-There is no destructive delete, merge or CRM transfer endpoint in step 1.
+
+`POST /api/base/v1/parties/{uid}/merge/` requires Base write access and accepts
+`target_uid`, `expected_version` (source) and `expected_target_version`. Both
+records must be active business entities. The response is the survivor.
+The merge keeps the survivor’s contact details, records an audit event on each
+record and retains the former identity and name in Base. A stale record or a
+pair representing separate operating companies returns 409. Merged records
+cannot be restored independently.
+
+Party detail and collection results expose read-only `alternate_names`.
+Search matches current and alternate names before pagination. A detail
+request using a merged UID returns the current survivor and adds
+`resolved_from_uid` with the requested UID. References can keep their stored
+UUID. The merge leaves historical document snapshots and source evidence intact.
 
 ## Verification and release discipline
 

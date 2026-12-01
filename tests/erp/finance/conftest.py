@@ -9,6 +9,8 @@ from mainsequence.client import User
 from metatables import configure_local_client, upgrade_application
 from src.erp.base.metatables import RESOURCES as BASE
 from src.erp.base.metatables import AuditEvent as BaseAudit
+from src.erp.base.metatables import PartyMerge
+from src.erp.base.schemas import PartyMergeInput
 from src.erp.base.service import Service as BaseService
 from src.erp.base.store import Store as BaseStore
 from src.erp.finance.dependencies import Dependencies
@@ -81,6 +83,22 @@ def business(finance_services):
         return svc.save(resource, {**data, **changes}, request_uid=uid)
 
     import_parties = []
+    merged_sources = []
+
+    def merge_supplier(source=party):
+        survivor = create("parties", kind="organization")
+        source_uid = UUID(source["uid"])
+        merged = base.merge_party(
+            source_uid,
+            PartyMergeInput(
+                target_uid=survivor["uid"],
+                expected_version=source["version"],
+                expected_target_version=survivor["version"],
+            ),
+        )
+        merged_sources.append(source_uid)
+        return merged
+
     yield {
         "import_parties": import_parties,
         "service": svc,
@@ -91,6 +109,7 @@ def business(finance_services):
         "currency": currency,
         "party": party,
         "company": company,
+        "merge_supplier": merge_supplier,
     }
     ids = [uid for _, uid in documents]
     if ids:
@@ -110,6 +129,8 @@ def business(finance_services):
             steps.append(delete(InvoiceLine).where(InvoiceLine.invoice_uid == uid))
         steps.append(delete(RESOURCES[resource]).where(RESOURCES[resource].uid == uid))
         svc.store.write(steps)
+    if merged_sources:
+        base.store.write([delete(PartyMerge).where(PartyMerge.source_uid.in_(merged_sources))])
     for resource, uid in reversed(owned + [("parties", uid) for uid in import_parties]):
         base.store.write(
             [

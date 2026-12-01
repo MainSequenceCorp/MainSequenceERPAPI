@@ -186,8 +186,10 @@ class Service:
 
     def references(self, data, *, planned_party=None):
         party = planned_party or self.dependencies.get("parties", data.party_uid)
-        if str(party["uid"]) != str(data.party_uid):
-            raise FinanceError(422, "party_reference", "Invoice party does not match the planned party")
+        if str(party["uid"]) != str(data.party_uid) and (
+            planned_party is not None or party.get("resolved_from_uid") != str(data.party_uid)
+        ):
+            raise FinanceError(422, "party_reference", "Invoice party could not be resolved")
         company = self.dependencies.get("operating-companies", data.operating_company_uid)
         self.dependencies.get("parties", company["party_uid"])
         currency = self.dependencies.get("currencies", data.currency_uid)
@@ -454,9 +456,8 @@ class Service:
         if invoice["state"] != "posted" or payment["state"] != "posted":
             raise FinanceError(409, "invalid_state", "Allocation requires posted documents")
         if any(
-            invoice[k] != payment[k]
-            for k in ("kind", "party_uid", "operating_company_uid", "currency_uid")
-        ):
+            invoice[k] != payment[k] for k in ("kind", "operating_company_uid", "currency_uid")
+        ) or not self.dependencies.same_party(invoice["party_uid"], payment["party_uid"]):
             raise FinanceError(
                 422, "mismatch", "Invoice and payment must match kind, party, company and currency"
             )

@@ -17,6 +17,14 @@ class Dependencies:
             raise FinanceError(422, "inactive_reference", f"{resource} reference must be active")
         return row
 
+    def same_party(self, first, second):
+        return str(first) == str(second) or (
+            self.base.get("parties", first)["uid"] == self.base.get("parties", second)["uid"]
+        )
+
+    def party_uids(self, uid):
+        return self.base.party_uid_group(uid)
+
     def sales(self):
         if self.sales_factory is None:
             raise FinanceError(

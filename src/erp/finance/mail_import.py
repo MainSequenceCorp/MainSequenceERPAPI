@@ -9,6 +9,7 @@ from sqlalchemy import func, or_, select
 
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.base.metatables import Currency, OperatingCompany, Party
+from src.erp.base.party_references import MERGES, alternate_names, canonical_party_uid
 from src.erp.finance.errors import FinanceError
 from src.erp.finance.invoice_files import InvoiceFiles, OriginalInvoice
 from src.erp.finance.metatables import Invoice
@@ -133,13 +134,16 @@ class BillImport:
         if buyer:
             rows = self.base.store.read(
                 select(OperatingCompany.__table__)
-                .join(Party, Party.uid == OperatingCompany.party_uid)
+                .join(Party, Party.uid == canonical_party_uid(OperatingCompany.party_uid))
                 .where(
                     OperatingCompany.archived_at.is_(None),
                     Party.archived_at.is_(None),
                     or_(
                         func.lower(OperatingCompany.name) == buyer.lower(),
                         func.lower(Party.name) == buyer.lower(),
+                        alternate_names(Party.__table__)
+                        .where(func.lower(MERGES.c.previous_name) == buyer.lower())
+                        .exists(),
                     ),
                 )
                 .limit(101),
@@ -230,7 +234,6 @@ class BillImport:
             ):
                 result = self.existing_vendor(
                     command,
-                    name,
                     number,
                     supplier,
                     company,
@@ -353,12 +356,20 @@ class BillImport:
         )
 
     def existing_vendor(
-        self, command, name, number, supplier, company, currency, order, fields, *, files, original
+        self, command, number, supplier, company, currency, order, fields, *, files, original
     ):
+        supplier_uids = self.base.party_uid_group(supplier["uid"])
+        prior_names = [
+            "MAIL-"
+            + uuid5(
+                self.scope, f"vendor-bill/{company['uid']}/{uid}/{number.casefold()}"
+            ).hex.upper()
+            for uid in sorted(supplier_uids)
+        ]
         identities = [
             Invoice.uid == command.event_uid,
-            Invoice.name == name,
-            (Invoice.party_uid == UUID(str(supplier["uid"])))
+            Invoice.name.in_(prior_names),
+            Invoice.party_uid.in_(sorted(supplier_uids))
             & (Invoice.operating_company_uid == UUID(str(company["uid"])))
             & (Invoice.kind == "vendor")
             & (func.lower(Invoice.name) == number.lower()),
@@ -374,7 +385,7 @@ class BillImport:
             len(existing) != 1
             or row["kind"] != "vendor"
             or row["state"] == "void"
-            or str(row["party_uid"]) != str(supplier["uid"])
+            or UUID(row["party_uid"]) not in supplier_uids
             or str(row["operating_company_uid"]) != str(company["uid"])
             or currency
             and str(row["currency_uid"]) != str(currency["uid"])

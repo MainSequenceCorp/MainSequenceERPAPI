@@ -10,8 +10,14 @@ from mainsequence.client.exceptions import BadRequestError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.base.metatables import RESOURCES, Allocation, AuditEvent
+from src.erp.base.party_references import (
+    MERGES,
+    alternate_names,
+    canonical_party_uid,
+    matches_party,
+)
 from src.erp.base.schemas import INPUTS
-from src.erp.collections import read_page
+from src.erp.collections import decode_json_rows, json_rows, read_page
 from src.erp.display_names import reference_page, reference_record
 
 # Stored and API value for a Business entity.
@@ -56,8 +62,38 @@ class Service:
         )
 
     def get(self, resource, uid):
+        if resource == "parties":
+            self.require("base.read")
+            table, uid = self.table(resource), UUID(str(uid))
+            rows = self.store.read(
+                select(*self.party_projection(table))
+                .where(table.c.uid == canonical_party_uid(uid))
+                .limit(1)
+            )
+            if not rows:
+                raise BaseError(404, "not_found", "Base record not found")
+            row = self.party_read(rows[0])
+            if str(row["uid"]) != str(uid):
+                row["resolved_from_uid"] = str(uid)
+            return reference_record(row, model=RESOURCES[resource])
         row = self._get(resource, uid)
         return reference_record(row, model=RESOURCES[resource])
+
+    @staticmethod
+    def party_projection(table):
+        names = alternate_names(table).distinct().order_by(MERGES.c.previous_name)
+        return [*table.c, json_rows(names).label("alternate_names")]
+
+    @staticmethod
+    def party_read(row):
+        seen = {row["name"].casefold()}
+        names = []
+        for item in decode_json_rows(row["alternate_names"], MERGES):
+            name = item["previous_name"]
+            if name.casefold() not in seen:
+                names.append(name)
+                seen.add(name.casefold())
+        return {**row, "alternate_names": names}
 
     def _get(self, resource, uid):
         self.require("base.read")
@@ -69,6 +105,27 @@ class Service:
             raise BaseError(404, "not_found", "Base record not found")
         return rows[0]
 
+    def party_uid_group(self, uid):
+        self.require("base.read")
+        requested = UUID(str(uid))
+        table = self.table("parties")
+        query = (
+            select(table.c.uid)
+            .where(matches_party(table.c.uid, canonical_party_uid(requested)))
+            .order_by(table.c.uid)
+            .limit(100)
+        )
+        uids = set()
+        after = None
+        while True:
+            rows = self.store.read(query if after is None else query.where(table.c.uid > after))
+            uids.update(UUID(row["uid"]) for row in rows)
+            if len(rows) < 100:
+                if not uids:
+                    raise BaseError(404, "not_found", "Base record not found")
+                return uids
+            after = UUID(rows[-1]["uid"])
+
     def collection(
         self, resource, *, page_index=0, page_size=25, search="", archived=False, kind=None
     ):
@@ -78,6 +135,10 @@ class Service:
             self.scope(resource),
             table.c.archived_at.is_not(None) if archived else table.c.archived_at.is_(None),
         ]
+        if resource == "parties" and archived:
+            predicates.append(
+                ~select(MERGES.c.source_uid).where(MERGES.c.source_uid == table.c.uid).exists()
+            )
         if kind is not None:
             if resource != "parties" or kind not in {"person", BUSINESS_ENTITY_KIND}:
                 raise BaseError(
@@ -92,9 +153,18 @@ class Service:
                 columns.append(table.c.code)
             if resource == "parties":
                 columns.append(table.c.identity["city"].as_string())
-            predicates.append(
-                or_(*(func.lower(column).contains(search.lower(), autoescape=True) for column in columns))
-            )
+            matches = [
+                func.lower(column).contains(search.lower(), autoescape=True) for column in columns
+            ]
+            if resource == "parties":
+                matches.append(
+                    alternate_names(table)
+                    .where(
+                        func.lower(MERGES.c.previous_name).contains(search.lower(), autoescape=True)
+                    )
+                    .exists()
+                )
+            predicates.append(or_(*matches))
         page = read_page(
             self.store,
             table,
@@ -102,7 +172,10 @@ class Service:
             (table.c.name, table.c.uid),
             page_index=page_index,
             page_size=page_size,
+            projection=self.party_projection(table) if resource == "parties" else None,
         )
+        if resource == "parties":
+            page["items"] = [self.party_read(row) for row in page["items"]]
         return reference_page(page, model=RESOURCES[resource])
 
     def audit(self, resource, uid, action, version, fields):
@@ -121,6 +194,18 @@ class Service:
         try:
             return self.store.write(steps)
         except MetaTableTransactionGuardError as exc:
+            if exc.label == "merge_operating_company_conflict":
+                raise BaseError(
+                    409,
+                    "operating_company_conflict",
+                    "These business entities represent separate operating companies",
+                ) from exc
+            if exc.label == "one_operating_company_per_party":
+                raise BaseError(
+                    409,
+                    "operating_company_conflict",
+                    "This business entity already represents an operating company",
+                ) from exc
             raise BaseError(
                 409,
                 "conflict",
@@ -148,7 +233,10 @@ class Service:
                 continue
             for fk in column.foreign_keys:
                 target = fk.column.table
-                predicate = and_(target.c.uid == value, target.c.archived_at.is_(None))
+                reference_uid = (
+                    canonical_party_uid(value) if target is self.table("parties") else value
+                )
+                predicate = and_(target.c.uid == reference_uid, target.c.archived_at.is_(None))
                 if resource == "affiliations":
                     predicate = and_(
                         predicate,
@@ -168,6 +256,16 @@ class Service:
                         label="active_reference",
                     )
                 )
+                if resource == "operating-companies" and column.name == "party_uid":
+                    guards.append(
+                        GuardedStatement(
+                            select(table.c.uid)
+                            .where(table.c.uid != uid, matches_party(column, reference_uid))
+                            .limit(1),
+                            expect_rows=0,
+                            label="one_operating_company_per_party",
+                        )
+                    )
         if resource == "operating-companies" and data.get("parent_uid"):
             parent = UUID(str(data["parent_uid"]))
             seen = {uid}
@@ -194,9 +292,15 @@ class Service:
 
     def save(self, resource, payload, *, uid=None, expected_version=None):
         steps, uid = self.plan_save(resource, payload, uid=uid, expected_version=expected_version)
-        return self.transact(
-            [*steps, select(self.table(resource)).where(self.table(resource).c.uid == uid)]
-        )[0]
+        return self.record_result(resource, uid, steps)
+
+    def record_result(self, resource, uid, steps):
+        table = self.table(resource)
+        statement = (
+            select(*self.party_projection(table)) if resource == "parties" else select(table)
+        )
+        row = self.transact([*steps, statement.where(table.c.uid == uid)])[0]
+        return self.party_read(row) if resource == "parties" else row
 
     def plan_save(
         self,
@@ -266,6 +370,16 @@ class Service:
         if not creating:
             old = self._get(resource, uid)
             if old["archived_at"]:
+                if resource == "parties" and self.merged_party(uid):
+                    if claims is not None and skip_consumer in old["consumers"]:
+                        # The module still owns its profile. Keep the retired Directory
+                        # identity as evidence and maintain only that module's usage claim.
+                        return self.plan_retired_claim(
+                            uid, old, expected_version, skip_consumer, claims
+                        )
+                    raise BaseError(
+                        409, "merged_party", "This business entity was merged into another record"
+                    )
                 raise BaseError(409, "archived", "Restore this record before editing")
             for field in (
                 "code",
@@ -335,6 +449,169 @@ class Service:
             steps.extend(consumer(resource, old, new, self.actor_uid, claim))
         return steps
 
+    def merged_party(self, uid):
+        return bool(self.store.read(select(MERGES.c.source_uid).where(MERGES.c.source_uid == uid)))
+
+    def plan_retired_claim(self, uid, old, expected_version, consumer, claims):
+        if old["version"] != expected_version:
+            raise BaseError(409, "stale_version", "The record changed; reload before saving")
+        party = self.table("parties")
+        predicate = (party.c.uid == uid, party.c.version == expected_version)
+        updated = {**old["consumers"], consumer: claims[consumer]}
+        if updated == old["consumers"]:
+            return [
+                GuardedStatement(
+                    select(party.c.uid).where(*predicate).with_for_update(),
+                    expect_rows=1,
+                    label="retired_identity_version",
+                )
+            ], uid
+        canonical = canonical_party_uid(uid)
+        survivor = party.c.uid == canonical
+        if claims[consumer].get("active", True):
+            survivor = and_(survivor, party.c.archived_at.is_(None))
+        return [
+            # Serialize claim changes with a survivor archive or a subsequent merge.
+            GuardedStatement(
+                update(party).where(survivor).values(version=party.c.version + 1),
+                expect_rows=1,
+                label="surviving_identity_version",
+            ),
+            GuardedStatement(
+                update(party)
+                .where(*predicate)
+                .values(
+                    consumers=updated,
+                    version=expected_version + 1,
+                    updated_at=datetime.now(timezone.utc),
+                    updated_by_uid=self.actor_uid,
+                ),
+                expect_rows=1,
+                label="retired_identity_version",
+            ),
+            self.audit("parties", uid, "update", expected_version + 1, ["consumers"]),
+        ], uid
+
+    def active_merged_claim(self, uid):
+        party = self.table("parties")
+        query = (
+            select(party.c.uid, party.c.consumers)
+            .join(MERGES, MERGES.c.source_uid == party.c.uid)
+            .where(MERGES.c.canonical_uid == uid)
+            .order_by(party.c.uid)
+            .limit(100)
+        )
+        after = None
+        while True:
+            rows = self.store.read(query if after is None else query.where(party.c.uid > after))
+            if any(
+                claim.get("active", True) for row in rows for claim in row["consumers"].values()
+            ):
+                return True
+            if len(rows) < 100:
+                return False
+            after = UUID(rows[-1]["uid"])
+
+    def merge_party(self, source_uid, command):
+        self.require("base.read")
+        self.require("base.write")
+        target_uid = command.target_uid
+        if source_uid == target_uid:
+            raise BaseError(422, "same_party", "Choose a different business entity to keep")
+        table = self.table("parties")
+        source = self._get("parties", source_uid)
+        target = self._get("parties", target_uid)
+        versions = {
+            source_uid: command.expected_version,
+            target_uid: command.expected_target_version,
+        }
+        for uid, record in ((source_uid, source), (target_uid, target)):
+            if record["kind"] != BUSINESS_ENTITY_KIND:
+                raise BaseError(422, "invalid_party_kind", "Only business entities can be merged")
+            if record["archived_at"]:
+                raise BaseError(409, "inactive_party", "Choose two active business entities")
+            if record["version"] != versions[uid]:
+                raise BaseError(
+                    409, "stale_version", "A business entity changed; reload and review"
+                )
+
+        steps = []
+        for uid in sorted(versions):
+            steps.append(
+                GuardedStatement(
+                    select(table.c.uid)
+                    .where(
+                        table.c.uid == uid,
+                        table.c.version == versions[uid],
+                        table.c.archived_at.is_(None),
+                    )
+                    .with_for_update(),
+                    expect_rows=1,
+                    label="merge_party_version",
+                )
+            )
+
+        now = datetime.now(timezone.utc)
+        company = self.table("operating-companies")
+        company_count = (
+            select(func.count())
+            .select_from(company)
+            .where(
+                or_(
+                    matches_party(company.c.party_uid, source_uid),
+                    matches_party(company.c.party_uid, target_uid),
+                )
+            )
+            .scalar_subquery()
+        )
+        row = self.record_result(
+            "parties",
+            target_uid,
+            [
+                *steps,
+                GuardedStatement(
+                    select(table.c.uid).where(table.c.uid == source_uid, company_count <= 1),
+                    expect_rows=1,
+                    label="merge_operating_company_conflict",
+                ),
+                update(table)
+                .where(table.c.uid == source_uid)
+                .values(
+                    archived_at=now,
+                    updated_at=now,
+                    updated_by_uid=self.actor_uid,
+                    version=versions[source_uid] + 1,
+                ),
+                update(table)
+                .where(table.c.uid == target_uid)
+                .values(
+                    updated_at=now,
+                    updated_by_uid=self.actor_uid,
+                    version=versions[target_uid] + 1,
+                ),
+                update(MERGES)
+                .where(MERGES.c.canonical_uid == source_uid)
+                .values(canonical_uid=target_uid),
+                insert(MERGES).values(
+                    source_uid=source_uid,
+                    target_uid=target_uid,
+                    canonical_uid=target_uid,
+                    previous_name=source["name"],
+                ),
+                self.audit(
+                    "parties",
+                    source_uid,
+                    "merge",
+                    versions[source_uid] + 1,
+                    ["archived_at", "canonical_uid"],
+                ),
+                self.audit(
+                    "parties", target_uid, "merge", versions[target_uid] + 1, ["alternate_names"]
+                ),
+            ],
+        )
+        return reference_record(row, model=RESOURCES["parties"])
+
     def archive(self, resource, uid, expected_version, *, restore=False):
         self.require(self.permission(resource))
         if resource in {"settings", "preferences"}:
@@ -343,10 +620,17 @@ class Service:
             )
         table, uid = self.table(resource), UUID(str(uid))
         record = self._get(resource, uid)
+        if resource == "parties" and self.merged_party(uid):
+            raise BaseError(
+                409, "merged_party", "This business entity was merged into another record"
+            )
         if (
             resource == "parties"
             and not restore
-            and any(claim.get("active", True) for claim in record.get("consumers", {}).values())
+            and (
+                any(claim.get("active", True) for claim in record["consumers"].values())
+                or self.active_merged_claim(uid)
+            )
         ):
             raise BaseError(
                 409, "active_consumer", "Archive the module profiles using this record first"
@@ -390,7 +674,12 @@ class Service:
                             steps.append(
                                 GuardedStatement(
                                     select(dependent.c.uid)
-                                    .where(column == uid, dependent.c.archived_at.is_(None))
+                                    .where(
+                                        matches_party(column, uid)
+                                        if resource == "parties"
+                                        else column == uid,
+                                        dependent.c.archived_at.is_(None),
+                                    )
                                     .limit(1),
                                     expect_rows=0,
                                     label="active_dependents",
@@ -398,19 +687,16 @@ class Service:
                             )
         if resource == "affiliations":
             steps.extend(self.consumer_steps(resource, record, {**record, **changes}))
-        steps.extend(
-            [
-                self.audit(
-                    resource,
-                    uid,
-                    "restore" if restore else "archive",
-                    expected_version + 1,
-                    ["archived_at"],
-                ),
-                select(table).where(table.c.uid == uid),
-            ]
+        steps.append(
+            self.audit(
+                resource,
+                uid,
+                "restore" if restore else "archive",
+                expected_version + 1,
+                ["archived_at"],
+            )
         )
-        return self.transact(steps)[0]
+        return self.record_result(resource, uid, steps)
 
     def allocation_retry(self, sequence_uid, request_uid):
         allocations = Allocation.__table__

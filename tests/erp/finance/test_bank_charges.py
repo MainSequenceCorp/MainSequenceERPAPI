@@ -161,7 +161,8 @@ def booked(peer, *, identity=None, amount="-24.00", day="2026-11-20"):
     }
 
 
-def test_booked_charge_recovery_and_vendor_allocation(peer, business):
+@pytest.mark.parametrize("merge_supplier", [False, True])
+def test_booked_charge_recovery_and_vendor_allocation(peer, business, merge_supplier):
     erp, headers, bank, policy, mapping, fence, charge_scope = peer
     scope = charge_scope.model_dump(mode="json")
     assert "bank_charge_contract" not in request_body(erp.get(FIN + "/intake/"))
@@ -224,6 +225,9 @@ def test_booked_charge_recovery_and_vendor_allocation(peer, business):
         ],
     )
     bill = bank.finance.transition("invoices", bill["uid"], "post", bill["version"])
+    if merge_supplier:
+        party = business["merge_supplier"]()["uid"]
+        query["party_uid"] = party
     [candidate] = request_body(erp.post(posting + "candidates/", json=query, headers=headers))[
         "candidate_bills"
     ]
@@ -262,6 +266,7 @@ def test_booked_charge_recovery_and_vendor_allocation(peer, business):
     business["documents"].append(("payments", payment))
     assert settled["unallocated_amount"] == "0.00"
     assert bank.finance.get("invoices", bill["uid"])["remaining"] == "0.00"
+    assert bank.finance.get("invoices", bill["uid"])["party_name"] == bill["party_name"]
     assert bank.finance.get("payments", payment)["kind"] == "vendor"
     assert (
         request_body(

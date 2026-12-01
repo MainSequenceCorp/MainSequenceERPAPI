@@ -91,3 +91,22 @@ these checks. Base was restarted locally with CRM adoption enabled. No Base DDL
 or revision changed; hosted release gates remain open. The user's subsequent
 authorization of all local stages supersedes the historical step-2 sequencing
 restriction above; it does not authorize platform deployment.
+
+## Business entity merges (1 December 2026)
+
+Applied Base revision `0003` over `0002` in a separate, verified local MetaTables
+SQLite database. The shared developer database was preserved.
+
+- Fifty-three Base and Finance integration tests passed. They cover both version
+  checks, permission denial, competing merges, retained alternate names and
+  references, one operating company per identity, unchanged invoice snapshots,
+  allocation and Banking settlement across old and surviving UIDs, and a repeated
+  mail import after the supplier merge.
+- The desktop and touch browser checks passed against the shared ERP API with
+  SDK sign-in. They exercised survivor selection and confirmation, stale
+  recovery, search by both names, an old bookmark, and editing a saved address
+  linked to the former UID.
+- The frontend build, guide checks, relationship-map browser tests and strict
+  API documentation build passed.
+
+Production storage and hosted permissions still require deployment verification.

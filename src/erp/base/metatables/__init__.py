@@ -10,6 +10,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     MetaData,
     String,
     UniqueConstraint,
@@ -172,6 +173,45 @@ class Party(Record, PlatformManagedMetaTable, Base):
     def display_name(self) -> str:
         city = (self.identity or {}).get("city") if self.kind == "organization" else None
         return display_label(self.name, city)
+
+
+class PartyMerge(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_base__party_merge"
+    __metatable_namespace__ = "erp-base"
+    __metatable_identifier__ = "erp_base.party_merge"
+    __metatable_description__ = "One Business Directory merge per retired business entity. Records its previous name, the entity originally selected to keep, and the current canonical entity for reference resolution and alternate-name search."
+    __metatable_labels__ = ["erp", "organizations", "identity-resolution", "audit"]
+    __table_args__ = (
+        CheckConstraint(
+            "source_uid != target_uid AND source_uid != canonical_uid",
+            name="ck_base_party_merge_distinct",
+        ),
+        Index("ix_base_party_merge_canonical", "canonical_uid"),
+    )
+    source_uid: Mapped[UUID] = field(
+        "Merged business entity",
+        "Retired Directory identity referenced by older records.",
+        Uuid(),
+        ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    target_uid: Mapped[UUID] = field(
+        "Selected business entity",
+        "Survivor selected when the merge was confirmed.",
+        Uuid(),
+        ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
+    )
+    canonical_uid: Mapped[UUID] = field(
+        "Canonical business entity",
+        "Current survivor, including after any subsequent merge.",
+        Uuid(),
+        ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
+    )
+    previous_name: Mapped[str] = field(
+        "Previous name",
+        "Business name captured at the time of the merge.",
+        String(511),
+    )
 
 
 class Affiliation(Record, PlatformManagedMetaTable, Base):
@@ -392,7 +432,7 @@ class AuditEvent(PlatformManagedMetaTable, Base):
         "Record", "Business record UUID; retained after archival.", Uuid()
     )
     action: Mapped[str] = field(
-        "Action", "Create, update, archive, restore or allocate command.", String(16)
+        "Action", "Create, update, archive, restore, merge or allocate command.", String(16)
     )
     version: Mapped[int] = field("Version", "Resulting record version.", BigInteger())
     actor_uid: Mapped[UUID] = field(
@@ -419,7 +459,7 @@ RESOURCES = {
     "settings": Settings,
     "preferences": Preference,
 }
-MODELS = [*RESOURCES.values(), Allocation, AuditEvent]
+MODELS = [*RESOURCES.values(), Allocation, AuditEvent, PartyMerge]
 for _model in RESOURCES.values():
     _model.__table__.append_constraint(
         CheckConstraint("version > 0", name=f"ck_{_model.__tablename__}_version")

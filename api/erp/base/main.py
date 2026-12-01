@@ -12,9 +12,9 @@ from sqlalchemy import select
 from api.erp.collections import PageIndex, PageSize, SearchText, reference_record
 from mainsequence.server.fastapi import install_request_identity
 from src.erp.base.metatables import RESOURCES, AuditEvent
-from src.erp.base.schemas import INPUTS, AllocationInput, RoundInput, VersionInput
+from src.erp.base.schemas import INPUTS, AllocationInput, PartyMergeInput, RoundInput, VersionInput
 from src.erp.base.service import BaseError, Service
-from src.erp.base.store import Store
+from src.erp.base.store import SCHEMA_REVISION, Store
 from src.erp.identity_composition import identity_consumers
 from src.erp.modules import resolve_modules
 
@@ -47,7 +47,10 @@ def discovery(resource):
         },
         "list": {
             "controls": {
-                "search": {"placeholder": "Search by name", "fields": ["name"]},
+                "search": {
+                    "placeholder": "Search by name",
+                    "fields": ["name", "alternate_names"] if resource == "parties" else ["name"],
+                },
                 "filters": [{"key": "archived", "label": "Archived", "type": "boolean"}],
                 "ordering": [],
             },
@@ -129,7 +132,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
             return {
                 "status": "ready",
                 "module": "base",
-                "schema_revision": "0002",
+                "schema_revision": SCHEMA_REVISION,
                 "local": local,
                 "capabilities": sorted(current.capabilities),
                 "data_source_uid": source,
@@ -149,6 +152,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                         "can_write": current.permission(key) in current.capabilities,
                         "can_allocate": key == "number-sequences"
                         and "base.write" in current.capabilities,
+                        "can_merge": key == "parties" and "base.write" in current.capabilities,
                         "can_archive": key not in {"settings", "preferences"}
                         and current.permission(key) in current.capabilities,
                     }
@@ -222,8 +226,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
 
             def restore_record(uid: UUID, payload: VersionInput):
                 return reference_record(
-                    service().archive(resource, uid, payload.expected_version, restore=True),
-                    model=record_model,
+                    service().archive(resource, uid, payload.expected_version, restore=True), model=record_model
                 )
 
             for method, path, handler, code in [
@@ -256,6 +259,10 @@ def create_app(*, enabled=True, local=False, install_identity=True):
 
         for resource in RESOURCES:
             mount(resource)
+
+        @app.post(PREFIX + "/parties/{uid}/merge/")
+        def merge_party(uid: UUID, payload: PartyMergeInput):
+            return service().merge_party(uid, payload)
 
         @app.post(PREFIX + "/number-sequences/{uid}/allocate/")
         def allocate(uid: UUID, payload: AllocationInput):

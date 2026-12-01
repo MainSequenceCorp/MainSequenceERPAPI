@@ -7,6 +7,8 @@ from metatables.compiled_sql.v1 import compile_sqlalchemy_statement, compile_sql
 from src.erp.base.metatables import MODELS
 from src.erp.catalog_bindings import active_catalog_rows
 
+SCHEMA_REVISION = "0003"
+
 
 def require_local_runtime():
     state = get_runtime_status()
@@ -54,7 +56,7 @@ class Store:
         if (
             len(sources) != 1
             or providers != {"src.erp.base:erp-base"}
-            or revisions != {"0002"}
+            or revisions != {SCHEMA_REVISION}
             or None in providers
         ):
             raise RuntimeError("Base catalog contains inconsistent revisions or sources")
