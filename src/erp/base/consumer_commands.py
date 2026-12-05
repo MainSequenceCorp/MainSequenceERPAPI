@@ -7,11 +7,13 @@ from sqlalchemy import insert, or_, select, update
 
 from metatables.compiled_sql.v1 import GuardedStatement
 
+from .identity_contracts import email_keys
 from .metatables import Affiliation, AuditEvent, Party
+from .person_emails import without_emails
 from .service import BaseError
 
 
-def detach_party(service, uid, consumer):
+def detach_party(service, uid, consumer, *, transfer_emails=()):
     service.require("base.write")
     uid = UUID(str(uid))
     row = service.get("parties", uid)
@@ -19,20 +21,28 @@ def detach_party(service, uid, consumer):
     if consumer not in claims:
         raise BaseError(409, "missing_claim", "The profile is no longer attached")
     del claims[consumer]
+    fields = {"consumers": claims}
+    action = "update"
+    if row["kind"] == "person" and (keys := email_keys(transfer_emails) & email_keys(row["emails"])):
+        # The survivor's plan must move these claims before this transaction commits.
+        fields.update(without_emails(row, keys))
+        action = "email-reassign"
+    values = {
+        **fields,
+        "version": row["version"] + 1,
+        "updated_at": datetime.now(timezone.utc),
+        "updated_by_uid": service.actor_uid,
+    }
     return [
         GuardedStatement(
             update(Party)
             .where(Party.uid == uid, Party.version == row["version"])
-            .values(
-                consumers=claims,
-                version=row["version"] + 1,
-                updated_at=datetime.now(timezone.utc),
-                updated_by_uid=service.actor_uid,
-            ),
+            .values(**values),
             expect_rows=1,
             label="detach_consumer_version",
         ),
-        service.audit("parties", uid, "update", row["version"] + 1, ["consumers"]),
+        service.audit("parties", uid, action, values["version"], fields),
+        *service.consumer_steps("parties", row, {**row, **values}),
     ]
 
 

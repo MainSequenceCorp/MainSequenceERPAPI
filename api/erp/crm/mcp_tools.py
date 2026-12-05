@@ -56,7 +56,7 @@ from src.erp.crm.models.queries import FILTER_MODELS, QueryScope
 from src.erp.crm.models.record_filters import RecordFilters
 from src.erp.crm.platform.diagnostics import observe_tool, record_exception
 from src.erp.crm.platform.runtime import BootstrapPort
-from src.erp.crm.repositories.errors import ResourceConflict, ResourceNotFound
+from src.erp.crm.repositories.errors import ContactEmailConflict, ResourceConflict, ResourceNotFound
 from src.erp.crm.repositories.records import RECORDS, VersionedRecordStore
 from src.erp.crm.repositories.resources.store import GovernedResourceStore
 from src.erp.crm.services.operations import (
@@ -219,6 +219,8 @@ def _tool(
             )
         except ResourceNotFound:
             return tool_result("not_found", message="CRM record not found")
+        except ContactEmailConflict as exc:
+            return tool_result("conflict", message=str(exc))
         except ResourceConflict:
             return tool_result("conflict", message="CRM state changed; reread before retrying")
         except UserPreferencesError as exc:

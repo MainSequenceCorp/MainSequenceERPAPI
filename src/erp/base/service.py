@@ -9,12 +9,22 @@ from sqlalchemy import and_, func, insert, or_, select, update
 from mainsequence.client.exceptions import BadRequestError
 from metatables import MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import GuardedStatement
+from src.erp.base.identity_contracts import IdentityDetails, email_key, email_keys
 from src.erp.base.metatables import RESOURCES, Allocation, AuditEvent
 from src.erp.base.party_references import (
     MERGES,
     alternate_names,
     canonical_party_uid,
     matches_party,
+)
+from src.erp.base.person_emails import (
+    CLAIMS,
+    EMAIL_CONFLICT,
+    EMAIL_CONFLICT_MESSAGE,
+    claim_emails,
+    matches_email,
+    release_emails,
+    without_emails,
 )
 from src.erp.base.schemas import INPUTS
 from src.erp.collections import decode_json_rows, json_rows, read_page
@@ -164,6 +174,8 @@ class Service:
                     )
                     .exists()
                 )
+                if "@" in search:
+                    matches.append(matches_email(table.c.uid, {email_key(search)}))
             predicates.append(or_(*matches))
         page = read_page(
             self.store,
@@ -177,6 +189,20 @@ class Service:
         if resource == "parties":
             page["items"] = [self.party_read(row) for row in page["items"]]
         return reference_page(page, model=RESOURCES[resource])
+
+    def person_by_email(self, address):
+        self.require("base.read")
+        table = self.table("parties")
+        rows = self.store.read(
+            select(*self.party_projection(table)).where(
+                table.c.kind == "person",
+                table.c.archived_at.is_(None),
+                matches_email(table.c.uid, {email_key(address)}),
+            )
+        )
+        if not rows:
+            raise BaseError(404, "not_found", "No active person has this email address")
+        return reference_record(self.party_read(rows[0]), model=RESOURCES["parties"])
 
     def audit(self, resource, uid, action, version, fields):
         return insert(AuditEvent.__table__).values(
@@ -194,6 +220,8 @@ class Service:
         try:
             return self.store.write(steps)
         except MetaTableTransactionGuardError as exc:
+            if exc.label == EMAIL_CONFLICT:
+                raise BaseError(409, EMAIL_CONFLICT, EMAIL_CONFLICT_MESSAGE) from exc
             if exc.label == "merge_operating_company_conflict":
                 raise BaseError(
                     409,
@@ -314,11 +342,14 @@ class Service:
         claims=None,
         provenance=None,
         initial_archived_at=None,
+        email_transfer_from=None,
     ):
         """Public command plan for one atomic transaction with a consuming module.
 
         The caller must execute every returned statement in order, exactly once.
-        Claims and provenance are trusted extraction inputs, never HTTP payload fields.
+        Claims and provenance are trusted extraction inputs. A trusted merge may
+        transfer claims after removing the same addresses from its source record
+        in this transaction. HTTP payloads cannot set these parameters.
         """
         self.require(self.permission(resource))
         if resource in {"parties", "affiliations"} and uid is not None:
@@ -339,8 +370,6 @@ class Service:
         data = INPUTS[resource].model_validate(payload).model_dump(mode="python")
         if resource == "parties":
             data["emails"] = [str(email) for email in data["emails"]]
-            from .identity_contracts import IdentityDetails
-
             data["identity"] = IdentityDetails.model_validate(data["identity"]).model_dump(
                 mode="json"
             )
@@ -429,9 +458,18 @@ class Service:
         projections = self.consumer_steps(
             resource, old, {**(old or {}), **values, "uid": str(uid)}, skip_consumer
         )
+        email_steps = []
+        if resource == "parties" and data["kind"] == "person":
+            previous_emails = email_keys(old["emails"]) if old else set()
+            next_emails = email_keys(data["emails"])
+            if removed := previous_emails - next_emails:
+                email_steps.append(release_emails(uid, removed))
+            if added := next_emails - previous_emails:
+                email_steps.append(claim_emails(uid, added, transfer_from=email_transfer_from))
         return [
             *guards,
             write,
+            *email_steps,
             self.audit(resource, uid, "create" if creating else "update", version, data),
             *projections,
         ], uid
@@ -448,6 +486,78 @@ class Service:
                 )
             steps.extend(consumer(resource, old, new, self.actor_uid, claim))
         return steps
+
+    def plan_person_email_edit(self, row, expected_version, fields, action):
+        """Plan an email edit together with its audit and linked profiles."""
+        table = self.table("parties")
+        uid = UUID(row["uid"])
+        version = expected_version + 1
+        values = {
+            **fields,
+            "version": version,
+            "updated_at": datetime.now(timezone.utc),
+            "updated_by_uid": self.actor_uid,
+        }
+        return [
+            GuardedStatement(
+                update(table)
+                .where(table.c.uid == uid, table.c.version == expected_version)
+                .values(**values),
+                expect_rows=1,
+                label="person_email_version",
+            ),
+            self.audit("parties", uid, action, version, fields),
+            *self.consumer_steps("parties", row, {**row, **values}),
+        ]
+
+    def reassign_archived_email(self, source_uid, command):
+        self.require("base.configure")
+        source_uid = UUID(str(source_uid))
+        if source_uid == command.target_uid:
+            raise BaseError(422, "invalid_person", "Choose a different person")
+        source = self._get("parties", source_uid)
+        target = self._get("parties", command.target_uid)
+        if source["kind"] != "person" or target["kind"] != "person":
+            raise BaseError(422, "invalid_person", "Choose two Directory People")
+        if not source["archived_at"] or target["archived_at"]:
+            raise BaseError(409, "archive_state", "Choose an archived source and an active recipient")
+        if (
+            command.expected_version != source["version"]
+            or command.expected_target_version != target["version"]
+        ):
+            raise BaseError(409, "stale_version", "A person changed. Reload both records.")
+        key = email_key(command.email)
+        address = next((email for email in source["emails"] if email_key(email) == key), None)
+        if address is None:
+            raise BaseError(404, "not_found", "The archived person has no matching email address")
+        if len(target["emails"]) >= 20:
+            raise BaseError(422, "too_many_emails", "The recipient already has 20 email addresses")
+        identity = target["identity"]
+        label = source["identity"].get("email_labels", {}).get(address)
+        if label:
+            identity = {
+                **identity,
+                "email_labels": {**identity.get("email_labels", {}), address: label},
+            }
+        source_steps = self.plan_person_email_edit(
+            source, command.expected_version, without_emails(source, {key}), "email-reassign"
+        )
+        target_steps = self.plan_person_email_edit(
+            target,
+            command.expected_target_version,
+            {"emails": [*target["emails"], address], "identity": identity},
+            "email-reassign",
+        )
+        transfer = GuardedStatement(
+            update(CLAIMS)
+            .where(CLAIMS.c.email_key == key, CLAIMS.c.party_uid == source_uid)
+            .values(party_uid=command.target_uid),
+            expect_rows=1,
+            label=EMAIL_CONFLICT,
+        )
+        return self.record_result(
+            "parties", command.target_uid, [*source_steps, *target_steps, transfer]
+        )
 
     def merged_party(self, uid):
         return bool(self.store.read(select(MERGES.c.source_uid).where(MERGES.c.source_uid == uid)))
@@ -665,6 +775,17 @@ class Service:
                 .model_dump(mode="python")
             )
             steps.extend(self.reference_guards(resource, data, uid))
+            if resource == "parties" and record["kind"] == "person" and record["emails"]:
+                keys = email_keys(record["emails"])
+                steps.append(
+                    GuardedStatement(
+                        select(CLAIMS.c.email_key).where(
+                            CLAIMS.c.party_uid == uid, CLAIMS.c.email_key.in_(sorted(keys))
+                        ),
+                        expect_rows=len(keys),
+                        label=EMAIL_CONFLICT,
+                    )
+                )
         else:
             for model in RESOURCES.values():
                 dependent = model.__table__

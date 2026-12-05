@@ -110,3 +110,24 @@ SQLite database. The shared developer database was preserved.
   API documentation build passed.
 
 Production storage and hosted permissions still require deployment verification.
+
+## Person email ownership (5 December 2026)
+
+Verified Base migration `0004` in a disposable local MetaTables SQLite
+DataSource. A synthetic collision between an active and an archived Person
+blocked migration. The administrator's versioned cleanup removed only the
+selected email and its label. The upgrade then preserved both Person IDs, a
+linked affiliation, and the previous audit entries. The exact address lookup
+returned the reviewed owner, including a Unicode case variant.
+
+- The focused Base, Directory import, CRM adoption and documentation suite
+  passed 41 tests. One optional CRM connector fence test requiring its own pilot
+  fixture was skipped. Concurrent writes produced one successful owner and one
+  email conflict. Tests also covered rollback, restore and authorized reassignment.
+- Chrome verified full-email search, duplicate feedback, and saving the corrected
+  draft without reloading. The built relationship map and People guide link
+  passed on mobile and desktop. The frontend build and both documentation
+  checks passed.
+- The guarded claim and transfer statements compiled for PostgreSQL and SQLite.
+  Transaction execution was verified on SQLite. Hosted migration and
+  authorization remain unverified.

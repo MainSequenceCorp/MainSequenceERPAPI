@@ -18,6 +18,7 @@ from src.erp.base.metatables import RESOURCES, AuditEvent, Party
 from src.erp.base.schemas import AffiliationInput, PartyInput, PreferenceInput, RoundInput
 from src.erp.base.seed import seed
 from src.erp.base.service import BaseError, Service
+from src.erp.base.store import SCHEMA_REVISION
 from src.erp.modules import resolve_modules
 
 
@@ -29,7 +30,7 @@ def test_repeat_migrations_seed_and_provider_isolation(base_service):
     from src.erp.base.migrations import migration
 
     result = upgrade_application("src.erp.base.migrations:migration")
-    assert result["revision"] == "0003"
+    assert result["revision"] == SCHEMA_REVISION
     assert seed(base_service) == {"countries": 0, "languages": 0, "currencies": 0}
     assert all(
         table.name.startswith("erp_base__") for table in migration.target_metadata.tables.values()

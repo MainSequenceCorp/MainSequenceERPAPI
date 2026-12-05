@@ -10,6 +10,8 @@ After controlled activation with `CRM_BASE_ADOPTION=1`, Base owns shared identit
 CRM's existing routes and UUIDs remain stable. Identity writes and CRM projections
 commit atomically in the same MetaTables DataSource. Directory edits advance the
 CRM version, so an old CRM `expected_version` returns `409`.
+Contact writes and adopted imports return `409` with an email ownership message
+when another Directory Person already owns the address.
 
 `GET directory-adoption/` requires `crm.read` and returns `enabled` and
 `can_adopt`. `POST contacts/adopt/` and `POST companies/adopt/` require

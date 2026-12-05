@@ -7,7 +7,7 @@ from metatables.compiled_sql.v1 import compile_sqlalchemy_statement, compile_sql
 from src.erp.base.metatables import MODELS
 from src.erp.catalog_bindings import active_catalog_rows
 
-SCHEMA_REVISION = "0003"
+SCHEMA_REVISION = "0004"
 
 
 def require_local_runtime():
@@ -28,6 +28,9 @@ def require_local_runtime():
 
 
 class Store:
+    models = MODELS
+    revision = SCHEMA_REVISION
+
     def __init__(self, *, local_only=False, catalog=None):
         self.local_only = local_only
         self.catalog = catalog
@@ -35,7 +38,7 @@ class Store:
     @cached_property
     def data_source_uid(self):
         expected_source = require_local_runtime() if self.local_only else None
-        expected = {model.__metatable_identifier__: model.__tablename__ for model in MODELS}
+        expected = {model.__metatable_identifier__: model.__tablename__ for model in self.models}
         rows = active_catalog_rows(expected, catalog=self.catalog)
         if len(rows) != len(expected) or {row.identifier for row in rows} != set(expected):
             raise RuntimeError("Base migration bindings are incomplete")
@@ -56,7 +59,7 @@ class Store:
         if (
             len(sources) != 1
             or providers != {"src.erp.base:erp-base"}
-            or revisions != {SCHEMA_REVISION}
+            or revisions != {self.revision}
             or None in providers
         ):
             raise RuntimeError("Base catalog contains inconsistent revisions or sources")

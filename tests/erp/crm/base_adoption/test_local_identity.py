@@ -16,7 +16,7 @@ from src.erp.crm.base_adoption.reads import table
 from src.erp.crm.base_adoption.resources import Resources
 from src.erp.crm.base_adoption.store import Store
 from src.erp.crm.platform.catalog import CatalogRegistry, configured_registry
-from src.erp.crm.repositories.errors import ResourceConflict
+from src.erp.crm.repositories.errors import ContactEmailConflict, ResourceConflict
 
 
 @pytest.fixture
@@ -227,11 +227,35 @@ def test_crm_merge_preserves_shared_identity_and_moves_only_owned_relationships(
     )
     assert result["survivor"]["emails"] == loser["emails"]
     assert result["survivor"]["company_uid"] == company["uid"]
-    assert "crm" not in base.get("parties", loser["uid"])["consumers"]
+    retired = base.get("parties", loser["uid"])
+    assert "crm" not in retired["consumers"]
+    assert retired["emails"] == []
+    assert base.person_by_email(" MERGE@EXAMPLE.COM ")["uid"] == survivor["uid"]
     relationships = store.read(
         select(Affiliation.__table__).where(Affiliation.person_uid == UUID(survivor["uid"]))
     )
     assert len(relationships) == 1
+
+
+def test_crm_shared_email_conflict_rolls_back_contact_changes(context):
+    from uuid import uuid4
+
+    _, crm, base, actor, create = context
+    address = f"shared-{uuid4().hex}@example.org"
+    original = create("contacts", {
+        "first_name": "Shared email owner", "emails": [{"email": address, "type": "work"}]
+    })
+    contested = [{"email": address.upper(), "type": "home"}]
+    with pytest.raises(ContactEmailConflict, match="already belongs to another person"):
+        create("contacts", {"first_name": "Duplicate", "emails": contested})
+    different = create("contacts", {"first_name": "Unrelated contact"})
+    with pytest.raises(ContactEmailConflict):
+        crm.update("contacts", actor, different["uid"], different["version"], {
+            "first_name": "Discarded", "emails": contested,
+        })
+    assert crm.reads.detail("contacts", different["uid"]) == different
+    assert base.get("parties", different["uid"])["name"] == "Unrelated contact"
+    assert base.person_by_email(address.upper())["uid"] == original["uid"]
 
 
 def test_controlled_extraction_repeat_collision_and_source_fences(context):

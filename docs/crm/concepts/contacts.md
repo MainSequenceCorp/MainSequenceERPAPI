@@ -5,6 +5,11 @@ may have many current or historical [company affiliations](companies.md) and an 
 from the existing platform directory. Neither link grants authentication or
 creates a user.
 
+When CRM uses Business Directory for shared identity, each email address is
+owned by one Directory Person across the ERP Environment. A CRM merge moves the
+merged contact's email addresses from the retired profile's Directory Person to
+the surviving Person. Both Directory IDs and their histories remain available.
+
 Creation requires at least one nonblank first name, last name, or email.
 Email and phone methods are bounded arrays; duplicate normalized emails,
 phone numbers, and tag UUIDs are rejected. A contact can carry a status key,

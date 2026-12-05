@@ -95,8 +95,12 @@ class Merge(ContactMerge):
                 label="no_campaign_enrollment",
             )
         )
-        steps.extend(r.identity(actor, "contacts", proposed))
-        steps.extend(detach_party(base, loser_uid, "crm"))
+        steps.extend(
+            detach_party(
+                base, loser_uid, "crm", transfer_emails=[item["email"] for item in proposed["emails"]]
+            )
+        )
+        steps.extend(r.identity(actor, "contacts", proposed, email_transfer_from=loser_uid))
         c = table("contact")
         fields = typed_values(c, proposed)
         for key in (

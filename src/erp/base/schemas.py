@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
-from .identity_contracts import IdentityDetails, RelationshipDetails
+from .identity_contracts import IdentityDetails, RelationshipDetails, email_keys
 
 Name = Annotated[str, Field(min_length=1, max_length=200)]
 
@@ -49,7 +49,7 @@ class PartyInput(Input):
 
     @model_validator(mode="after")
     def identity_consistency(self):
-        if len({str(value).casefold() for value in self.emails}) != len(self.emails) or len(
+        if len(email_keys(self.emails)) != len(self.emails) or len(
             set(self.phones)
         ) != len(self.phones):
             raise ValueError("Contact methods must be unique")
@@ -146,6 +146,12 @@ class AllocationInput(VersionInput):
 
 
 class PartyMergeInput(VersionInput):
+    target_uid: UUID
+    expected_target_version: int = Field(ge=1, strict=True)
+
+
+class PersonEmailReassignmentInput(VersionInput):
+    email: EmailStr
     target_uid: UUID
     expected_target_version: int = Field(ge=1, strict=True)
 

@@ -11,6 +11,11 @@ links. Each provider owns only its own models, namespace and history. Historical
 revisions are unchanged. Base and CRM must use the same selected DataSource for
 atomic commands; a mismatch fails closed.
 
+Base revision `0004` enforces Person email ownership for adopted CRM writes.
+Existing shared identities with a collision need review before upgrade. Follow
+the preflight and cleanup procedure in `engineering/base/README.md` with adoption
+enabled so the chosen cleanup updates the linked Contact.
+
 ## Controlled local sequence
 
 Use the actual verified local source UUID, not an example or a hosted source.

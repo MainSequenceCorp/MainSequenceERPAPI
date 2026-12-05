@@ -5,16 +5,17 @@ from threading import Lock
 
 from metatables import MetaTable, MetaTableTransactionGuardError
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement, compile_sqlalchemy_statements
+from src.erp.base.person_emails import EMAIL_CONFLICT, EMAIL_CONFLICT_MESSAGE
 from src.erp.base.store import Store as BaseStore
-from src.erp.crm.repositories.errors import ResourceConflict
+from src.erp.crm.repositories.errors import ContactEmailConflict, ResourceConflict
 from src.erp.module_access import execute_write, guard_write
 
 
 class Store:
-    def __init__(self, registry, *, require_active=False):
+    def __init__(self, registry, *, require_active=False, base=None):
         self.require_active, self._active_checked = require_active, False
         self.registry = registry
-        self.base = BaseStore()
+        self.base = base if base is not None else BaseStore()
         self._activation_lock = Lock()
 
     @property
@@ -122,6 +123,8 @@ class Store:
                 )
             )["rows"]
         except MetaTableTransactionGuardError as error:
+            if error.label == EMAIL_CONFLICT:
+                raise ContactEmailConflict(EMAIL_CONFLICT_MESSAGE) from error
             raise ResourceConflict(
                 "Identity, profile or relationship changed; reload and review"
             ) from error

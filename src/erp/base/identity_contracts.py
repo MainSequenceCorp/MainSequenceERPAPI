@@ -62,6 +62,14 @@ class IdentityDetails(BaseModel):
     logo_ref: AssetReference | None = None
 
 
+def email_key(address):
+    return str(address).strip().casefold()
+
+
+def email_keys(addresses):
+    return {email_key(address) for address in addresses}
+
+
 def period_bounds(value):
     parts = value.split("-")
     if (

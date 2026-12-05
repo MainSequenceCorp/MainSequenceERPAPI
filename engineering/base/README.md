@@ -126,6 +126,60 @@ request using a merged UID returns the current survivor and adds
 `resolved_from_uid` with the requested UID. References can keep their stored
 UUID. The merge leaves historical document snapshots and source evidence intact.
 
+## Person email ownership
+
+Base revision `0004` reserves each full address for one Person in the ERP
+Environment, including across operating companies. It trims surrounding
+whitespace and uses Unicode case folding. A Person can keep several different
+addresses. Business entity inboxes do not participate. Conflicting create, edit
+and import commands return HTTP 409 with `person_email_conflict` on Base and
+Directory connector routes. Aborted claims leave the Person and audit unchanged.
+
+`GET /api/base/v1/people/by-email/?email=<address>` requires `base.read` and
+returns the active Person's standard Directory record or HTTP 404. Pass the
+complete address as a URL-encoded query parameter. Archive reserves the
+address, and restore keeps every address still owned by that Person.
+
+A Directory administrator with `base.configure` can transfer an address
+using `POST /api/base/v1/parties/{archived_uid}/email-reassignment/` with
+`email`, `target_uid`, `expected_version` (source) and
+`expected_target_version`. The source must be archived and the target active.
+The response is the updated target. Both versions and audit histories advance
+in the same transaction, and both Person IDs and their references are preserved.
+
+### Prepare an existing Environment
+
+While Base revision `0003` is active, pause Directory writes including
+connector and adopted CRM writes. Run the preflight as a Directory administrator
+with governed access to the selected DataSource. Use `--local` for verified
+local SQLite or replace it with `--environment-uid "$ERP_ENVIRONMENT_UID"` for
+the approved hosted Environment.
+
+```bash
+.venv/bin/python -m scripts.erp.base.person_emails \
+  --local --source-uid "$ERP_DATA_SOURCE_UID" report
+```
+
+The report contains personal data. Each collision lists its normalized address,
+the affected Person IDs, their current versions and archive states. For each
+collision, verify the intended owner and use the explicit cleanup command.
+
+```bash
+.venv/bin/python -m scripts.erp.base.person_emails \
+  --local --source-uid "$ERP_DATA_SOURCE_UID" remove-duplicate \
+  --email "$ADDRESS" --keep-uid "$KEEP_PERSON_UID" --keep-version "$KEEP_VERSION" \
+  --remove-uid "$REMOVE_PERSON_UID" --remove-version "$REMOVE_VERSION"
+```
+
+The cleanup removes only the reviewed address and its label from the selected
+Person, checks that the keeper still has it, and records the change in Base
+audit history. If a reviewed record has changed, obtain a fresh report. When
+CRM has been adopted, run the command with `CRM_BASE_ADOPTION=1` so linked
+contact projections are updated in the same transaction. Resume writes after
+the report is empty, the normal migration has completed and the new ERP API
+is ready. The migration stops on unreviewed collisions and preserves all Person
+records.
+
 ## Verification and release discipline
 
 ```bash

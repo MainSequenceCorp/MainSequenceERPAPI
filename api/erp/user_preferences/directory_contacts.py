@@ -7,8 +7,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
 
 from api.erp.base.identity import capabilities_for_person
-from metatables.compiled_sql.v1 import GuardedStatement
 from metatables import get_runtime_context
+from metatables.compiled_sql.v1 import GuardedStatement
+from src.erp.base.identity_contracts import email_keys
+from src.erp.base.person_emails import EMAIL_CONFLICT, EMAIL_CONFLICT_MESSAGE, matches_email
 from src.erp.base.schemas import PartyInput
 from src.erp.base.service import BaseError, Service
 from src.erp.base.store import Store
@@ -33,14 +35,17 @@ def contact_matches(directory, person):
     table = directory.table("parties")
     conditions = [func.lower(func.trim(table.c.name)) == person.name.strip().lower()]
     sqlite = get_runtime_context().dialect == "sqlite"
-    # Directory limits each contact method array to twenty entries. Indexed JSON
-    # reads work on both governed SQL dialects without a SQLite virtual table.
-    for column, values in ((table.c.emails, person.emails), (table.c.phones, person.phones)):
-        if values:
-            terms = {str(item).strip().lower() for item in values}
-            for i in range(20):
-                value = func.json_extract(column, f"$[{i}]") if sqlite else column[i].as_string()
-                conditions.append(func.lower(func.trim(value)).in_(sorted(terms)))
+    if person.emails:
+        conditions.append(matches_email(table.c.uid, email_keys(person.emails)))
+    # Indexed JSON reads avoid a SQLite virtual table for the bounded phone list.
+    if person.phones:
+        terms = sorted({item.strip().lower() for item in person.phones})
+        for i in range(20):
+            value = (
+                func.json_extract(table.c.phones, f"$[{i}]")
+                if sqlite else table.c.phones[i].as_string()
+            )
+            conditions.append(func.lower(func.trim(value)).in_(terms))
     return (
         select(
             table.c.uid,
@@ -132,9 +137,9 @@ def add_person(command, binding, person, scope, policy_version, *, local):
             local=local,
             policy_version=policy_version,
         )
+        table = directory.table("parties")
         # A match appearing or changing between the lookup and insert requires a new decision.
         if matches:
-            table = directory.table("parties")
             seen = [UUID(str(m["uid"])) for m in matches]
             guards.append(
                 GuardedStatement(
@@ -162,6 +167,13 @@ def add_person(command, binding, person, scope, policy_version, *, local):
                 raise
             saved = existing(uid)
             if not saved:
+                if exc.code == EMAIL_CONFLICT:
+                    raise
+                keys = email_keys(command.person.emails)
+                if keys and directory.store.read(
+                    select(table.c.uid).where(matches_email(table.c.uid, keys)).limit(1)
+                ):
+                    raise BaseError(409, EMAIL_CONFLICT, EMAIL_CONFLICT_MESSAGE) from exc
                 raise BaseError(
                     409, "matches_changed", "The matching people changed. Check again."
                 ) from exc

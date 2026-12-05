@@ -175,6 +175,28 @@ class Party(Record, PlatformManagedMetaTable, Base):
         return display_label(self.name, city)
 
 
+class PersonEmail(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_base__person_email"
+    __metatable_namespace__ = "erp-base"
+    __metatable_identifier__ = "erp_base.person_email"
+    __metatable_description__ = "Owns each normalized Business Directory Person email address once in the ERP Environment, including addresses on archived People."
+    __metatable_labels__ = ["erp", "contacts", "identity-resolution"]
+    __table_args__ = (Index("ix_base_person_email_party", "party_uid"),)
+
+    email_key: Mapped[str] = field(
+        "Normalized email address",
+        "Complete email address after trimming surrounding whitespace and case folding.",
+        String(1024),
+        primary_key=True,
+    )
+    party_uid: Mapped[UUID] = field(
+        "Person",
+        "Directory record that owns this address, whether active or archived.",
+        Uuid(),
+        ForeignKey("erp_base__party.uid", ondelete="CASCADE"),
+    )
+
+
 class PartyMerge(PlatformManagedMetaTable, Base):
     __tablename__ = "erp_base__party_merge"
     __metatable_namespace__ = "erp-base"
@@ -459,7 +481,7 @@ RESOURCES = {
     "settings": Settings,
     "preferences": Preference,
 }
-MODELS = [*RESOURCES.values(), Allocation, AuditEvent, PartyMerge]
+MODELS = [*RESOURCES.values(), Allocation, AuditEvent, PartyMerge, PersonEmail]
 for _model in RESOURCES.values():
     _model.__table__.append_constraint(
         CheckConstraint("version > 0", name=f"ck_{_model.__tablename__}_version")

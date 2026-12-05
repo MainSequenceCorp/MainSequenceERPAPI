@@ -17,7 +17,7 @@ def service(store, actor_uid):
     return Service(store, actor_uid, CAPABILITIES, consumers={"crm": consumer(store)})
 
 
-def identity_plan(store, actor_uid, resource, row, *, extracting=False):
+def identity_plan(store, actor_uid, resource, row, *, extracting=False, email_transfer_from=None):
     uid = UUID(str(row["uid"]))
     is_party = resource in ("contacts", "companies")
     base_resource = "parties" if is_party else "affiliations"
@@ -67,5 +67,6 @@ def identity_plan(store, actor_uid, resource, row, *, extracting=False):
         claims=claims,
         provenance=provenance(row) if extracting else None,
         initial_archived_at=row.get("archived_at") if extracting and not is_party else None,
+        email_transfer_from=email_transfer_from,
     )
     return steps

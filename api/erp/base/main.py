@@ -6,13 +6,20 @@ from uuid import UUID
 
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import Field, create_model
+from pydantic import EmailStr, Field, create_model
 from sqlalchemy import select
 
 from api.erp.collections import PageIndex, PageSize, SearchText, reference_record
 from mainsequence.server.fastapi import install_request_identity
 from src.erp.base.metatables import RESOURCES, AuditEvent
-from src.erp.base.schemas import INPUTS, AllocationInput, PartyMergeInput, RoundInput, VersionInput
+from src.erp.base.schemas import (
+    INPUTS,
+    AllocationInput,
+    PartyMergeInput,
+    PersonEmailReassignmentInput,
+    RoundInput,
+    VersionInput,
+)
 from src.erp.base.service import BaseError, Service
 from src.erp.base.store import SCHEMA_REVISION, Store
 from src.erp.identity_composition import identity_consumers
@@ -49,7 +56,7 @@ def discovery(resource):
             "controls": {
                 "search": {
                     "placeholder": "Search by name",
-                    "fields": ["name", "alternate_names"] if resource == "parties" else ["name"],
+                    "fields": ["name", "alternate_names", "emails"] if resource == "parties" else ["name"],
                 },
                 "filters": [{"key": "archived", "label": "Archived", "type": "boolean"}],
                 "ordering": [],
@@ -259,6 +266,14 @@ def create_app(*, enabled=True, local=False, install_identity=True):
 
         for resource in RESOURCES:
             mount(resource)
+
+        @app.get(PREFIX + "/people/by-email/")
+        def find_person(email: EmailStr):
+            return service().person_by_email(email)
+
+        @app.post(PREFIX + "/parties/{uid}/email-reassignment/")
+        def reassign_person_email(uid: UUID, payload: PersonEmailReassignmentInput):
+            return service().reassign_archived_email(uid, payload)
 
         @app.post(PREFIX + "/parties/{uid}/merge/")
         def merge_party(uid: UUID, payload: PartyMergeInput):

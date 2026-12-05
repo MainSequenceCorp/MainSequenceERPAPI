@@ -22,8 +22,6 @@ def _crm_projector(store):
     from src.erp.crm.base_adoption.store import Store
     from src.erp.crm.platform.catalog import configured_registry
 
-    if str(Store(configured_registry(), require_active=True).data_source_uid) != str(
-        store.data_source_uid
-    ):
-        raise RuntimeError("CRM and Base require the same governed DataSource")
+    # Resolve and validate CRM's activation on this Base catalog binding.
+    Store(configured_registry(), require_active=True, base=store).data_source_uid
     return consumer(store)

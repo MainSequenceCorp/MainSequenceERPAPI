@@ -87,8 +87,8 @@ class Resources:
     def __init__(self, store):
         self.store, self.reads = store, Reads(store)
 
-    def identity(self, actor, resource, row, *, new=False):
-        steps = identity_plan(self.store, actor, resource, row)
+    def identity(self, actor, resource, row, *, new=False, email_transfer_from=None):
+        steps = identity_plan(self.store, actor, resource, row, email_transfer_from=email_transfer_from)
         if new:
             steps.append(link_statement(actor, resource, row))
         return steps

@@ -7,3 +7,7 @@ class ResourceNotFound(RuntimeError):
 
 class ResourceConflict(RuntimeError):
     pass
+
+
+class ContactEmailConflict(ResourceConflict):
+    pass
