@@ -10,6 +10,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     MetaData,
     String,
@@ -125,9 +126,14 @@ class Invoice(Document, Owned, PlatformManagedMetaTable, Base):
     __table_args__ = (
         *document_checks("finance_invoice"),
         UniqueConstraint("source_purchase_order_uid", name="uq_finance_invoice_purchase_order"),
+        CheckConstraint(
+            "kind = 'vendor' OR due_date IS NOT NULL", name="ck_finance_invoice_customer_due_date"
+        ),
     )
-    due_date: Mapped[date] = field(
-        "Due date", "Agreed payment due date, no earlier than document date.", Date()
+    due_date: Mapped[date | None] = field(
+        "Due date",
+        "Agreed payment due date, no earlier than the document date. Null means a vendor bill has no recorded due date.",
+        Date(),
     )
     net_total: Mapped[str] = field(
         "Net amount", "Sum of currency-rounded line net amounts.", String(64)
@@ -157,13 +163,143 @@ class Invoice(Document, Owned, PlatformManagedMetaTable, Base):
     )
 
 
+class EmployeeExpense(Owned, PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_finance__employee_expense"
+    __metatable_identifier__ = "erp_finance.employee_expense"
+    __metatable_description__ = "Employee expense supported by an original supplier invoice, retaining printed buyer and optional verified Directory and People links."
+    __metatable_labels__ = ["erp", "finance", "employee-expenses"]
+    __table_args__ = (
+        CheckConstraint("state IN ('draft','reimbursable','partial','settled')", name="ck_finance_expense_state"),
+        CheckConstraint("version > 0", name="ck_finance_expense_version"),
+        CheckConstraint(
+            "employee_uid IS NULL OR person_uid IS NOT NULL", name="ck_finance_expense_employee"
+        ),
+        UniqueConstraint(
+            "operating_company_uid", "document_key", name="uq_finance_expense_document"
+        ),
+    )
+    operating_company_uid: Mapped[UUID] = field(
+        "Operating company", "Base operating company authorized for the import.", Uuid()
+    )
+    company_name: Mapped[str] = field("Company", "Captured company name.", String(200))
+    supplier_name: Mapped[str | None] = field(
+        "Supplier", "Supplier name printed on the invoice when available.", String(511)
+    )
+    supplier_uid: Mapped[UUID | None] = field(
+        "Supplier UID", "Optional corroborated Base organization identity.", Uuid()
+    )
+    supplier_reference: Mapped[str | None] = field(
+        "Invoice reference", "Supplier's printed invoice reference.", String(255)
+    )
+    printed_buyer: Mapped[str | None] = field(
+        "Printed buyer", "Buyer as printed on the original invoice.", String(511)
+    )
+    person_uid: Mapped[UUID | None] = field(
+        "Person", "Corroborated Base Person or null while the link is pending.", Uuid()
+    )
+    employee_uid: Mapped[UUID | None] = field(
+        "Employee", "Corroborated People employment in the expense company.", Uuid()
+    )
+    person_name: Mapped[str | None] = field(
+        "Person name", "Captured display name of the linked Person.", String(511)
+    )
+    document_date: Mapped[date | None] = field(
+        "Invoice date", "Original invoice date when available.", Date()
+    )
+    currency_code: Mapped[str | None] = field(
+        "Currency", "Original invoice currency when available.", String(3)
+    )
+    total: Mapped[str | None] = field(
+        "Total", "Exact printed gross amount when available.", String(64)
+    )
+    state: Mapped[str] = field("Status", "Capture, reimbursement or settlement status.", String(16))
+    settlement: Mapped[dict | None] = field(
+        "Settlement", "Payer decision, open amount and immutable action receipts.", JSON(none_as_null=True)
+    )
+    version: Mapped[int] = field("Version", "Positive Finance record version.", BigInteger())
+    original_document: Mapped[dict] = field(
+        "Original invoice", "Private Artifact binding and descriptor for the original.", JSON()
+    )
+    document_key: Mapped[str] = field(
+        "Document key", "Digest of original bytes and normalized supplier evidence.", String(64)
+    )
+    created_by_uid: Mapped[UUID] = field("Created by", "Authorized import actor.", Uuid())
+    created_at: Mapped[datetime] = field(
+        "Created at", "UTC time the draft was confirmed.", DateTime(timezone=True)
+    )
+
+
+class EmployeeExpenseSource(Owned, PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_finance__employee_expense_source"
+    __metatable_identifier__ = "erp_finance.employee_expense_source"
+    __metatable_description__ = "Receipt for one authorized email import event and its draft expense, including repeated deliveries linked to an existing draft."
+    __metatable_labels__ = ["erp", "finance", "employee-expenses", "audit"]
+    expense_uid: Mapped[UUID] = field(
+        "Employee expense",
+        "Finance record produced by the import.",
+        Uuid(),
+        ForeignKey("erp_finance__employee_expense.uid", ondelete="RESTRICT"),
+        index=True,
+    )
+    actor_uid: Mapped[UUID] = field("Actor", "Verified importing mailbox owner.", Uuid())
+    source_key: Mapped[str] = field(
+        "Source key", "Digest binding the event to normalized invoice evidence.", String(64)
+    )
+
+
+class InvoiceDocumentChange(Owned, PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_finance__invoice_document_change"
+    __metatable_identifier__ = "erp_finance.invoice_document_change"
+    __metatable_description__ = "One retained supporting-document change on a Finance invoice or supplier bill. Tracks the affected file, actor and prior versions through addition, replacement or removal."
+    __metatable_labels__ = ["erp", "finance", "invoice-documents", "audit"]
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('add', 'replace', 'remove')", name="ck_finance_invoice_document_action"
+        ),
+        UniqueConstraint(
+            "invoice_uid", "invoice_version", name="uq_finance_invoice_document_version"
+        ),
+        Index(
+            "ix_finance_invoice_document_history", "invoice_uid", "document_uid", "invoice_version"
+        ),
+    )
+    invoice_uid: Mapped[UUID] = field(
+        "Invoice",
+        "Invoice or supplier bill that owns this supporting document.",
+        Uuid(),
+        ForeignKey("erp_finance__invoice.uid", ondelete="RESTRICT"),
+    )
+    document_uid: Mapped[UUID] = field(
+        "Document", "Stable supporting-document identity across all revisions.", Uuid()
+    )
+    invoice_version: Mapped[int] = field(
+        "Invoice version", "Invoice version after this document action committed.", BigInteger()
+    )
+    action: Mapped[str] = field(
+        "Action", "Addition, replacement or removal from the active document list.", String(7)
+    )
+    descriptor: Mapped[dict | None] = field(
+        "Artifact reference",
+        "Filename, type, checksum and retained Artifact identity for this revision.",
+        JSON(none_as_null=True),
+    )
+    actor_uid: Mapped[UUID] = field("Actor", "Verified Finance user who made the change.", Uuid())
+    occurred_at: Mapped[datetime] = field(
+        "Changed at", "UTC instant when the change was recorded.", DateTime(timezone=True)
+    )
+
+
 class InvoiceLine(Owned, PlatformManagedMetaTable, Base):
     __tablename__ = "erp_finance__invoice_line"
     __metatable_identifier__ = "erp_finance.invoice_line"
-    __metatable_description__ = "One ordered invoice/bill line with description, positive quantity, explicit price, discount, tax percentage and exact rounded amounts."
+    __metatable_description__ = "One ordered invoice/bill line with description, priced terms or an observed amount after discount, tax percentage and rounded amounts."
     __table_args__ = (
         UniqueConstraint("invoice_uid", "position", name="uq_finance_invoice_line_position"),
         CheckConstraint("position >= 1", name="ck_finance_invoice_line_position"),
+        CheckConstraint(
+            "(line_amount IS NULL AND amount_basis IS NULL AND quantity IS NOT NULL AND unit_price IS NOT NULL) OR (line_amount IS NOT NULL AND amount_basis IS NOT NULL AND amount_basis IN ('net', 'gross') AND unit_price IS NULL)",
+            name="ck_finance_invoice_line_basis",
+        ),
     )
     invoice_uid: Mapped[UUID] = field(
         "Invoice",
@@ -176,8 +312,14 @@ class InvoiceLine(Owned, PlatformManagedMetaTable, Base):
     description: Mapped[str] = field(
         "Description", "Financial description of goods or services.", String(4000)
     )
-    quantity: Mapped[str] = field("Quantity", "Positive exact decimal quantity.", String(32))
-    unit_price: Mapped[str] = field(
+    quantity: Mapped[str | None] = field("Quantity", "Observed positive quantity if known.", String(32))
+    line_amount: Mapped[str | None] = field(
+        "Printed amount", "Observed amount after any discount, in invoice currency.", String(32)
+    )
+    amount_basis: Mapped[str | None] = field(
+        "Amount basis", "Net before tax or gross including tax.", String(5)
+    )
+    unit_price: Mapped[str | None] = field(
         "Unit price", "Nonnegative explicit price before discount and tax.", String(32)
     )
     discount: Mapped[str] = field(
@@ -189,10 +331,10 @@ class InvoiceLine(Owned, PlatformManagedMetaTable, Base):
         String(32),
     )
     net_total: Mapped[str] = field(
-        "Net amount", "Rounded quantity times discounted price.", String(64)
+        "Net amount", "Line value excluding tax after any discount.", String(64)
     )
     tax_total: Mapped[str] = field(
-        "Tax amount", "Rounded tax percentage of rounded net amount.", String(64)
+        "Tax amount", "Tax added to net or included in a printed gross amount.", String(64)
     )
     total: Mapped[str] = field("Gross amount", "Exact sum of rounded net and tax.", String(64))
     source: Mapped[dict] = field(
@@ -429,8 +571,41 @@ BANK_MODELS = (
 )
 
 
+class FinanceDecision(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_finance__decision"
+    __metatable_namespace__ = "erp-finance"
+    __metatable_identifier__ = "erp_finance.decision"
+    __metatable_description__ = "Immutable finance decisions with verified scope, provenance, actor and operation identity."
+    __metatable_labels__ = ["erp", "finance", "audit"]
+    __table_args__ = (
+        UniqueConstraint("environment_uid", "kind", "subject_uid", "version", name="uq_finance_decision_version"),
+        CheckConstraint("version > 0", name="ck_finance_decision_version"),
+    )
+    uid: Mapped[UUID] = field("Immutable operation UID", "Immutable operation UID for this decision.", Uuid(), primary_key=True)
+    environment_uid: Mapped[UUID] = field("Verified environment", "Verified environment for this decision.", Uuid())
+    subject_uid: Mapped[UUID] = field("Identity of the versioned subject", "Identity of the versioned subject for this decision.", Uuid())
+    kind: Mapped[str] = field("Kind of event", "Kind of event for this decision.", String(32))
+    version: Mapped[int] = field("Monotonic version per subject", "Monotonic version per subject for this decision.", BigInteger())
+    actor_uid: Mapped[UUID] = field("Authenticated actor", "Authenticated actor for this decision.", Uuid())
+    request_digest: Mapped[str] = field("Digest of the authorized operation", "Digest of the authorized operation for this decision.", String(64))
+    decision: Mapped[dict] = field("Decision and evidence references", "Decision and evidence references for this decision.", JSON())
+    occurred_at: Mapped[datetime] = field("UTC approval time", "UTC approval time for this decision.", DateTime(timezone=True))
+
+
 RESOURCES = {"invoices": Invoice, "payments": Payment}
-MODELS = (Invoice, InvoiceLine, Payment, Allocation, Posting, AuditEvent, *BANK_MODELS)
+MODELS = (
+    FinanceDecision,
+    Invoice,
+    InvoiceLine,
+    EmployeeExpense,
+    EmployeeExpenseSource,
+    Payment,
+    Allocation,
+    Posting,
+    AuditEvent,
+    InvoiceDocumentChange,
+    *BANK_MODELS,
+)
 
 
 def metatable_provider_models():

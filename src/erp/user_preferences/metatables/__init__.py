@@ -294,6 +294,9 @@ class ConnectorDeployment(Owned, ScopeFields, PlatformManagedMetaTable, Base):
     api_workload_uid: Mapped[UUID | None] = field(
         "API workload", "Verified workload identity of the connector API release.", Uuid()
     )
+    api_revision_uid: Mapped[UUID | None] = field(
+        "API revision", "Active revision verified when the connector API was registered.", Uuid()
+    )
     api_generation: Mapped[int | None] = field(
         "API generation", "Authority generation of the registered connector API.", BigInteger()
     )

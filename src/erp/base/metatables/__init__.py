@@ -6,6 +6,7 @@ from uuid import UUID
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -468,6 +469,123 @@ class AuditEvent(PlatformManagedMetaTable, Base):
     )
 
 
+class WorkspaceDirectoryEnrollment(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_base__workspace_directory_enrollment"
+    __metatable_namespace__ = "erp-base"
+    __metatable_identifier__ = "erp_base.workspace_directory_enrollment"
+    __metatable_description__ = (
+        "One enrollment per Workspace customer and ERP connector installation. "
+        "Records who approved the roster import, its scope and its optional operating company."
+    )
+    __metatable_labels__ = ["erp", "people", "google-workspace"]
+    __table_args__ = (
+        UniqueConstraint(
+            "environment_uid", "installation_uid", "customer_id", name="uq_base_workspace_enrollment"
+        ),
+        CheckConstraint("version > 0", name="ck_base_workspace_enrollment_version"),
+    )
+
+    uid: Mapped[UUID] = field("Enrollment UID", "Stable Workspace roster enrollment UUID.", Uuid(), primary_key=True)
+    environment_uid: Mapped[UUID] = field("Environment", "ERP Environment with authority over this roster import.", Uuid())
+    installation_uid: Mapped[UUID] = field("Connector installation", "Registered Google Workspace connector installation UUID.", Uuid())
+    customer_id: Mapped[str] = field("Workspace customer", "Google customer ID returned by the managed directory.", String(128))
+    actor_uid: Mapped[UUID] = field("Administrator", "Verified ERP administrator who approved the enrollment.", Uuid())
+    binding_generation: Mapped[int] = field("Binding generation", "Approved generation of the ERP workflow binding.", BigInteger())
+    enrollment_revision: Mapped[UUID] = field("Enrollment revision", "UUID identifying the approved enrollment configuration.", Uuid())
+    version: Mapped[int] = field("Version", "Positive enrollment edit version.", BigInteger())
+    enabled: Mapped[bool] = field("Enabled", "Whether the enrollment currently admits roster observations.", Boolean())
+    operating_company_uid: Mapped[UUID | None] = field(
+        "Operating company",
+        "Selected ERP operating company, or null when the enrollment has no company context.",
+        Uuid(),
+        ForeignKey("erp_base__operatingcompany.uid", ondelete="RESTRICT"),
+    )
+    org_unit_path: Mapped[str | None] = field(
+        "Organizational unit", "Approved Google organizational unit path, or null for the full roster.", String(1024)
+    )
+
+
+class WorkspaceDirectoryUser(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_base__workspace_directory_user"
+    __metatable_namespace__ = "erp-base"
+    __metatable_identifier__ = "erp_base.workspace_directory_user"
+    __metatable_description__ = (
+        "One source link per managed Google Workspace user and ERP Environment. "
+        "Records the Person resolved from the user's latest primary work email and the account's activity state."
+    )
+    __metatable_labels__ = ["erp", "people", "google-workspace"]
+    __table_args__ = (
+        UniqueConstraint(
+            "environment_uid", "customer_id", "user_id", name="uq_base_workspace_directory_user"
+        ),
+        CheckConstraint("observation_revision > 0", name="ck_base_workspace_observation_revision"),
+        CheckConstraint("source_state IN ('active', 'inactive')", name="ck_base_workspace_user_state"),
+        CheckConstraint("source_state <> 'active' OR person_uid IS NOT NULL", name="ck_base_workspace_active_person"),
+    )
+
+    uid: Mapped[UUID] = field("Source link UID", "Stable UUID of the Workspace user's Directory source link.", Uuid(), primary_key=True)
+    environment_uid: Mapped[UUID] = field("Environment", "ERP Environment that owns the source link.", Uuid())
+    customer_id: Mapped[str] = field("Workspace customer", "Google customer ID for the managed directory.", String(128))
+    user_id: Mapped[str] = field("Workspace user", "Google user ID within the managed directory customer.", String(128))
+    person_uid: Mapped[UUID | None] = field(
+        "Person", "Person resolved by work email, or null for an inactive source without a prior match.",
+        Uuid(), ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
+    )
+    source_state: Mapped[str] = field("Source state", "Current Workspace account state, active or inactive.", String(8))
+    org_unit_path: Mapped[str | None] = field(
+        "Organizational unit",
+        "Workspace unit path when a roster filter requires it, or null without a recorded scoped observation.",
+        String(1024),
+    )
+    observation_revision: Mapped[int] = field(
+        "Observation revision", "Monotonic order of the latest accepted Workspace user observation.", BigInteger()
+    )
+
+
+class WorkspaceDirectoryOperation(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_base__workspace_directory_operation"
+    __metatable_namespace__ = "erp-base"
+    __metatable_identifier__ = "erp_base.workspace_directory_operation"
+    __metatable_description__ = (
+        "One result per processed Workspace user import operation. "
+        "Preserves the original Person and action result when an authorized connector retries the request."
+    )
+    __metatable_labels__ = ["erp", "audit", "google-workspace"]
+
+    uid: Mapped[UUID] = field("Operation UID", "Connector UUID identifying a retryable roster observation.", Uuid(), primary_key=True)
+    enrollment_uid: Mapped[UUID] = field(
+        "Enrollment", "Roster enrollment authorizing the operation.", Uuid(),
+        ForeignKey("erp_base__workspace_directory_enrollment.uid", ondelete="RESTRICT"),
+    )
+    source_link_uid: Mapped[UUID] = field(
+        "Source link", "Workspace user association addressed by the operation.", Uuid(),
+        ForeignKey("erp_base__workspace_directory_user.uid", ondelete="RESTRICT"),
+    )
+    request_digest: Mapped[str] = field("Request digest", "SHA-256 digest binding the receipt to the exact authorized input.", String(64))
+    result: Mapped[dict] = field("Result", "Original outcome, Person UUID when present, and source state returned for this operation.", JSON())
+
+
+class SupplierResolution(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_base__supplier_resolution"
+    __metatable_namespace__ = "erp-base"
+    __metatable_identifier__ = "erp_base.supplier_resolution"
+    __metatable_description__ = "Immutable base decisions with verified scope, provenance, actor and operation identity."
+    __metatable_labels__ = ["erp", "base", "audit"]
+    __table_args__ = (
+        UniqueConstraint("environment_uid", "kind", "subject_uid", "version", name="uq_base_decision_version"),
+        CheckConstraint("version > 0", name="ck_base_decision_version"),
+    )
+    uid: Mapped[UUID] = field("Immutable operation UID", "Immutable operation UID for this decision.", Uuid(), primary_key=True)
+    environment_uid: Mapped[UUID] = field("Verified environment", "Verified environment for this decision.", Uuid())
+    subject_uid: Mapped[UUID] = field("Identity of the versioned subject", "Identity of the versioned subject for this decision.", Uuid())
+    kind: Mapped[str] = field("Kind of event", "Kind of event for this decision.", String(32))
+    version: Mapped[int] = field("Monotonic version per subject", "Monotonic version per subject for this decision.", BigInteger())
+    actor_uid: Mapped[UUID] = field("Authenticated actor", "Authenticated actor for this decision.", Uuid())
+    request_digest: Mapped[str] = field("Digest of the authorized operation", "Digest of the authorized operation for this decision.", String(64))
+    decision: Mapped[dict] = field("Decision and evidence references", "Decision and evidence references for this decision.", JSON())
+    occurred_at: Mapped[datetime] = field("UTC approval time", "UTC approval time for this decision.", DateTime(timezone=True))
+
+
 RESOURCES = {
     "countries": Country,
     "subdivisions": Subdivision,
@@ -481,7 +599,11 @@ RESOURCES = {
     "settings": Settings,
     "preferences": Preference,
 }
-MODELS = [*RESOURCES.values(), Allocation, AuditEvent, PartyMerge, PersonEmail]
+MODELS = [
+    SupplierResolution,
+    *RESOURCES.values(), Allocation, AuditEvent, PartyMerge, PersonEmail,
+    WorkspaceDirectoryEnrollment, WorkspaceDirectoryUser, WorkspaceDirectoryOperation,
+]
 for _model in RESOURCES.values():
     _model.__table__.append_constraint(
         CheckConstraint("version > 0", name=f"ck_{_model.__tablename__}_version")

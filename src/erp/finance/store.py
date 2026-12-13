@@ -8,7 +8,7 @@ from src.erp.catalog_bindings import active_catalog_rows
 from src.erp.finance.metatables import MODELS
 from src.erp.module_access import execute_write, guard_write
 
-SCHEMA_REVISION = "0006"
+SCHEMA_REVISION = "0012"
 
 
 def require_local_runtime():
