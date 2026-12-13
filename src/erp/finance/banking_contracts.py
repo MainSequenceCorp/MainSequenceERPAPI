@@ -222,13 +222,16 @@ class RegisterBankCharge(Input):
         )
 
 
-class BankChargeCandidates(Input):
-    scope: BankChargeScope
+class SavedVendorCandidates(Input):
     expected_movement_version: Version
     party_uid: UUID | None = None
     merchant_query: str | None = Field(default=None, min_length=1, max_length=250)
     cursor: str | None = Field(default=None, min_length=1, max_length=500)
     limit: int = Field(default=25, ge=1, le=50, strict=True)
+
+
+class BankChargeCandidates(SavedVendorCandidates):
+    scope: BankChargeScope
 
 
 class CreateVendorPayment(Input):
@@ -241,9 +244,10 @@ class UseVendorPayment(Input):
     expected_payment_version: Version
 
 
-class SettleBankCharge(Input):
+class SettleSavedVendorMovement(Input):
+    alias_uid: UUID | None = None
+    expected_alias_version: Version | None = None
     request_uid: UUID
-    scope: BankChargeScope
     expected_movement_version: Version
     party_uid: UUID
     payment_choice: Annotated[CreateVendorPayment | UseVendorPayment, Field(discriminator="mode")]
@@ -251,6 +255,8 @@ class SettleBankCharge(Input):
 
     @model_validator(mode="after")
     def validate_allocations(self):
+        if bool(self.alias_uid) != bool(self.expected_alias_version):
+            raise ValueError("Confirm the alias and its version together")
         if not self.allocations and self.payment_choice.mode == "create":
             raise ValueError("Select at least one bill for a new vendor payment")
         if len({item.invoice_uid for item in self.allocations}) != len(self.allocations):
@@ -258,6 +264,48 @@ class SettleBankCharge(Input):
         if any(Decimal(item.amount) <= 0 for item in self.allocations):
             raise ValueError("Each allocation requires a positive amount")
         return self
+
+
+class SettleBankCharge(SettleSavedVendorMovement):
+    scope: BankChargeScope
+    automatic: bool = Field(default=False, strict=True)
+
+
+class BankChargeVendorDirectory(Input):
+    scope: BankChargeScope
+    expected_movement_version: Version
+    action: Literal["get", "search", "create"]
+    party_uid: UUID | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=511)
+    page_index: int = Field(default=0, ge=0, le=100_000, strict=True)
+    page_size: int = Field(default=25, ge=1, le=50, strict=True)
+    request_uid: UUID | None = None
+
+    @model_validator(mode="after")
+    def validate_action(self):
+        if self.action == "search" and len(self.name or "") > 250:
+            raise ValueError("Vendor search is limited to 250 characters")
+        if (
+            self.action == "get"
+            and self.party_uid
+            and self.name is None
+            and self.request_uid is None
+        ):
+            return self
+        if (
+            self.action in {"search", "create"}
+            and self.party_uid is None
+            and str(self.name or "").strip()
+        ):
+            if bool(self.request_uid) == (self.action == "create"):
+                return self
+        raise ValueError("Supply the required fields for this vendor directory action")
+
+
+class BankChargeVendorAssignment(Input):
+    scope: BankChargeScope
+    expected_movement_version: Version
+    party_uid: UUID | None = None
 
 
 class BankChargeEnrollment(Input):

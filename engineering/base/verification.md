@@ -131,3 +131,19 @@ returned the reviewed owner, including a Unicode case variant.
 - The guarded claim and transfer statements compiled for PostgreSQL and SQLite.
   Transaction execution was verified on SQLite. Hosted migration and
   authorization remain unverified.
+
+## Merchant alias verification · 13 December 2026
+
+API #22 on local main based on `011dce0` with the existing supplier-resolution
+and Finance working tree. Verified the configured ERP DataSource on ready,
+active local SQLite. The merchant-alias suite plus the booked-credit regression
+passed 11 checks. The HTTP fixture used a synthetic debit with a provisional
+party, a second observation without a party, and an unpaid draft. It covered
+scope changes, a shared placeholder, partial text, direct-person enforcement,
+a competing write, replay, revocation and rejection of a stale payment
+suggestion. The booking and draft remained unchanged. The strict guide built.
+
+A read-only check on the reported debit returned the same exact merchant and
+scope through Directory and Finance. No live confirmation, provider replay
+or deployment. The separate approval-plan suite failed collection because its
+existing `plan_posting` import is missing.

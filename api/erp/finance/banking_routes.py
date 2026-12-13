@@ -6,23 +6,41 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request
 from sqlalchemy import select
 
+from api.erp.approval_identity import direct_approver
 from mainsequence.client import User
+from src.erp.base.merchant_aliases import AliasChange
+from src.erp.finance.merchant_aliases import change_alias, party_aliases, view as merchant_alias
 from src.erp.finance.bank_charges import CONTRACT, BankCharges, grant_required
 from src.erp.finance.banking import FENCE_PATH, WORKFLOW, Banking, change_fence, fence_uid
 from src.erp.finance.banking_contracts import (
     BankChargeCandidates,
     BankChargeEnrollment,
+    BankChargeVendorDirectory,
     CommitBankRow,
     CommitSavedMovement,
     FenceChange,
     RegisterBankCharge,
     ResolveBankRows,
     SaveCounterpartyAlias,
-    SettleBankCharge,
+    SavedVendorCandidates,
+    SettleSavedVendorMovement,
     SourceMapping,
 )
 from src.erp.finance.errors import FinanceError
+from src.erp.finance.merchant_resolution import (
+    AcceptedAssignment,
+    MerchantAssignment,
+    SupplierQuery,
+    assign,
+    supplier_read,
+)
 from src.erp.finance.metatables import BankGrantFence
+from src.erp.finance.recurring import (
+    AutomaticSettlement,
+    LateEvidence,
+    changes,
+    evaluate,
+)
 from src.erp.user_preferences.admission import guard_active, lock_admission, require_integration
 from src.erp.user_preferences.connector_registry import (
     banking_registration,
@@ -108,6 +126,9 @@ def banking_routes(service, store, *, local):
 
     def bank(request):
         return Banking(service(), scope_for_request(request, local=local), local=local)
+
+    def saved_vendor(request):
+        return BankCharges(service(), scope_for_request(request, local=local), local=local)
 
     def charge_peer(request, binding_key, charge_scope=None, *, requester_required=False):
         if binding_key != BANKING_ADMISSION_KEY:
@@ -220,6 +241,36 @@ def banking_routes(service, store, *, local):
             ],
         }
 
+    @router.get(ROOT + "/bank-movements/{movement_uid}/settlement-decision/")
+    def settlement_decision(request: Request,movement_uid: UUID):
+        return evaluate(saved_vendor(request),movement_uid)
+
+    @router.post(ROOT + "/bank-movements/{movement_uid}/reconciliation/supplier-resolution/")
+    def read_supplier(request:Request,movement_uid:UUID,payload:SupplierQuery):
+        return supplier_read(charge_peer(request,payload.scope.binding,payload.scope),movement_uid,payload)
+
+    @router.put(ROOT + "/bank-movements/{movement_uid}/supplier-assignment/")
+    def assign_supplier(request:Request,movement_uid:UUID,payload:MerchantAssignment):
+        direct_approver(request,local=local,error=FinanceError)
+        return assign(saved_vendor(request),movement_uid,payload)
+
+    @router.post(ROOT + "/intake/reconciliation-changes/")
+    def reconciliation_changes(request: Request,payload: LateEvidence):
+        return changes(charge_peer(request,payload.scope.binding,payload.scope),payload)
+
+    @router.get(ROOT + "/merchant-aliases/")
+    def directory_aliases(request: Request, party_uid: UUID):
+        return party_aliases(saved_vendor(request), party_uid)
+
+    @router.get(ROOT + "/bank-movements/{movement_uid}/merchant-alias/")
+    def read_alias(request: Request, movement_uid: UUID):
+        return merchant_alias(saved_vendor(request), movement_uid)
+
+    @router.put(ROOT + "/bank-movements/{movement_uid}/merchant-alias/")
+    def confirm_alias(request: Request, movement_uid: UUID, payload: AliasChange):
+        direct_approver(request, local=local, error=FinanceError)
+        return change_alias(saved_vendor(request), movement_uid, payload)
+
     @router.get(ROOT + "/bank-accounts/")
     def accounts(request: Request):
         return {"items": bank(request).accounts()}
@@ -262,10 +313,38 @@ def banking_routes(service, store, *, local):
         )
 
     @router.post(ROOT + "/bank-movements/{movement_uid}/reconciliation/vendor-payment/")
-    def settle_charge(request: Request, movement_uid: UUID, payload: SettleBankCharge):
+    def settle_charge(request: Request, movement_uid: UUID, payload: AutomaticSettlement):
         return charge_peer(request, payload.scope.binding, payload.scope).settle(
             movement_uid, payload
         )
+
+    @router.post(ROOT + "/bank-movements/{movement_uid}/reconciliation/vendor-directory/")
+    def charge_vendor_directory(
+        request: Request, movement_uid: UUID, payload: BankChargeVendorDirectory
+    ):
+        return charge_peer(request, payload.scope.binding, payload.scope).vendor_directory(
+            movement_uid, payload
+        )
+
+    @router.post(ROOT + "/bank-movements/{movement_uid}/reconciliation/vendor-assignment/")
+    def charge_vendor_assignment(
+        request: Request, movement_uid: UUID, payload: AcceptedAssignment
+    ):
+        return charge_peer(request, payload.scope.binding, payload.scope).vendor_assignment(
+            movement_uid, payload
+        )
+
+    @router.post(ROOT + "/bank-movements/{movement_uid}/reconciliation/vendor-candidates/")
+    def saved_vendor_candidates(
+        request: Request, movement_uid: UUID, payload: SavedVendorCandidates
+    ):
+        return saved_vendor(request).candidates(movement_uid, payload)
+
+    @router.post(ROOT + "/bank-movements/{movement_uid}/reconciliation/vendor-settlement/")
+    def settle_saved_vendor(
+        request: Request, movement_uid: UUID, payload: SettleSavedVendorMovement
+    ):
+        return saved_vendor(request).settle(movement_uid, payload)
 
     @router.get(ROOT + "/bank-movements/")
     def movements(

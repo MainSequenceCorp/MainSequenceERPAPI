@@ -201,3 +201,24 @@ Retry a lost response with the same request UID and canonical payload. A changed
 payload returns `409 request_conflict`. A stale movement or balance returns
 `409 stale_review` and includes the current movement UID and version when
 authorized. Refresh candidates and use a new operation UID for a revised decision.
+
+## Exact merchant aliases
+
+Under `/api/finance/v1`, read `GET bank-movements/{movement_uid}/merchant-alias/`
+or `identity.merchant_alias` on the settlement decision. A null result has no
+reusable merchant. `GET merchant-aliases/?party_uid=…` shows relevant saved
+observations and assignments. All three require Finance and Directory reads.
+
+A direct person with `finance.configure` and `base.configure` can PUT the
+movement alias with `alias_uid`, `expected_version`, `expected_movement_version`,
+`expected_account_version`, `canonical_party_uid`, `expected_party_version`,
+`request_uid` and `evidence_reference`. Use null for both party fields to
+revoke. After a conflict or uncertain delivery, read the current projection
+before retrying. Reuse an operation ID only with the identical request.
+
+The original booking determines the complete merchant token or supported
+E-COMM merchant field. An exact case-insensitive lookup requires the same
+Environment, company, bank account, adapter, installation and source account.
+The peer supplier-resolution operation returns the decision and version.
+The reconciliation feed recomputes the fingerprint for open debits. Identity
+alone cannot authorize settlement or verify the invoice issuer.

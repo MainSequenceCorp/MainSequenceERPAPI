@@ -1,4 +1,4 @@
-"""Finance accounting commands for booked charges submitted by Banking."""
+"""Finance commands for bank bookings and saved vendor debits."""
 
 import base64
 import binascii
@@ -7,6 +7,8 @@ from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from sqlalchemy import insert, select, update
+
+from src.erp.base.service import BaseError
 
 from .banking import Banking, amount_key, digest, fence_uid, one_guard, uid
 from .errors import FinanceError
@@ -90,10 +92,10 @@ def decode_cursor(value, context):
 
 
 class BankCharges(Banking):
-    def __init__(self, finance, environment, policy, *, local=False, scheduled=False):
+    def __init__(self, finance, environment, policy=None, *, local=False, scheduled=False):
         super().__init__(finance, environment, local=local)
         self.policy = policy
-        self.binding = policy["connector_binding"]
+        self.binding = policy["connector_binding"] if policy is not None else None
         self.scheduled = scheduled
 
     def enrollment(self, scope, purpose):
@@ -205,6 +207,8 @@ class BankCharges(Banking):
         return {"mode": command.mode}
 
     def operation_key(self, request_uid):
+        if self.binding is None:
+            return request_uid
         return uuid5(
             NAMESPACE_URL,
             f"erp:bank-charge:{self.scope}:{self.actor}:{self.binding.installation_uid}:"
@@ -438,8 +442,14 @@ class BankCharges(Banking):
             raise FinanceError(404, "movement_unavailable", "Bank movement is unavailable")
         return mapping, account, movement
 
+    def vendor_movement(self, movement_uid, command, *, purpose="register"):
+        if self.binding is not None:
+            return self.scoped_movement(movement_uid, command.scope, purpose=purpose)
+        movement = self.movement(movement_uid)
+        return None, self.account(movement["bank_account_uid"]), movement
+
     def validate_movement(self, movement, account, version):
-        if movement["version"] != version:
+        if movement["version"] != version or movement["state"] == "expense_settled":
             raise stale_movement(movement)
         transaction = self.transaction(movement)
         if (
@@ -454,6 +464,106 @@ class BankCharges(Banking):
         if transaction.currency_code != currency_code:
             raise stale_movement(movement)
         return transaction
+
+    @staticmethod
+    def recorded_vendor(directory, party_uid):
+        try:
+            return directory.get("parties", party_uid)
+        except BaseError as error:
+            if error.status != 404:
+                raise
+            return None
+
+    @exact
+    def vendor_directory(self, movement_uid, command):
+        self.finance.require("finance.read")
+        scope = command.scope
+        mapping, account, movement = self.scoped_movement(movement_uid, scope, purpose="automatic")
+        directory = self.finance.dependencies
+        if command.action == "get":
+            self.validate_movement(movement, account, command.expected_movement_version)
+            return directory.get("parties", command.party_uid)
+        name = " ".join(command.name.split())
+        if command.action == "search":
+            self.validate_movement(movement, account, command.expected_movement_version)
+            return directory.collection(
+                "parties",
+                kind="organization",
+                search=name,
+                page_index=command.page_index,
+                page_size=command.page_size,
+            )
+
+        self.finance.require("finance.write")
+        base = directory.base
+        base.require("base.read")
+        base.require("base.write")
+        fingerprint = digest(["create-banking-vendor", name])
+        if replay := self.get_result(command.request_uid, fingerprint):
+            return directory.get("parties", replay["party_uid"])
+        self.validate_movement(movement, account, command.expected_movement_version)
+        party_uid = uuid5(self.scope, f"banking-vendor:{command.request_uid}")
+        if recorded := self.recorded_vendor(directory, party_uid):
+            return recorded
+        # Registration has already preserved the immutable source observation.
+        # A descriptor or a model proposal alone must not create an organization.
+        raise FinanceError(409, "supplier_unverified", "Register the booking and resolve its supplier in Directory")
+
+    @staticmethod
+    def vendor_identity(movement):
+        return {
+            **movement_details(movement),
+            "party_uid": movement["party_uid"],
+            "payment_uid": movement["payment_uid"],
+        }
+
+    @exact
+    def vendor_assignment(self, movement_uid, command):
+        self.finance.require("finance.read")
+        scope = command.scope
+        mapping, account, movement = self.scoped_movement(movement_uid, scope, purpose="automatic")
+        self.validate_movement(movement, account, movement["version"])
+        if command.party_uid is None:
+            return self.vendor_identity(movement)
+        self.finance.require("finance.write")
+        if movement["party_uid"]:
+            return self.vendor_identity(movement)
+        if movement["payment_uid"] or movement["version"] != command.expected_movement_version:
+            raise stale_movement(movement)
+        from .decisions import require
+        from .merchant_resolution import movement_identity
+        guards=[]
+        current=movement_identity(self,account,movement,guards)
+        require(current and current["decision"]=="verified" and current["canonical_party_uid"]==str(command.party_uid)
+            and current["version"]==getattr(command,"expected_resolution_version",None),"supplier_unverified")
+        self.finance.dependencies.get("parties", command.party_uid)
+        if current.get("assignment_version") or current.get("basis") == "merchant_alias":
+            # This booking already has a scoped operator attribution. Never
+            # transform it into a reusable alias by assigning a physical UID.
+            return {**self.vendor_identity(movement),"party_uid":current["canonical_party_uid"]}
+        version = movement["version"] + 1
+        changes = {"party_uid": uid(current["observed_party_uid"]), "version": version}
+        try:
+            self.finance.transact(
+                [
+                    *self.policy_steps(scope, mapping, purpose="automatic"),
+                    self.account_guard(account),
+                    *guards,
+                    self.movement_guard(movement, **changes),
+                    self.finance.audit(
+                        "bank-movements", movement_uid, "assign-bank-vendor", version, changes
+                    ),
+                ]
+            )
+        except FinanceError as error:
+            if error.code not in {"conflict", "constraint_conflict"}:
+                raise
+            _, _, current = self.scoped_movement(movement_uid, scope, purpose="automatic")
+            self.validate_movement(current, account, current["version"])
+            if current["party_uid"]:
+                return self.vendor_identity(current)
+            raise stale_movement(current) from error
+        return self.vendor_identity({**movement, **changes})
 
     @staticmethod
     def records(model, account, party_uids):
@@ -492,7 +602,7 @@ class BankCharges(Banking):
     @exact
     def candidates(self, movement_uid, command):
         self.finance.require("finance.read")
-        _, account, movement = self.scoped_movement(movement_uid, command.scope)
+        _, account, movement = self.vendor_movement(movement_uid, command)
         transaction = self.validate_movement(movement, account, command.expected_movement_version)
         context = digest(
             [
@@ -655,9 +765,18 @@ class BankCharges(Banking):
     def settle(self, movement_uid, command):
         self.finance.require("finance.read")
         self.finance.require("finance.post")
-        scope = command.scope
-        mapping, account, movement = self.scoped_movement(movement_uid, scope, purpose="automatic")
-        fingerprint = digest(["vendor-payment", str(movement_uid), command.model_dump(mode="json")])
+        mapping, account, movement = self.vendor_movement(
+            movement_uid, command, purpose="automatic"
+        )
+        # Preserve the wire fingerprint of pre-automatic connector requests.
+        payload = command.model_dump(mode="json")
+        for key in ("decision_fingerprint", "expected_policy_version", "alias_uid", "expected_alias_version"):
+            if payload.get(key) is None:
+                payload.pop(key, None)
+        automatic = payload.pop("automatic", False)
+        if automatic:
+            payload["automatic"] = True
+        fingerprint = digest(["vendor-payment", str(movement_uid), payload])
         if replay := self.get_result(command.request_uid, fingerprint):
             return replay
         transaction = self.validate_movement(movement, account, command.expected_movement_version)
@@ -665,7 +784,28 @@ class BankCharges(Banking):
             raise FinanceError(422, "invalid_bank_charge", "The booked debit is future dated")
         self.finance.dependencies.get("parties", command.party_uid)
         party_uids = self.finance.dependencies.party_uids(command.party_uid)
-        if movement["party_uid"] and uid(movement["party_uid"]) not in party_uids:
+        automatic_guards = []
+        decision = None
+        if automatic or self.scheduled:
+            from .recurring import verified_guards
+
+            decision, automatic_guards = verified_guards(self, movement_uid, command)
+        if command.alias_uid:
+            from .merchant_resolution import movement_identity
+
+            current = movement_identity(self, account, movement, automatic_guards) or {}
+            alias = current.get("merchant_alias") or {}
+            if (alias.get("decision") != "verified"
+                    or alias.get("alias_uid") != str(command.alias_uid)
+                    or alias.get("version") != command.expected_alias_version
+                    or alias.get("canonical_party_uid") != str(command.party_uid)):
+                raise stale_movement(movement)
+        if (
+            movement["party_uid"]
+            and not decision
+            and uid(movement["party_uid"]) not in party_uids
+            and (self.binding is not None or movement["payment_uid"])
+        ):
             raise stale_movement(movement)
         currency = self.finance.dependencies.get("currencies", account["currency_uid"])
         total = self.finance.quantize(
@@ -756,14 +896,18 @@ class BankCharges(Banking):
                 ]
             )
 
-        if self.scheduled:
-            self.require_automatic_match(
-                command, account, transaction, invoices, total, movement, party_uids
-            )
-        steps = [
-            *self.policy_steps(scope, mapping, purpose="automatic"),
-            self.account_guard(account),
-        ]
+        if decision:
+            if Decimal(command.allocations[0].amount) != total or Decimal(invoices[0]["remaining"]) != total:
+                raise stale_movement(movement)
+            if decision["mode"] == "reference":
+                self.require_automatic_match(
+                    command, account, transaction, invoices, total, movement, party_uids
+                )
+        steps = []
+        if mapping is not None:
+            steps.extend(self.policy_steps(command.scope, mapping, purpose="automatic"))
+        steps.append(self.account_guard(account))
+        steps.extend(automatic_guards)
         steps.extend(invoice_steps)
         if new_payment:
             values, _ = self.finance.prepare(
@@ -835,7 +979,7 @@ class BankCharges(Banking):
         remainder = total - allocated
         version = movement["version"] + 1
         movement_changes = {
-            "party_uid": command.party_uid,
+            "party_uid": uid(movement["party_uid"]) if (decision or command.alias_uid) and movement["party_uid"] else command.party_uid,
             "payment_uid": payment_uid,
             "state": "reconciled" if remainder == 0 else "unmatched",
             "version": version,
@@ -848,6 +992,10 @@ class BankCharges(Banking):
             "allocation_uids": allocation_uids,
             "unallocated_amount": str(remainder),
         }
+        if decision:
+            result["decision"] = {key: decision[key] for key in (
+                "mode", "decision_fingerprint", "policy_version", "evidence_version", "reason"
+            )}
         try:
             return self.finalize(
                 command.request_uid,
@@ -869,7 +1017,7 @@ class BankCharges(Banking):
         except FinanceError as error:
             if error.code not in {"conflict", "constraint_conflict"}:
                 raise
-            _, _, current = self.scoped_movement(movement_uid, scope, purpose="automatic")
+            _, _, current = self.vendor_movement(movement_uid, command, purpose="automatic")
             if replay := self.get_result(command.request_uid, fingerprint):
                 return replay
             raise stale_movement(current) from error
