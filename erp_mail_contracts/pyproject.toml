@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "erp-mail-contracts"
+version = "0.1.7"
+requires-python = ">=3.13"
+dependencies = ["pydantic[email]>=2.13,<3"]
+
+[tool.setuptools]
+packages = ["erp_mail_contracts", "erp_mail_contracts.owners.base", "erp_mail_contracts.owners.catalog", "erp_mail_contracts.owners.collaboration", "erp_mail_contracts.owners.commerce", "erp_mail_contracts.owners.crm.models", "erp_mail_contracts.owners.crm.solution_selling", "erp_mail_contracts.owners.finance", "erp_mail_contracts.owners.inventory", "erp_mail_contracts.owners.manufacturing", "erp_mail_contracts.owners.marketing", "erp_mail_contracts.owners.people", "erp_mail_contracts.owners.purchasing", "erp_mail_contracts.owners.reporting", "erp_mail_contracts.owners.sales"]
+package-dir = {erp_mail_contracts = "."}
