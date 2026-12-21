@@ -4,7 +4,6 @@ import pytest
 from sqlalchemy import select
 from tests.erp.mail_fixtures import command as fixture_command
 
-from src.erp.base.metatables import Party
 from src.erp.finance.mail_import import BillImport
 from src.erp.finance.metatables import Invoice
 
@@ -44,22 +43,12 @@ def test_atomic_party_bill_and_replay(business, missing_due_date):
     own_party = None
     try:
         result = importer.run(command)
-        if missing_due_date:
-            assert result.status == "needs_review"
-            assert [issue.path for issue in result.issues] == ["bill.due_date"]
-            assert not base.store.read(select(Party.uid).where(Party.name == party_name))
-            assert not finance.store.read(select(Invoice.uid).where(Invoice.uid == event_uid))
-            command = command.model_copy(
-                update={"answers": {"bill.due_date": "2026-12-10"}, "reviewed": True}
-            )
-            result = importer.run(command)
-        assert result.status == (
-            "created_after_review" if missing_due_date else "automatically_classified"
-        )
+        assert result.status == "automatically_classified"
         own_party = result.party_uid
         business["documents"].append(("invoices", result.invoice_uid))
         invoice = finance.get("invoices", result.invoice_uid)
         assert invoice["state"] == "draft"
+        assert invoice["due_date"] == record.get("due_date")
         assert UUID(invoice["party_uid"]) == own_party
         assert importer.run(command) == result
         duplicate = importer.run(command.model_copy(update={"event_uid": uuid4()}))
@@ -75,6 +64,47 @@ def test_atomic_party_bill_and_replay(business, missing_due_date):
         if own_party:
             # The fixture removes the invoice before its referenced party.
             business["import_parties"].append(own_party)
+
+
+def test_review_validates_a_supplied_due_date_and_still_requires_line_prices(business):
+    finance, base = business["service"], business["base"]
+    event_uid = uuid4()
+    importer = BillImport(finance, base, uuid4(), lambda: [])
+    command = fixture_command(
+        actor_uid=finance.actor_uid,
+        installation_uid=uuid4(),
+        binding_generation=1,
+        event_uid=event_uid,
+        execute=True,
+        reviewed=True,
+        assertion={
+            "classification": "finance.vendor_bill",
+            "record": {
+                "document_date": "2026-11-10",
+                "lines": [{"description": "Pump service", "quantity": "2"}],
+            },
+            "source_facts": {
+                "supplier": {"name": business["party"]["name"], "kind": "organization"},
+                "buyer_name": business["company"]["name"],
+                "currency_code": business["currency"]["code"],
+                "invoice_number": "REVIEW-11",
+                "printed_total": "240.00",
+            },
+            "evidence": [],
+        },
+    )
+    assert [issue.path for issue in importer.run(command).issues] == ["bill.lines.0.unit_price"]
+    reviewed = command.model_copy(update={"answers": {
+        "bill.lines.0.unit_price": "120.00", "bill.due_date": "2026-11-09"
+    }})
+    result = importer.run(reviewed)
+    assert result.status == "needs_review"
+    assert [issue.path for issue in result.issues] == ["bill.due_date"]
+    assert not finance.store.read(select(Invoice.uid).where(Invoice.uid == event_uid))
+    reviewed.answers["bill.due_date"] = "2026-12-10"
+    business["documents"].append(("invoices", event_uid))
+    assert importer.run(reviewed).status == "created_after_review"
+    assert finance.get("invoices", event_uid)["due_date"] == "2026-12-10"
 
 
 def test_sent_reconciles_only_a_posted_customer_invoice(business):

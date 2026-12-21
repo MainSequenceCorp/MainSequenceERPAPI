@@ -70,3 +70,66 @@ production-engine locking or legal/accounting sufficiency. Hosted access, Teams,
 workload grants, production engine, exact release binding and deployment remain
 unverified and require separate user approval. No push, release tag, hosted
 migration, active workflow or platform deployment occurred.
+
+## 21 December 2026 · Independent document and statement evidence
+
+Local main `2243e26` plus uncommitted changes, Finance schema 0012 and
+erp-mail-contracts 0.1.7 wire 1. See [ADR 0010](adr/0010-document-admission.md)
+and [ADR 0011](adr/0011-statement-evidence.md). Tests used this checkout's
+virtual environment, the local SDK identity and synthetic records. Before
+any mutation, checked a dedicated private MetaTables local runtime, ready
+active bootstrap, SQLite dialect, exact SQLite path and matching isolated
+DataSource for Base, Finance and Settings. The Google tests registered local
+fixture bindings. The Banking tests supplied an approved binding fixture
+while exercising HTTP identity, token checks and module guards.
+
+* An initial selected regression run passed 43 tests, with one warning.
+  It included the original three document and two statement cases, mail
+  imports, bill collection methods, expense and original handling, bank
+  registrations, posting and allocation regression, and Settings identity.
+* After the picker additions, a focused Drive run passed two cases. A
+  subsequent five-case run passed the manual and supplier edge cases plus
+  the complete three-case statement suite. The scope and evidence are
+  recorded on [API #26](https://github.com/MainSequenceCorp/MainSequenceERPAPI/issues/26)
+  and [API #27](https://github.com/MainSequenceCorp/MainSequenceERPAPI/issues/27).
+* The expanded repeat passed the six document tests, including a changed
+  expense segment. The private runtime then became unresponsive during a
+  repeated statement operation. Its background search worker reported a
+  SQLite lock. The SDK request for runtime context expired. Shutting down
+  this isolated server interrupted dependent fixture checks. The final
+  repeat reported 25 passed, one failed, 22 errors and one warning. A
+  separate restart stalled before readiness and was stopped. Repeat the
+  full selection on a fresh isolated local runtime before release.
+* The combined ERP OpenAPI schema verified ten new HTTP operations and
+  typed success responses. Ruff for affected Python files, git diff
+  whitespace checks and both strict MkDocs builds passed.
+
+No Google, Drive or bank provider was exercised. The race ran with manual
+posting policy. Concurrent hosted database transactions, a live automatic
+posting policy, deployed connector authentication, frontend map, forms and
+browser behavior remain unverified here. No push, release, migration of an
+existing shared source or platform deployment was performed. Both issues
+remain open.
+
+### Fresh isolated rerun before the local main commit
+
+The SDK identity became available later the same day. Recreated a separate
+private SQLite runtime and checked bootstrap readiness, its exact file and
+the expected DataSource before seeding Base or applying the Finance and
+Settings fixtures. The test process loaded a tracked application bundle
+from the Git index in this repository. This excludes unstaged feature work.
+The index parent was `227c27c`, whose only changes since `2243e26` were
+repository instructions and templates.
+
+The 47-case rerun passed with two warnings, including all six document tests, all three
+statement tests and the prior replay interruption. It also covered the
+legacy mail receiver, bill terms, expense forwarding, original-file access,
+booked credit registration, allocation, reversal, precision, permissions
+and Settings binding checks. Five additional printed amount checks passed with one warning.
+The combined schema verified all ten typed responses. Ruff passed for the
+45 staged Python files. Both strict Markdown documentation builds and
+the staged whitespace check passed.
+
+The isolated rerun resolves the earlier local regression gap. Existing
+connector grants, authenticator credentials and other workspaces were
+never imported. The deployment and real-provider checks remain outstanding.

@@ -37,6 +37,8 @@ class Dependencies:
     def collection(self, resource, **query):
         if resource == "orders":
             return self.sales().collection(state="confirmed", **query)
+        if resource == "people":
+            return self.base.collection("parties", kind="person", **query)
         mapping = {
             "parties": "parties",
             "companies": "operating-companies",

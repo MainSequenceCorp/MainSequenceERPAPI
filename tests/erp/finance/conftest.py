@@ -14,7 +14,15 @@ from src.erp.base.schemas import PartyMergeInput
 from src.erp.base.service import Service as BaseService
 from src.erp.base.store import Store as BaseStore
 from src.erp.finance.dependencies import Dependencies
-from src.erp.finance.metatables import RESOURCES, Allocation, AuditEvent, InvoiceLine, Posting
+from src.erp.finance.metatables import (
+    RESOURCES,
+    Allocation,
+    AuditEvent,
+    FinanceDecision,
+    InvoiceDocumentChange,
+    InvoiceLine,
+    Posting,
+)
 from src.erp.finance.service import Service
 from src.erp.finance.store import Store, require_local_runtime
 
@@ -126,7 +134,11 @@ def business(finance_services):
             delete(AuditEvent).where(AuditEvent.resource == resource, AuditEvent.record_uid == uid),
         ]
         if resource == "invoices":
+            steps.append(delete(FinanceDecision).where(
+                FinanceDecision.subject_uid == uid, FinanceDecision.kind == "collection_method"
+            ))
             steps.append(delete(InvoiceLine).where(InvoiceLine.invoice_uid == uid))
+            steps.append(delete(InvoiceDocumentChange).where(InvoiceDocumentChange.invoice_uid == uid))
         steps.append(delete(RESOURCES[resource]).where(RESOURCES[resource].uid == uid))
         svc.store.write(steps)
     if merged_sources:

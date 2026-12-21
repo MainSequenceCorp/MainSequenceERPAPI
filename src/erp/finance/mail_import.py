@@ -1,7 +1,7 @@
 """Resolve an independent supplier bill and its Directory dependencies before any write."""
 
 from decimal import Decimal
-from uuid import UUID, uuid5
+from uuid import UUID
 
 from erp_mail_contracts import Choice, ImportCommand, ImportResult, Issue, ObjectDecision
 from pydantic import ValidationError
@@ -10,9 +10,10 @@ from sqlalchemy import func, or_, select
 from metatables.compiled_sql.v1 import GuardedStatement
 from src.erp.base.metatables import Currency, OperatingCompany, Party
 from src.erp.base.party_references import MERGES, alternate_names, canonical_party_uid
+from src.erp.finance.collection_methods import imported_bill_name, plan_import_method
 from src.erp.finance.errors import FinanceError
 from src.erp.finance.invoice_files import InvoiceFiles, OriginalInvoice
-from src.erp.finance.metatables import Invoice
+from src.erp.finance.metatables import EmployeeExpenseSource, Invoice
 from src.erp.finance.schemas import InvoiceCreate
 
 
@@ -33,17 +34,48 @@ def invoice_terms_match(row, fields, printed_total):
         for saved, line in zip(row["lines"], lines):
             if line.get("description") is not None and saved["description"] != line["description"]:
                 return False
-            for key in ("quantity", "unit_price", "discount", "tax_rate"):
-                if line.get(key) is not None and Decimal(saved[key]) != Decimal(line[key]):
+            if line.get("amount_basis") is not None and saved.get("amount_basis") != line["amount_basis"]:
+                return False
+            for key in ("quantity", "unit_price", "discount", "tax_rate", "line_amount"):
+                if line.get(key) is not None and (
+                    saved.get(key) is None or Decimal(saved[key]) != Decimal(line[key])
+                ):
                     return False
     return True
 
 
 class BillImport:
-    def __init__(self, finance, base, scope, policy_guards, purchasing=None):
+    def __init__(
+        self, finance, base, scope, policy_guards, purchasing=None, *,
+        expense_guards=None, people=None, review_origin=None,
+    ):
         self.finance, self.base = finance, base
         self.purchasing = purchasing
         self.scope, self.policy_guards = scope, policy_guards
+        self.expense_guards = expense_guards or policy_guards
+        self.people = people
+        self.review_origin = review_origin
+
+    def buyer_companies(self, buyer):
+        if not buyer:
+            return []
+        return self.base.store.read(
+            select(OperatingCompany.__table__)
+            .join(Party, Party.uid == canonical_party_uid(OperatingCompany.party_uid))
+            .where(
+                OperatingCompany.archived_at.is_(None),
+                Party.archived_at.is_(None),
+                or_(
+                    func.lower(OperatingCompany.name) == buyer.lower(),
+                    func.lower(Party.name) == buyer.lower(),
+                    alternate_names(Party.__table__)
+                    .where(func.lower(MERGES.c.previous_name) == buyer.lower())
+                    .exists(),
+                ),
+            )
+            .limit(101),
+            max_rows=101,
+        )
 
     def rows(self, model, predicate):
         return self.base.store.read(
@@ -51,6 +83,13 @@ class BillImport:
         )
 
     def run(self, command: ImportCommand):
+        receipt_uid = command.answers.get("expense.original_uid")
+        if receipt_uid is not None and (
+            command.assertion.classification != "finance.vendor_bill"
+            or command.default_operating_company_uid is None
+            or command.invoice_file is None
+        ):
+            raise FinanceError(409, "expense_source_conflict", "Verify the original expense receipt.")
         if command.assertion.classification == "finance.customer_invoice":
             return self.reconcile_sent(command)
         self.finance.require("finance.write")
@@ -63,8 +102,60 @@ class BillImport:
         original = (
             OriginalInvoice.from_upload(command.invoice_file) if command.invoice_file else None
         )
+        from .mail_receipts import receipt
+
+        prior = receipt(self, command, files, original)
+        if prior is not None:
+            return prior
         event = command.assertion
         answers = command.answers
+        facts = event.source_facts
+        default_company_uid = command.default_operating_company_uid
+        if default_company_uid is not None:
+            from src.erp.finance.employee_expense_import import (
+                expense_company,
+                expense_result,
+                import_expense,
+            )
+            from src.erp.finance.employee_expenses import EmployeeExpenses
+
+            if original is not None:
+                replay = EmployeeExpenses(self.finance, scope=self.scope).replay(
+                    command.event_uid, default_company_uid, original,
+                    execute=command.execute, guards=self.expense_guards, receipt_uid=receipt_uid,
+                )
+                if replay:
+                    if replay.get("missing_original"):
+                        return ImportResult(status="ready", objects={
+                            "expense": ObjectDecision(
+                                label="Restore expense original", candidate_path="/record",
+                                action="match", uid=UUID(replay["uid"]),
+                            ),
+                        })
+                    return expense_result(command, replay)
+
+            if (
+                original is not None
+                and not command.answers
+                and not event.record.model_dump(exclude_none=True)
+                and not facts.model_dump(exclude_none=True)
+            ):
+                raise FinanceError(409, "receipt_not_found", "No receipt matches this event")
+            default_company = expense_company(self.base, default_company_uid)
+            printed_matches = self.buyer_companies(facts.buyer_name)
+            existing_invoice = self.finance.store.read(
+                select(Invoice.uid).where(Invoice.uid == command.event_uid)
+            )
+            if len(printed_matches) != 1 and not existing_invoice:
+                return import_expense(
+                    self.finance, self.base, self.scope, command, default_company, original,
+                    self.expense_guards, self.people,
+                )
+            # The invoice's evidenced buyer controls Company routing. The default supplies
+            # an expense owner when that lookup cannot identify exactly one company.
+            answers = {k: v for k, v in answers.items() if k not in {"bill.buyer", "bill.company_match"}}
+        else:
+            printed_matches = None
         issues = []
 
         def need(path, question, choices=()):
@@ -77,7 +168,6 @@ class BillImport:
                 return None
             return chosen
 
-        facts = event.source_facts
         observed_supplier = facts.supplier.model_dump(exclude_none=True) if facts.supplier else {}
         if tax := observed_supplier.pop("tax_identifier", None):
             observed_supplier["identity"] = {"tax_identifier": tax}
@@ -88,12 +178,12 @@ class BillImport:
         number = value(
             "bill.reference", facts.invoice_number, "What is the supplier’s invoice number?"
         )
-        fields = event.record.model_dump(exclude_none=True)
-        for field, question in [
-            ("document_date", "What is the invoice date?"),
-            ("due_date", "What is the due date?"),
-        ]:
-            fields[field] = value("bill." + field, fields.get(field), question)
+        fields = event.record.model_dump(exclude_none=True, exclude={"collection_method"})
+        fields["document_date"] = value(
+            "bill.document_date", fields.get("document_date"), "What is the invoice date?"
+        )
+        if due_date := answers.get("bill.due_date", "").strip():
+            fields["due_date"] = due_date
         lines = fields.get("lines") or []
         if "bill.lines" in answers:
             try:
@@ -104,16 +194,26 @@ class BillImport:
                 supplied = TypeAdapter(list[LineInput]).validate_json(answers["bill.lines"])
                 if not 1 <= len(supplied) <= 100:
                     raise ValueError
-                lines = fields["lines"] = [line.model_dump() for line in supplied]
+                lines = fields["lines"] = [line.model_dump(exclude_unset=True) for line in supplied]
             except ValueError:
                 lines = []
         if not lines:
             need(
                 "bill.lines",
-                "Supply the itemized invoice lines as a JSON array with description, quantity and unit_price.",
+                "Supply the itemized invoice lines as a JSON array with description and either priced terms or a printed amount, basis and tax rate.",
             )
+        has_amount = any(line.get("line_amount") is not None for line in lines)
+        if has_amount and facts.printed_total is None:
+            need("bill.lines", "Verify the printed invoice total before using line amounts.")
+        if has_amount and facts.purchase_order:
+            need("bill.lines", "Verify priced terms against the purchase order before importing.")
         for index, line in enumerate(lines):
-            for field in ("description", "quantity", "unit_price"):
+            required = ("description", "quantity", "unit_price")
+            if line.get("line_amount") is not None:
+                required = ("description", "amount_basis", "tax_rate")
+                if line.get("unit_price") is not None:
+                    need("bill.lines", "Confirm one pricing basis per line before importing.")
+            for field in required:
                 line[field] = value(
                     f"bill.lines.{index}.{field}",
                     line.get(field),
@@ -129,26 +229,16 @@ class BillImport:
         issues.extend(supplier_plan.issues)
         supplier = supplier_plan.row
         new_party = supplier_plan.decision.action == "create"
+        if new_party:
+            # Unknown printed sellers require a Directory decision before first creation.
+            need("supplier.match","Resolve the unverified issuer in Business Directory before importing this bill.")
+            supplier_plan.decision.action=None
+            supplier_plan.decision.uid=None
+            supplier=None
         company = None
         currency = None
         if buyer:
-            rows = self.base.store.read(
-                select(OperatingCompany.__table__)
-                .join(Party, Party.uid == canonical_party_uid(OperatingCompany.party_uid))
-                .where(
-                    OperatingCompany.archived_at.is_(None),
-                    Party.archived_at.is_(None),
-                    or_(
-                        func.lower(OperatingCompany.name) == buyer.lower(),
-                        func.lower(Party.name) == buyer.lower(),
-                        alternate_names(Party.__table__)
-                        .where(func.lower(MERGES.c.previous_name) == buyer.lower())
-                        .exists(),
-                    ),
-                )
-                .limit(101),
-                max_rows=101,
-            )
+            rows = printed_matches if printed_matches is not None else self.buyer_companies(buyer)
             company = (
                 distinct(rows, answers.get("bill.company_match"))
                 if "bill.company_match" in answers
@@ -216,11 +306,8 @@ class BillImport:
         }
         name = None
         if number and company and supplier:
-            doc_key = uuid5(
-                self.scope, f"vendor-bill/{company['uid']}/{supplier['uid']}/{number.casefold()}"
-            )
-            name = "MAIL-" + doc_key.hex.upper()
-            if not new_party and not any(
+            name = imported_bill_name(self.scope, company["uid"], supplier["uid"], number)
+            if not (has_amount and issues) and not new_party and not any(
                 i.path.startswith(
                     (
                         "supplier.",
@@ -268,13 +355,19 @@ class BillImport:
                 need(path, error["msg"])
             return ImportResult(status="needs_review", issues=issues, objects=decisions)
         steps = supplier_plan.steps if new_party else []
-        invoice_uid, invoice_steps, values = self.finance.plan_save(
-            "invoices",
-            validated.model_dump(exclude={"request_uid"}),
-            request_uid=command.event_uid,
-            planned_party=supplier if new_party else None,
-            supplier_reference=number,
-        )
+        try:
+            invoice_uid, invoice_steps, values = self.finance.plan_save(
+                "invoices",
+                validated.model_dump(exclude={"request_uid"}),
+                request_uid=command.event_uid,
+                planned_party=supplier if new_party else None,
+                supplier_reference=number,
+            )
+        except FinanceError as exc:
+            if exc.code != "precision":
+                raise
+            need("bill.lines", "Verify printed amounts at the invoice currency precision.")
+            return ImportResult(status="needs_review", issues=issues, objects=decisions)
         if printed_total is not None and Decimal(values["total"]) != Decimal(printed_total):
             return ImportResult(
                 status="needs_review",
@@ -322,11 +415,21 @@ class BillImport:
                 },
                 supplier_reference=number,
             )
+        invoice_steps.extend(plan_import_method(
+            self, command, original, invoice_uid, company["uid"], supplier["uid"]
+        ))
         decisions["bill"].action = "create"
         if not command.execute:
             return ImportResult(status="ready", objects=decisions)
         # Guard all read references in the same transaction as both owner inserts.
         guards = list(self.policy_guards())
+        guards.append(GuardedStatement(
+            select(EmployeeExpenseSource.uid).where(
+                EmployeeExpenseSource.uid == command.event_uid
+            ).with_for_update(),
+            expect_rows=0,
+            label="invoice_source_already_an_expense",
+        ))
         for model, row in [(OperatingCompany, company), (Currency, currency)] + (
             [] if new_party else [(Party, supplier)]
         ):
@@ -347,6 +450,13 @@ class BillImport:
             descriptor = files.stage(invoice_uid, original)
             new_bill = {"uid": str(invoice_uid), "version": 1, "state": "draft"}
             invoice_steps.extend(files.link_steps(new_bill, descriptor))
+            if not order:
+                from src.erp.finance.import_posting import plan_import
+
+                invoice_steps.extend(plan_import(
+                    self, command, values, original, descriptor, validated,
+                    known_supplier=not new_party,
+                ))
         (purchasing or self.finance).transact([*guards, *steps, *invoice_steps])
         result = self.finance.get("invoices", invoice_uid)
         return ImportResult(
@@ -360,10 +470,7 @@ class BillImport:
     ):
         supplier_uids = self.base.party_uid_group(supplier["uid"])
         prior_names = [
-            "MAIL-"
-            + uuid5(
-                self.scope, f"vendor-bill/{company['uid']}/{uid}/{number.casefold()}"
-            ).hex.upper()
+            imported_bill_name(self.scope, company["uid"], uid, number)
             for uid in sorted(supplier_uids)
         ]
         identities = [

@@ -7,8 +7,12 @@ from importlib import import_module
 from uuid import UUID
 
 from erp_mail_contracts import FINANCE_MAIL, ImportCommand, ImportResult
-from erp_mail_contracts.commands import WORKFLOW_CLASSES
-from fastapi import FastAPI, Request
+from erp_mail_contracts.commands import (
+    WORKFLOW_CLASSES,
+    FinanceMailboxCompanies,
+    FinanceMailboxCompanyQuery,
+)
+from fastapi import FastAPI, Header, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -27,6 +31,7 @@ from src.erp.finance.banking_contracts import (
     BankingConnectorAccountLink,
     BankingConnectorAccountOptions,
 )
+from src.erp.finance.delivery_contracts import DeliveryReceipt, DocumentAdmission, ReceiptQuery
 from src.erp.finance.errors import FinanceError
 from src.erp.modules import REQUIRED_MODULES, module_closure
 from src.erp.user_preferences import connector_catalog
@@ -52,6 +57,7 @@ from src.erp.user_preferences.identity import (
 )
 from src.erp.user_preferences.integrations import (
     BANKING_ADMISSION_KEY,
+    FINANCE_DRIVE,
     LOCAL_TOKEN_HEADER,
     integration_overview,
 )
@@ -165,7 +171,7 @@ def _connector_actor(request, actor, scope, binding, *, local, operation):
             "finance.configure"
             if operation == "configure"
             else "finance.write"
-            if binding.key == FINANCE_MAIL
+            if binding.key in (FINANCE_MAIL, FINANCE_DRIVE)
             else "finance.read"
         )
         if str(actor_org) != str(organization) or required not in finance_capabilities(
@@ -302,7 +308,7 @@ def create_app(*, local=False, install_identity=True):
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, error):
-        if request.url.path.endswith("/mail-import/"):
+        if request.url.path.endswith(("/mail-import/", "/document-admission/", "/document-receipts/")):
             # A model-level error can carry the entire submitted original in its input.
             details = [
                 {key: item[key] for key in ("type", "loc", "msg")}
@@ -313,6 +319,10 @@ def create_app(*, local=False, install_identity=True):
 
     @app.exception_handler(UserPreferencesError)
     async def domain_error(_request, error):
+        if error.proof_reason and error.status == 409 and error.code in {"receipt_conflict", "supplier_conflict"}:
+            return JSONResponse({"error": {
+                "code": error.code, "message": error.message, "reason": error.proof_reason,
+            }}, status_code=error.status)
         return _json_error(error.status, error.code, error.message)
 
     @app.exception_handler(Exception)
@@ -538,8 +548,51 @@ def create_app(*, local=False, install_identity=True):
         finally:
             admission.reset(token)
 
-    @app.post(PREFIX + "/integrations/{key}/mail-import/", response_model=ImportResult)
-    def import_mail_event(request: Request, key: str, payload: ImportCommand):
+    def document_person(request, key, payload):
+        if request.query_params:
+            raise UserPreferencesError(422, "invalid_query", "Document intake accepts no query fields")
+        sources = {FINANCE_MAIL: "inbox", FINANCE_DRIVE: "drive"}
+        if key not in sources or getattr(payload, "source", sources[key]) != sources[key]:
+            raise UserPreferencesError(404, "integration_not_found", "Unknown document source")
+        scope = scope_for_request(request, local=local)
+        policy = require_integration(scope, key, local=local)
+        binding = policy["connector_binding"]
+        _connector_actor(request, payload.actor_uid, scope, binding, local=local, operation="read")
+        if (binding.workflow_key, binding.installation_uid, binding.generation) != (
+            key.removeprefix("google-workspace."), payload.installation_uid, payload.binding_generation
+        ):
+            raise UserPreferencesError(409, "stale_binding", "The document source changed")
+        person = _person(local=True) if local else active_hosted_person(payload.actor_uid)
+        if not person or str(person.uid) != str(payload.actor_uid):
+            raise UserPreferencesError(403, "forbidden", "Document intake requires an enrolled person")
+        return person, scope, policy["version"]
+
+    def document_command(request, key, payload):
+        from api.erp.user_preferences.mail_import import dispatch
+
+        person, scope, version = document_person(request, key, payload)
+        return dispatch(key, payload, person, scope, version, local=local)
+
+    @app.post(PREFIX + "/integrations/{key}/document-admission/", response_model=DeliveryReceipt)
+    def document_admission(request: Request, key: str, payload: DocumentAdmission):
+        return document_command(request, key, payload)
+
+    @app.post(PREFIX + "/integrations/{key}/document-receipts/", response_model=DeliveryReceipt)
+    def document_receipt(request: Request, key: str, payload: ReceiptQuery):
+        return document_command(request, key, payload)
+
+    @app.post(PREFIX + "/integrations/{key}/mail-import/", response_model=ImportResult, response_model_exclude_none=True)
+    def import_mail_event(
+        request: Request,
+        key: str,
+        payload: ImportCommand,
+        review_origin: str | None = Header(
+            default=None,
+            alias="X-ERP-Mail-Review-Origin",
+            max_length=64,
+            description="system_recheck identifies a cited machine retry without accounting answers",
+        ),
+    ):
         from api.erp.user_preferences.mail_import import dispatch
 
         if key not in WORKFLOW_CLASSES or payload.assertion.classification not in WORKFLOW_CLASSES[key][payload.stream]:
@@ -559,7 +612,23 @@ def create_app(*, local=False, install_identity=True):
             raise UserPreferencesError(
                 403, "forbidden", "Email import requires the enrolled person"
             )
-        return dispatch(key, payload, person, scope, policy["version"], local=local)
+        return dispatch(
+            key, payload, person, scope, policy["version"], local=local, review_origin=review_origin,
+        )
+
+    @app.post(PREFIX + f"/integrations/{FINANCE_MAIL}/operating-companies/", response_model=FinanceMailboxCompanies)
+    def finance_mailbox_companies(request: Request, payload: FinanceMailboxCompanyQuery):
+        return document_companies(request, FINANCE_MAIL, payload)
+
+    @app.post(PREFIX + f"/integrations/{FINANCE_DRIVE}/operating-companies/", response_model=FinanceMailboxCompanies)
+    def finance_drive_companies(request: Request, payload: FinanceMailboxCompanyQuery):
+        return document_companies(request, FINANCE_DRIVE, payload)
+
+    def document_companies(request, key, payload):
+        from api.erp.user_preferences.mail_import import companies
+
+        person, scope, version = document_person(request, key, payload)
+        return companies(payload.actor_uid, person, scope, version, local=local)
 
     @app.post(PREFIX + "/integrations/{key}/operating-companies/")
     def connector_operating_companies(request: Request, key: str, payload: BankingCompanyInput):

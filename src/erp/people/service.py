@@ -220,6 +220,39 @@ class Service:
             ]
         return steps
 
+    def plan_active_employment_reference(self, *, person_uid, operating_company_uid, data_source_uid):
+        """Resolve a current employment and fence it for a same-source caller's transaction."""
+        self.require("people.read")
+        try:
+            people_source = self.store.data_source_uid
+        except RuntimeError as exc:
+            raise PeopleError(
+                503, "employee_lookup_unavailable", "People storage is unavailable."
+            ) from exc
+        if str(people_source) != str(data_source_uid):
+            return None, []
+        today = date.today()
+        match = select(Employee.uid, Employee.version).where(
+            Employee.person_uid == key(person_uid),
+            Employee.operating_company_uid == key(operating_company_uid),
+            Employee.state == "active",
+            or_(Employee.start_date.is_(None), Employee.start_date <= today),
+            or_(Employee.end_date.is_(None), Employee.end_date >= today),
+        )
+        rows = self.store.read(match.limit(1))
+        if not rows:
+            return None, []
+        employee = rows[0]
+        return employee["uid"], [
+            GuardedStatement(
+                match.where(
+                    Employee.uid == key(employee["uid"]), Employee.version == employee["version"]
+                ).with_for_update(),
+                expect_rows=1,
+                label="expense_employment_reference",
+            )
+        ]
+
     def save_employee(self, payload, *, uid=None, expected_version=None, request_uid=None):
         self.require("people.write")
         data = EmployeeInput.model_validate(payload).model_dump()

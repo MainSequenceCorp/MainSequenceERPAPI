@@ -6,10 +6,10 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, create_model, model_validator
 
 from .owners.base.schemas import PartyInput
-from .owners.finance.schemas import InvoiceInput, LineInput
+from .owners.finance.schemas import CollectionMethod, InvoiceInput, LineInput
 
 VERSION = "1"
 FINANCE_MAIL = "google-workspace.finance.mail-import"
@@ -33,7 +33,7 @@ class LineExtract(
         "ObservedLine",
         __base__=Strict,
         **optional_fields(
-            LineInput, ("description", "quantity", "unit_price", "discount", "tax_rate")
+            LineInput, ("description", "quantity", "unit_price", "line_amount", "amount_basis", "discount", "tax_rate")
         ),
     )
 ):
@@ -65,6 +65,13 @@ class InvoiceExtract(
         return self
 
 
+class VendorBillExtract(InvoiceExtract):
+    # Legacy wire 1 receipt digests must not acquire an extra null field.
+    collection_method: CollectionMethod | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
 class PartyExtract(
     create_model("ObservedParty", __base__=Strict, **optional_fields(PartyInput, ("name", "kind")))
 ):
@@ -74,6 +81,7 @@ class PartyExtract(
 class InvoiceFacts(Strict):
     supplier: PartyExtract | None = None
     buyer_name: str | None = Field(default=None, max_length=511)
+    buyer_email: EmailStr | None = Field(default=None, max_length=320)
     currency_code: str | None = Field(default=None, pattern="^[A-Z]{3}$")
     invoice_number: str | None = Field(default=None, max_length=160)
     purchase_order: str | None = Field(default=None, max_length=160)
@@ -88,7 +96,7 @@ class Citation(Strict):
 
 class BillAssertion(Strict):
     classification: Literal["finance.vendor_bill"]
-    record: InvoiceExtract
+    record: VendorBillExtract
     source_facts: InvoiceFacts
     evidence: list[Citation] = Field(max_length=800)
 
@@ -135,12 +143,18 @@ def verify_evidence(assertion, passages=None):
             raise ValueError("Unverified email evidence")
         field = citation.path.rsplit("/", 1)[-1]
         value = observed[citation.path]
-        if field in {
+        if field == "collection_method":
+            from .collection_terms import collection_method
+
+            if collection_method(citation.quote) != value:
+                raise ValueError("An explicit collection instruction is required")
+        elif field in {
             "quantity",
             "unit_price",
             "discount",
             "tax_rate",
             "printed_total",
+            "line_amount",
             "amount",
             "factor",
             "rounding_increment",
@@ -169,6 +183,10 @@ def verify_evidence(assertion, passages=None):
             explicit = re.findall(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)", citation.quote)
             if explicit and str(value) not in explicit:
                 raise ValueError("Extracted date differs from the cited text")
+        elif field == "buyer_email":
+            address = re.escape(str(value))
+            if not re.search(rf"(?<![\w.!#$%&'*+/=?^_\x60{{|}}~-]){address}(?![\w@-]|\.[\w-])", citation.quote, re.IGNORECASE):
+                raise ValueError("The cited text does not identify the complete buyer email")
         elif field in {
             "invoice_number",
             "code",
@@ -209,6 +227,13 @@ class ObjectDecision(Strict):
     depends_on: list[str] = Field(default_factory=list)
 
 
+class ExpenseOriginal(Strict):
+    uid: UUID
+    filename: str = Field(min_length=1, max_length=255)
+    media_type: Literal["application/pdf", "image/png", "image/jpeg"]
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class ImportResult(Strict):
     status: Literal[
         "ready",
@@ -222,6 +247,8 @@ class ImportResult(Strict):
     party_uid: UUID | None = None
     invoice_uid: UUID | None = None
     record_uid: UUID | None = None
+    expense_uid: UUID | None = None
+    expense_original: ExpenseOriginal | None = None
 
     @model_validator(mode="after")
     def outcome(self):
@@ -231,8 +258,15 @@ class ImportResult(Strict):
             "already_exists",
             "automatically_classified",
             "created_after_review",
-        } and not (self.invoice_uid or self.record_uid):
+        } and not (self.invoice_uid or self.record_uid or self.expense_uid):
             raise ValueError("A confirmed ERP record UID is required")
+        if self.expense_uid or self.expense_original:
+            if (
+                not self.expense_uid or not self.expense_original or self.invoice_uid
+                or self.record_uid not in (None, self.expense_uid)
+                or self.status not in {"already_exists", "automatically_classified", "created_after_review"}
+            ):
+                raise ValueError("A confirmed expense requires the identity and digest of its original")
         return self
 
 

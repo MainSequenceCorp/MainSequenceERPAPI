@@ -292,8 +292,9 @@ class BankCharges(Banking):
             raise FinanceError(
                 422, "invalid_evidence", "The normalized bank evidence digest does not match"
             )
-        if transaction.booking_status != "booked" or Decimal(transaction.signed_amount) >= 0:
-            raise FinanceError(422, "invalid_bank_charge", "Register a booked debit")
+        # Transaction validation already requires a nonzero signed amount.
+        if transaction.booking_status != "booked":
+            raise FinanceError(422, "invalid_bank_charge", "Register a booked bank transaction")
         if command.duplicate_resolution and self.scheduled:
             raise FinanceError(
                 403, "review_required", "A person must confirm a duplicate resolution"
@@ -304,7 +305,9 @@ class BankCharges(Banking):
         self.require_account_currency(account, currency_uid)
         if transaction.currency_code != currency_code:
             raise FinanceError(
-                422, "company_currency", "The charge must use the Finance bank account currency"
+                422,
+                "company_currency",
+                "The transaction must use the Finance bank account currency",
             )
         replay = self.get_result(command.request_uid, fingerprint)
         if mapping["version"] != command.expected_mapping_version:
@@ -337,15 +340,28 @@ class BankCharges(Banking):
 
         steps.append(self.account_guard(account))
         duplicates = self.duplicate_rows(account, transaction)
+        from .statements import upload_for_live
+
+        matched = upload_for_live(self, account, evidence)
         resolution = command.duplicate_resolution
-        if resolution is None and duplicates:
+        if matched:
+            if resolution and (
+                resolution.mode != "link_existing"
+                or uid(matched["uid"]) != resolution.movement_uid
+                or matched["version"] != resolution.expected_movement_version
+            ):
+                raise stale_movement(matched)
+            steps.append(self.movement_guard(matched))
+            movement = matched
+            action, outcome = "link-charge-source", "already_registered"
+        elif resolution is None and duplicates:
             raise FinanceError(
                 409,
                 "duplicate_candidate",
-                "Review the existing bookings for this charge",
+                "Review the existing bookings for this transaction",
                 details={"candidates": [movement_details(row) for row in duplicates]},
             )
-        if resolution and resolution.mode == "link_existing":
+        elif resolution and resolution.mode == "link_existing":
             movement = self.movement(resolution.movement_uid)
             if (
                 movement["bank_account_uid"] != account["uid"]
@@ -787,6 +803,8 @@ class BankCharges(Banking):
         automatic_guards = []
         decision = None
         if automatic or self.scheduled:
+            if movement["evidence"].get("origin") == "user_upload":
+                raise FinanceError(409, "provider_proof_required", "Review the uploaded statement manually")
             from .recurring import verified_guards
 
             decision, automatic_guards = verified_guards(self, movement_uid, command)

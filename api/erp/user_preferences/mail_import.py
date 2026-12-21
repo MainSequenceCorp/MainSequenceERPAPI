@@ -1,6 +1,7 @@
 """Dispatch an admitted connector command to business owners under the enrolled person's identity."""
 
 from erp_mail_contracts.commands import PURCHASING_MAIL
+from sqlalchemy import select
 
 from api.erp.base.identity import capabilities_for_person as directory_permissions
 from src.erp.base.service import BaseError
@@ -13,7 +14,44 @@ from src.erp.user_preferences.admission import guard_active
 from src.erp.user_preferences.errors import UserPreferencesError
 
 
-def dispatch(key, command, person, scope, policy_version, *, local):
+def companies(actor, person, scope, policy_version, *, local):
+    base = Directory(
+        DirectoryStore(local_only=local), actor, directory_permissions(person, local=local)
+    )
+    guard_active(
+        scope,
+        ("base", "finance"),
+        base.store.data_source_uid,
+        local=local,
+        policy_version=policy_version,
+    )
+    try:
+        items = []
+        page_index = 0
+        while True:
+            page = base.collection("operating-companies", page_index=page_index, page_size=100)
+            items.extend(
+                {"uid": row["uid"], "display_name": row["display_name"]} for row in page["items"]
+            )
+            if not page["pageInfo"]["hasNextPage"]:
+                break
+            page_index += 1
+        settings = base.table("settings")
+        defaults = base.store.read(
+            select(settings.c.operating_company_uid).where(settings.c.key == "default")
+        )
+        selected = defaults[0]["operating_company_uid"] if defaults else None
+        return {
+            "items": items,
+            "default_operating_company_uid": selected
+            if any(row["uid"] == selected for row in items)
+            else None,
+        }
+    except BaseError as error:
+        raise UserPreferencesError(error.status, error.code, error.message) from error
+
+
+def dispatch(key, command, person, scope, policy_version, *, local, review_origin=None):
     actor = command.actor_uid
     base = Directory(
         DirectoryStore(local_only=local), actor, directory_permissions(person, local=local)
@@ -39,10 +77,14 @@ def dispatch(key, command, person, scope, policy_version, *, local):
             finance_capabilities,
             finance_role_groups,
         )
+        from api.erp.people.identity import capabilities_for_person as people_permissions
         from src.erp.finance.dependencies import Dependencies
         from src.erp.finance.mail_import import BillImport
         from src.erp.finance.service import Service as Finance
         from src.erp.finance.store import Store as FinanceStore
+        from src.erp.people.dependencies import Dependencies as PeopleDependencies
+        from src.erp.people.service import Service as People
+        from src.erp.people.store import Store as PeopleStore
 
         caps = (
             ALL_CAPABILITIES
@@ -54,6 +96,36 @@ def dispatch(key, command, person, scope, policy_version, *, local):
             )
         )
         finance = Finance(FinanceStore(local_only=local), actor, caps, Dependencies(base))
+
+        def people_service():
+            permissions = people_permissions(person, local=local)
+            if "people.read" not in permissions:
+                return None
+            try:
+                # The Base/Finance guard uses the same policy row and version.
+                guards("people")
+            except UserPreferencesError as exc:
+                if exc.status in {403, 404, 503}:
+                    return None
+                raise
+            return People(
+                PeopleStore(local_only=local), actor, permissions, PeopleDependencies(base)
+            )
+
+        from src.erp.finance.deliveries import Deliveries
+        from src.erp.finance.delivery_contracts import DocumentAdmission, ReceiptQuery
+        from src.erp.user_preferences.integrations import FINANCE_DRIVE
+
+        if isinstance(command, ReceiptQuery):
+            owner = Deliveries(finance, scope, lambda: guards("base", "finance"), people_service)
+            if isinstance(command, DocumentAdmission):
+                return owner.admit(command)
+            return owner.operation(
+                command.request_uid,
+                source="drive" if key == FINANCE_DRIVE else "inbox",
+                installation=command.installation_uid,
+            )
+
         modules = (
             ("base", "finance", "purchasing")
             if getattr(command.assertion.source_facts, "purchase_order", None)
@@ -65,6 +137,8 @@ def dispatch(key, command, person, scope, policy_version, *, local):
             scope,
             lambda: guards(*modules),
             lambda: mail_service(person, base, finance, local=local),
+            expense_guards=lambda: guards("base", "finance"),
+            people=people_service, review_origin=review_origin,
         ).run(command)
     except (
         BaseError,
@@ -72,4 +146,9 @@ def dispatch(key, command, person, scope, policy_version, *, local):
         FinanceError,
         PurchasingError,
     ) as error:
-        raise UserPreferencesError(error.status, error.code, error.message) from error
+        diagnostic = None
+        if isinstance(error, FinanceError) and error.status == 409:
+            diagnostic = error.details.get("proof_reason")
+        raise UserPreferencesError(
+            error.status, error.code, error.message, proof_reason=diagnostic
+        ) from error

@@ -8,6 +8,8 @@ from uuid import UUID
 
 from erp_mail_contracts.commands import INVOICE_FILE_MAX_BASE64, InvoiceFileUpload
 from fastapi import FastAPI, Query, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -27,11 +29,14 @@ from src.erp.base.service import BaseError
 from src.erp.base.service import Service as BaseService
 from src.erp.base.store import Store as BaseStore
 from src.erp.finance.dependencies import Dependencies
+from src.erp.finance.employee_expenses import AUDIT_RESOURCE as EXPENSE_AUDIT_RESOURCE
+from src.erp.finance.employee_expenses import EmployeeExpenses
 from src.erp.finance.errors import FinanceError
 from src.erp.finance.invoice_files import InvoiceFiles, OriginalInvoice
 from src.erp.finance.metatables import AuditEvent
 from src.erp.finance.schemas import (
     AllocationInput,
+    ExpensePersonLink,
     FromSalesInput,
     InvoiceCreate,
     InvoiceUpdate,
@@ -51,6 +56,47 @@ from .banking_routes import FENCE_PATH, banking_routes
 from .identity import actor_and_capabilities
 
 PREFIX = "/api/finance/v1"
+INVOICE_DOCUMENTS = PREFIX + "/invoices/{uid}/documents/"
+EMPLOYEE_EXPENSES = PREFIX + "/employee-expenses"
+DOCUMENT_UPLOAD = {
+    "requestBody": {
+        "required": True,
+        "content": {"application/json": {"schema": InvoiceFileUpload.model_json_schema()}},
+    }
+}
+
+
+async def invoice_upload(request: Request):
+    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media_type != "application/json":
+        raise FinanceError(415, "invalid_invoice_file", "Send the invoice file as JSON")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > INVOICE_FILE_MAX_BASE64 + 4096:
+            raise FinanceError(
+                413, "invoice_file_too_large", "The invoice file must be 2 MB or smaller"
+            )
+        body.extend(chunk)
+    try:
+        upload = InvoiceFileUpload.model_validate_json(body)
+    except ValidationError:
+        raise FinanceError(
+            422, "invalid_invoice_file", "Send a filename, media type and Base64 invoice file"
+        ) from None
+    return OriginalInvoice.from_upload(upload)
+
+
+def document_download(descriptor, content):
+    filename = quote(descriptor["filename"], safe="")
+    return Response(
+        content,
+        media_type=descriptor["media_type"],
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 def discovery(resource):
@@ -63,6 +109,8 @@ def discovery(resource):
         ("allocated", "Allocated", "secondary"),
         ("currency_code", "Currency", "secondary"),
     ]
+    if invoice:
+        fields.append(("collection_method", "Collection method", "secondary"))
     return {
         "contract": "command-center.resource_discovery@v1",
         "resource": {
@@ -106,6 +154,80 @@ def discovery(resource):
     }
 
 
+def expense_discovery():
+    fields = (
+        ("name", "Reference"),
+        ("supplier_name", "Supplier"),
+        ("company_name", "Operating company"),
+        ("person_name", "Person"),
+        ("person_link_status", "Person link"),
+        ("total", "Total"),
+        ("currency_code", "Currency"),
+        ("state", "Status"),
+    )
+    return {
+        "contract": "command-center.resource_discovery@v1",
+        "resource": {
+            "id": "employee-expenses",
+            "label": "Employee expenses",
+            "item_label": "expense",
+            "identity": {"fields": ["uid"]},
+        },
+        "list": {
+            "controls": {
+                "search": {
+                    "placeholder": "Search by reference, supplier, company or person",
+                    "fields": [
+                        "supplier_reference", "supplier_name", "company_name", "person_name", "printed_buyer"
+                    ],
+                },
+                "filters": [],
+                "ordering": [],
+            },
+            "columns": [
+                {
+                    "id": key.replace("_", "-"),
+                    "header": title,
+                    "value_path": key,
+                    "data_type": "text",
+                    "default_visible": True,
+                    "hideable": key != "name",
+                    "importance": "primary" if key == "name" else "secondary",
+                }
+                for key, title in fields
+            ],
+        },
+        "bulk_actions": [],
+    }
+
+
+def expense_people_lookup(finance, *, local):
+    if not module_available("people"):
+        return None
+    from api.erp.people.identity import actor_and_capabilities as people_identity
+    from src.erp.people.dependencies import Dependencies as PeopleDependencies
+    from src.erp.people.errors import PeopleError
+    from src.erp.people.service import Service as PeopleService
+    from src.erp.people.store import Store as PeopleStore
+
+    actor, capabilities = people_identity(local=local)
+    if actor != finance.actor_uid or "people.read" not in capabilities:
+        return None
+    people = PeopleService(
+        PeopleStore(local_only=local), actor, capabilities, PeopleDependencies(finance.dependencies.base)
+    )
+
+    def optional_employment(**references):
+        try:
+            return people.plan_active_employment_reference(**references)
+        except PeopleError as exc:
+            if exc.status != 503:
+                raise
+            return None, []
+
+    return optional_employment
+
+
 def service_for(app: FastAPI, *, local: bool) -> Service:
     actor, caps = actor_and_capabilities(local=local)
     base_actor, base_caps = base_identity(local=local)
@@ -139,6 +261,12 @@ def create_app(*, enabled=True, local=False, install_identity=True):
     for error in [FinanceError, BaseError]:
         app.add_exception_handler(error, domain_error)
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_errors(request, error):
+        if "/document-deliveries/" in request.url.path or "/intake/statements/" in request.url.path or request.url.path.endswith(("/issuer-verifications/", "/collection-method/", "/recurring-evidence/", "/settlement-evidence/", "/supplier-resolution/")):
+            return JSONResponse({"error":{"code":"invalid_evidence","message":"Verify evidence fields and versions"}},status_code=422)
+        return await request_validation_exception_handler(request,error)
+
     @app.exception_handler(Exception)
     async def unexpected(_request, error):
         logging.getLogger(__name__).exception("Finance request failed", exc_info=error)
@@ -157,6 +285,11 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         return {"status": "running", "module": "finance", "enabled": enabled}
 
     if enabled:
+        from .approval_routes import mount as mount_approvals
+        from .delivery_routes import mount as mount_deliveries
+
+        mount_approvals(app, PREFIX, service, local)
+        mount_deliveries(app, PREFIX, service, local)
 
         @app.get(PREFIX + "/ready/")
         def ready():
@@ -167,6 +300,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 "module": "finance",
                 "local": local,
                 "schema_revision": SCHEMA_REVISION,
+                "contracts": ["finance.document-admission@v1", "finance.statement-intake@v1"],
                 "data_source_uid": current.store.data_source_uid,
                 "dependencies": current.dependencies.ready(),
                 "capabilities": sorted(current.capabilities),
@@ -207,17 +341,56 @@ def create_app(*, enabled=True, local=False, install_identity=True):
             return service().reverse_allocation(uid, **payload.model_dump())
 
         @app.get(PREFIX + "/audit/")
-        def audit(resource: Literal["invoices", "payments"], record_uid: UUID):
+        def audit(resource: Literal["invoices", "payments", "employee-expenses"], record_uid: UUID):
             current = service()
             current.require("finance.configure")
+            stored_resource = EXPENSE_AUDIT_RESOURCE if resource == "employee-expenses" else resource
             return {
                 "items": current.store.read(
                     select(AuditEvent.__table__)
-                    .where(AuditEvent.resource == resource, AuditEvent.record_uid == record_uid)
+                    .where(AuditEvent.resource == stored_resource, AuditEvent.record_uid == record_uid)
                     .order_by(AuditEvent.occurred_at.desc())
                     .limit(100)
                 )
             }
+
+        @app.get(EMPLOYEE_EXPENSES + "/discovery/")
+        def describe_expenses():
+            service().require("finance.read")
+            return expense_discovery()
+
+        @collection_get(app, EMPLOYEE_EXPENSES + "/")
+        def employee_expenses(
+            request: Request,
+            page_index: PageIndex = 0,
+            page_size: PageSize = 25,
+            search: SearchText = "",
+        ):
+            allowed = {"page_index", "page_size", "search"}
+            if set(request.query_params) - allowed:
+                raise FinanceError(422, "invalid_query", "Unsupported employee expense query")
+            return EmployeeExpenses(service()).collection(
+                page_index=page_index, page_size=page_size, search=search
+            )
+
+        @app.get(EMPLOYEE_EXPENSES + "/{uid}/")
+        def employee_expense(uid: UUID):
+            return EmployeeExpenses(service()).get(uid)
+
+        @app.get(EMPLOYEE_EXPENSES + "/{uid}/documents/{document_uid}/", response_class=Response)
+        def download_expense_original(uid: UUID, document_uid: UUID):
+            return document_download(*EmployeeExpenses(service()).download(uid, document_uid))
+
+        @app.put(EMPLOYEE_EXPENSES + "/{uid}/person/")
+        def link_expense_person(uid: UUID, payload: ExpensePersonLink):
+            current = service()
+            current.require("finance.write")
+            return EmployeeExpenses(current).link_person(
+                uid,
+                payload.person_uid,
+                expected_version=payload.expected_version,
+                plan_employee=expense_people_lookup(current, local=local),
+            )
 
         @collection_get(app, PREFIX + "/inventory-valuations/")
         def inventory_valuations(
@@ -231,39 +404,14 @@ def create_app(*, enabled=True, local=False, install_identity=True):
 
         @app.put(
             PREFIX + "/invoices/{uid}/invoice-file/",
-            openapi_extra={
-                "requestBody": {
-                    "required": True,
-                    "content": {"application/json": {"schema": InvoiceFileUpload.model_json_schema()}},
-                }
-            },
+            openapi_extra=DOCUMENT_UPLOAD,
         )
         async def attach_invoice_file(
             uid: UUID, expected_version: Annotated[int, Query(ge=1)], request: Request
         ):
             current = await run_in_threadpool(service)
             current.require("finance.write")
-            media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-            if media_type != "application/json":
-                raise FinanceError(
-                    415, "invalid_invoice_file", "Send the original invoice file as JSON"
-                )
-            body = bytearray()
-            async for chunk in request.stream():
-                if len(body) + len(chunk) > INVOICE_FILE_MAX_BASE64 + 4096:
-                    raise FinanceError(
-                        413, "invoice_file_too_large", "The original invoice file must be 2 MB or smaller"
-                    )
-                body.extend(chunk)
-            try:
-                upload = InvoiceFileUpload.model_validate_json(body)
-            except ValidationError:
-                raise FinanceError(
-                    422,
-                    "invalid_invoice_file",
-                    "Send a filename, media type and Base64 original invoice file",
-                ) from None
-            original = OriginalInvoice.from_upload(upload)
+            original = await invoice_upload(request)
             row = await run_in_threadpool(
                 InvoiceFiles(current).attach, uid, original, expected_version=expected_version
             )
@@ -271,16 +419,64 @@ def create_app(*, enabled=True, local=False, install_identity=True):
 
         @app.get(PREFIX + "/invoices/{uid}/invoice-file/", response_class=Response)
         def download_invoice_file(uid: UUID):
-            descriptor, content = InvoiceFiles(service()).download(uid)
-            filename = quote(descriptor["filename"], safe="")
-            return Response(
-                content,
-                media_type=descriptor["media_type"],
-                headers={
-                    "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
-                    "Cache-Control": "private, no-store",
-                    "X-Content-Type-Options": "nosniff",
-                },
+            return document_download(*InvoiceFiles(service()).download(uid))
+
+        @app.get(INVOICE_DOCUMENTS)
+        def list_invoice_documents(uid: UUID):
+            return InvoiceFiles(service()).list_documents(uid)
+
+        @app.get(INVOICE_DOCUMENTS + "{document_uid}/", response_class=Response)
+        def download_supporting_document(uid: UUID, document_uid: UUID):
+            return document_download(*InvoiceFiles(service()).download_document(uid, document_uid))
+
+        async def change_invoice_document(
+            uid, document_uid, action, request_uid, expected_version, request
+        ):
+            current = await run_in_threadpool(service)
+            current.require("finance.write")
+            original = await invoice_upload(request)
+            return await run_in_threadpool(
+                InvoiceFiles(current).change_document,
+                uid,
+                document_uid,
+                action,
+                request_uid,
+                expected_version,
+                original,
+            )
+
+        @app.post(INVOICE_DOCUMENTS, status_code=201, openapi_extra=DOCUMENT_UPLOAD)
+        async def add_invoice_document(
+            uid: UUID,
+            request_uid: UUID,
+            expected_version: Annotated[int, Query(ge=1)],
+            request: Request,
+        ):
+            return await change_invoice_document(
+                uid, request_uid, "add", request_uid, expected_version, request
+            )
+
+        @app.put(INVOICE_DOCUMENTS + "{document_uid}/", openapi_extra=DOCUMENT_UPLOAD)
+        async def replace_invoice_document(
+            uid: UUID,
+            document_uid: UUID,
+            request_uid: UUID,
+            expected_version: Annotated[int, Query(ge=1)],
+            request: Request,
+        ):
+            return await change_invoice_document(
+                uid, document_uid, "replace", request_uid, expected_version, request
+            )
+
+        @app.delete(INVOICE_DOCUMENTS + "{document_uid}/")
+        def remove_invoice_document(
+            uid: UUID,
+            document_uid: UUID,
+            request_uid: UUID,
+            expected_version: Annotated[int, Query(ge=1)],
+        ):
+            return InvoiceFiles(service()).change_document(
+                uid, document_uid, "remove", request_uid, expected_version
             )
 
         def mount(resource, create_schema, update_schema):
@@ -331,9 +527,12 @@ def create_app(*, enabled=True, local=False, install_identity=True):
 
             @app.put(prefix + "/{uid}/", name=resource + "-update")
             def edit(uid: UUID, payload: update_schema):
+                excluded = {"expected_version"}
+                if resource == "invoices" and "due_date" not in payload.model_fields_set:
+                    excluded.add("due_date")
                 return service().save(
                     resource,
-                    payload.model_dump(exclude={"expected_version"}),
+                    payload.model_dump(exclude=excluded),
                     uid=uid,
                     expected_version=payload.expected_version,
                 )

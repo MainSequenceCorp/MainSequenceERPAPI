@@ -1,6 +1,7 @@
 """Exercise the Banking peer contract over the local Finance HTTP surface."""
 
 import json
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
@@ -20,6 +21,7 @@ from src.erp.finance.banking_contracts import (
 from src.erp.finance.errors import FinanceError
 from src.erp.finance.metatables import (
     Allocation,
+    AuditEvent,
     BankAccount,
     BankGrantFence,
     BankIntakeOperation,
@@ -38,7 +40,7 @@ BINDING = "banking.finance.bank-reconciliation"
 
 
 @pytest.fixture
-def peer(business, monkeypatch):
+def peer(business, monkeypatch, request):
     from types import SimpleNamespace
 
     finance = business["service"]
@@ -47,13 +49,14 @@ def peer(business, monkeypatch):
     token = "local-fixture-" + uuid4().hex
     monkeypatch.setenv("ERP_USER_PREFERENCES_DATA_SOURCE_UID", source_uid)
     monkeypatch.setenv("ERP_USER_PREFERENCES_LOCAL_SCOPE_UID", str(scope))
-    monkeypatch.setenv("ERP_USER_PREFERENCES_PROVISIONED_MODULES", "base,finance")
+    active = getattr(request, "param", ("finance",))
+    monkeypatch.setenv("ERP_USER_PREFERENCES_PROVISIONED_MODULES", ",".join(("base", *active)))
     monkeypatch.setenv(
         "ERP_CONNECTOR_LOCAL_TARGETS",
         json.dumps({str(release): {"origin": "http://127.0.0.1:29381", "token": token}}),
     )
     settings = Settings(configured_store(local=True), scope, finance.actor_uid, can_manage=True)
-    version = settings.seed(("finance",), MODULES.keys())["version"]
+    version = settings.seed(active, MODULES.keys())["version"]
     binding = SimpleNamespace(
         key=BINDING,
         workflow_key="finance.bank-reconciliation",
@@ -109,9 +112,21 @@ def peer(business, monkeypatch):
         ) as erp:
             yield erp, {LOCAL_TOKEN_HEADER: token}, bank, policy, mapping, fence, charge_scope
     finally:
+        from src.erp.user_preferences.metatables import MODELS as POLICY_MODELS
+
         account = UUID(str(mapping["bank_account_uid"]))
         finance.store.write(
             [
+                delete(AuditEvent).where(
+                    AuditEvent.resource == "bank-movements",
+                    (AuditEvent.record_uid == mapping["mapping_uid"])
+                    | AuditEvent.record_uid.in_(
+                        select(BankMovement.uid).where(BankMovement.bank_account_uid == account)
+                    ),
+                ),
+                delete(AuditEvent).where(
+                    AuditEvent.resource == "bank-accounts", AuditEvent.record_uid == account,
+                ),
                 delete(BankIntakeOperation).where(BankIntakeOperation.environment_uid == scope),
                 delete(BankMovementSource).where(BankMovementSource.environment_uid == scope),
                 delete(BankMovement).where(BankMovement.bank_account_uid == account),
@@ -120,6 +135,10 @@ def peer(business, monkeypatch):
                 delete(BankAccount).where(BankAccount.uid == account),
             ]
         )
+        settings.store.write([
+            delete(model.__table__).where(model.environment_uid == scope)
+            for model in reversed(POLICY_MODELS)
+        ])
 
 
 def request_body(response, status=200):
@@ -161,7 +180,49 @@ def booked(peer, *, identity=None, amount="-24.00", day="2026-11-20"):
     }
 
 
-@pytest.mark.parametrize("merge_supplier", [False, True])
+def test_register_booked_credit_records_one_movement_without_a_party_or_payment(peer):
+    erp, headers, bank, _, mapping, _, charge_scope = peer
+    root = FIN + "/bank-movements/"
+    command = booked(peer, amount="24.00")
+    registered = request_body(erp.post(root + "register/", json=command, headers=headers))
+    assert registered["outcome"] == "registered"
+    assert request_body(erp.post(root + "register/", json=command, headers=headers)) == registered
+    repeated = request_body(
+        erp.post(
+            root + "register/",
+            json={**command, "request_uid": str(uuid4())},
+            headers=headers,
+        )
+    )
+    assert repeated == {**registered, "outcome": "already_registered"}
+    [movement] = request_body(
+        erp.get(root, params={"bank_account_uid": mapping["bank_account_uid"]})
+    )["items"]
+    assert movement["uid"] == registered["movement_uid"]
+    assert Decimal(movement["signed_amount"]) == Decimal("24.00")
+    assert movement["party_uid"] is None and movement["payment_uid"] is None
+    assert (
+        len(
+            bank.store.read(
+                select(BankMovementSource.uid).where(
+                    BankMovementSource.movement_uid == UUID(movement["uid"])
+                )
+            )
+        )
+        == 1
+    )
+    route = root + movement["uid"] + "/reconciliation/candidates/"
+    response = erp.post(
+        route,
+        headers=headers,
+        json={
+            "scope": charge_scope.model_dump(mode="json"),
+            "expected_movement_version": movement["version"],
+        },
+    )
+    assert request_body(response, 422)["error"]["code"] == "invalid_bank_charge"
+
+
 def test_booked_charge_recovery_and_vendor_allocation(peer, business, merge_supplier):
     erp, headers, bank, policy, mapping, fence, charge_scope = peer
     scope = charge_scope.model_dump(mode="json")

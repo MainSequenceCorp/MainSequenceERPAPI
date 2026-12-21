@@ -22,6 +22,22 @@ class InvoiceFileUpload(Strict):
     content_base64: str = Field(min_length=4, max_length=INVOICE_FILE_MAX_BASE64, repr=False)
 
 
+class FinanceMailboxCompanyQuery(Strict):
+    actor_uid: UUID
+    installation_uid: UUID
+    binding_generation: int = Field(gt=0)
+
+
+class FinanceMailboxCompany(Strict):
+    uid: UUID
+    display_name: str
+
+
+class FinanceMailboxCompanies(Strict):
+    items: list[FinanceMailboxCompany]
+    default_operating_company_uid: UUID | None
+
+
 WORKFLOW_CLASSES = {
     FINANCE_MAIL: {"inbox": ("finance.vendor_bill",), "sent": ("finance.customer_invoice",)},
     PURCHASING_MAIL: {
@@ -53,12 +69,13 @@ class ImportCommand(Strict):
     reviewed: bool = False
     execute: bool = False
     invoice_file: InvoiceFileUpload | None = None
+    default_operating_company_uid: UUID | None = None
 
     @model_validator(mode="after")
     def check_evidence(self):
-        if self.invoice_file is not None and (
+        if (self.invoice_file is not None or self.default_operating_company_uid is not None) and (
             self.stream != "inbox" or self.assertion.classification != "finance.vendor_bill"
         ):
-            raise ValueError("An original invoice file is only accepted for incoming vendor bills")
+            raise ValueError("Finance Inbox context is only accepted for incoming vendor bills")
         verify_evidence(self.assertion)
         return self

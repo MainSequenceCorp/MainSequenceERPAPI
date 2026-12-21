@@ -438,6 +438,8 @@ def evaluate(bank, movement_uid, command=None, *, guards=None):
         reason = "payment_linked"
     elif movement["state"] == "expense_settled":
         reason = "expense_settled"
+    elif movement["evidence"].get("origin") == "user_upload":
+        reason = "provider_proof_required"
     elif proof.get("excluded"):
         reason = "manual_exclusion"
     elif transaction.correction or movement["reverses_movement_uid"] or bank.one(reversals):

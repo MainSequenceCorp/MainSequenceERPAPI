@@ -228,6 +228,40 @@ def test_precision_dates_permissions_and_mismatch(business):
         svc.transition("invoices", zero["uid"], "post", 1)
 
 
+def test_vendor_due_date_is_optional_and_can_be_edited_through_finance(business):
+    root = "/api/finance/v1/invoices/"
+    uid = uuid4()
+    business["documents"].append(("invoices", uid))
+    data = {
+        **business["payload"],
+        "document_date": "2026-11-10",
+        "lines": [{"description": "Service", "quantity": "1", "unit_price": "24"}],
+    }
+    with TestClient(create_app(), base_url="http://localhost", client=("127.0.0.1", 49092)) as client:
+        rejected = client.post(root, json={**data, "request_uid": str(uid)})
+        assert rejected.status_code == 422
+        data["kind"] = "vendor"
+        created = client.post(root, json={**data, "request_uid": str(uid)})
+        assert created.status_code == 201, created.text
+        assert created.json()["due_date"] is None
+        row, = client.get(root, params={"search": data["name"]}).json()["items"]
+        assert row["uid"] == str(uid) and row["due_date"] is None
+        path = f"{root}{uid}/"
+        invalid = client.put(
+            path, json={**data, "due_date": "2026-11-09", "expected_version": 1}
+        )
+        assert invalid.status_code == 422
+        dated = client.put(
+            path, json={**data, "due_date": "2026-12-10", "expected_version": 1}
+        )
+        assert dated.status_code == 200 and dated.json()["due_date"] == "2026-12-10"
+        omitted = client.put(path, json={**data, "notes": "Updated terms", "expected_version": 2})
+        assert omitted.status_code == 200 and omitted.json()["due_date"] == "2026-12-10"
+        cleared = client.put(path, json={**data, "due_date": None, "expected_version": 3})
+        assert cleared.status_code == 200 and cleared.json()["due_date"] is None
+        assert cleared.json()["payment_status"] == "unpaid"
+
+
 def test_sales_invoice_atomic_trace_and_independence(business, monkeypatch):
     from tests.erp.sales.conftest import business as sales_business
     from tests.erp.sales.conftest import services as sales_services
@@ -318,7 +352,7 @@ def test_migration_http_contracts_and_restart(business):
     before = {
         r.identifier: r.alembic_revision for r in MetaTable.filter(identifier__in=identifiers)
     }
-    assert upgrade_application("src.erp.finance.migrations:migration")["revision"] == "0006"
+    assert upgrade_application("src.erp.finance.migrations:migration")["revision"] == "0011"
     assert before == {
         r.identifier: r.alembic_revision for r in MetaTable.filter(identifier__in=identifiers)
     }
@@ -358,7 +392,7 @@ print(Store(local_only=True).read(select(Invoice.__table__).where(Invoice.uid==U
         registry = Registry().with_resources(
             [(s["$id"], Resource.from_contents(s)) for s in schemas]
         )
-        for resource in ["invoices", "payments"]:
+        for resource in ["invoices", "payments", "employee-expenses"]:
             for suffix, name in [
                 ("", "resource-collection-v1"),
                 ("discovery/", "resource-discovery-v1"),

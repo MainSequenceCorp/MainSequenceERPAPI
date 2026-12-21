@@ -1,16 +1,19 @@
 from datetime import UTC, datetime
 from hashlib import sha256
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from tests.erp.mail_fixtures import INVOICE_PNG, invoice_pdf, invoice_upload
+from sqlalchemy import select
+from tests.erp.mail_fixtures import INVOICE_PNG, command, invoice_pdf, invoice_upload
 
 from api.erp.finance import main
 from api.erp.finance.local import create_app
 from src.erp.finance.errors import FinanceError
 from src.erp.finance.invoice_files import BUCKET_NAME, InvoiceFiles, PlatformInvoiceArtifacts
+from src.erp.finance.mail_import import BillImport
+from src.erp.finance.metatables import InvoiceDocumentChange
 
 
 @pytest.mark.parametrize(
@@ -132,3 +135,176 @@ def test_platform_artifact_lookup_rejects_foreign_environment(monkeypatch):
     with pytest.raises(FinanceError) as denied:
         PlatformInvoiceArtifacts(scope).read(uid)
     assert denied.value.status == 404
+
+
+def test_supporting_documents_on_posted_invoice(business, monkeypatch, tmp_path):
+    monkeypatch.setenv("FINANCE_LOCAL_ARTIFACT_DIR", str(tmp_path))
+    finance = business["service"]
+    invoice = business["new"]()
+    invoice = finance.transition("invoices", invoice["uid"], "post", invoice["version"])
+    other = business["new"]()
+    root = "/api/finance/v1/invoices/"
+    path = root + invoice["uid"] + "/documents/"
+    pdf = invoice_pdf()
+    upload = invoice_upload("Delivery note.pdf", "application/pdf", pdf)
+    photo = invoice_upload("Photo.png", "image/png", INVOICE_PNG)
+
+    def request(version, uid=None):
+        return {"expected_version": version, "request_uid": str(uid or uuid4())}
+
+    with TestClient(
+        create_app(), base_url="http://localhost", client=("127.0.0.1", 49092)
+    ) as client:
+        assert client.get(path).json() == {"items": [], "invoice_version": invoice["version"]}
+        add = request(invoice["version"])
+        first = client.post(path, params=add, json=upload)
+        assert first.status_code == 201, first.text
+        assert (
+            client.post(path, params=add, json=upload).json()["version"] == first.json()["version"]
+        )
+        assert (
+            client.post(path, params=add, json=photo).json()["error"]["code"] == "request_conflict"
+        )
+        second = request(first.json()["version"])
+        response = client.post(path, params=second, json=photo)
+        assert response.status_code == 201, response.text
+        version = response.json()["version"]
+        items = client.get(path).json()["items"]
+        assert {item["filename"] for item in items} == {"Delivery note.pdf", "Photo.png"}
+        assert all("artifact_uid" not in item and not item["original"] for item in items)
+        first_path = path + add["request_uid"] + "/"
+        assert client.get(first_path).content == pdf
+        second_path = path + second["request_uid"] + "/"
+        assert client.get(second_path).content == INVOICE_PNG
+        assert (
+            client.get(root + other["uid"] + "/documents/" + add["request_uid"] + "/").status_code
+            == 404
+        )
+        assert (
+            client.put(first_path, params=request(invoice["version"]), json=photo).status_code
+            == 409
+        )
+        assert client.get(first_path).content == pdf
+
+        updated_photo = invoice_upload("Corrected note.png", "image/png", INVOICE_PNG)
+        replaced = client.put(first_path, params=request(version), json=updated_photo)
+        assert replaced.status_code == 200, replaced.text
+        assert client.get(first_path).content == INVOICE_PNG
+        assert client.get(path).json()["invoice_version"] == replaced.json()["version"]
+        remove = request(replaced.json()["version"])
+        removed = client.delete(first_path, params=remove)
+        assert removed.status_code == 200, removed.text
+        assert (
+            client.delete(first_path, params=remove).json()["version"] == removed.json()["version"]
+        )
+        assert client.get(first_path).status_code == 404
+        assert [item["uid"] for item in client.get(path).json()["items"]] == [second["request_uid"]]
+        assert all(
+            removed.json()[name] == invoice[name]
+            for name in ("uid", "state", "total", "party_uid", "snapshot", "lines", "posted_at")
+        )
+
+        monkeypatch.setattr(
+            main, "actor_and_capabilities", lambda **_: (finance.actor_uid, {"finance.read"})
+        )
+        assert client.get(path).status_code == 200
+        assert client.get(second_path).content == INVOICE_PNG
+        assert (
+            client.post(path, params=request(removed.json()["version"]), json=upload).status_code
+            == 403
+        )
+        assert (
+            client.put(
+                second_path, params=request(removed.json()["version"]), json=upload
+            ).status_code
+            == 403
+        )
+        assert (
+            client.delete(second_path, params=request(removed.json()["version"])).status_code == 403
+        )
+        monkeypatch.setattr(main, "actor_and_capabilities", lambda **_: (finance.actor_uid, set()))
+        assert client.get(path).status_code == 403
+        assert client.get(second_path).status_code == 403
+
+    table = InvoiceDocumentChange.__table__
+    history = finance.store.read(
+        select(table)
+        .where(table.c.document_uid == UUID(add["request_uid"]))
+        .order_by(table.c.invoice_version)
+    )
+    assert [row["action"] for row in history] == ["add", "replace", "remove"]
+    assert all(row["actor_uid"] == str(finance.actor_uid) and row["occurred_at"] for row in history)
+    assert InvoiceFiles(finance).artifacts().read(history[0]["descriptor"]["artifact_uid"]) == pdf
+    assert (
+        InvoiceFiles(finance).artifacts().read(history[1]["descriptor"]["artifact_uid"])
+        == INVOICE_PNG
+    )
+
+
+def test_gmail_retries_preserve_finance_correction_and_removal(business, monkeypatch, tmp_path):
+    monkeypatch.setenv("FINANCE_LOCAL_ARTIFACT_DIR", str(tmp_path))
+    finance = business["service"]
+    importer = BillImport(
+        finance, business["base"], UUID(finance.store.data_source_uid), lambda: []
+    )
+    original = invoice_pdf()
+    event_uid = uuid4()
+    imported = command(
+        actor_uid=finance.actor_uid,
+        installation_uid=uuid4(),
+        binding_generation=1,
+        event_uid=event_uid,
+        execute=True,
+        invoice_file=invoice_upload("Original.pdf", "application/pdf", original),
+        assertion={
+            "classification": "finance.vendor_bill",
+            "record": {
+                "document_date": "2026-11-10",
+                "due_date": "2026-12-10",
+                "lines": [{"description": "Pump service", "quantity": "2", "unit_price": "120.00"}],
+            },
+            "source_facts": {
+                "supplier": {"kind": "organization", "name": business["party"]["name"]},
+                "buyer_name": business["company"]["name"],
+                "invoice_number": str(event_uid),
+                "currency_code": business["currency"]["code"],
+                "printed_total": "240.00",
+            },
+        },
+    )
+    result = importer.run(imported)
+    assert result.invoice_uid == event_uid
+    business["documents"].append(("invoices", event_uid))
+    root = f"/api/finance/v1/invoices/{event_uid}/"
+    with TestClient(
+        create_app(), base_url="http://localhost", client=("127.0.0.1", 49092)
+    ) as client:
+        page = client.get(root + "documents/").json()
+        [document] = page["items"]
+        path = root + "documents/" + document["uid"] + "/"
+        assert document["original"] and client.get(path).content == original
+        response = client.put(
+            path,
+            params={"expected_version": page["invoice_version"], "request_uid": str(uuid4())},
+            json=invoice_upload("Corrected.png", "image/png", INVOICE_PNG),
+        )
+        assert response.status_code == 200, response.text
+        assert importer.run(imported) == result
+        assert client.get(root + "invoice-file/").content == INVOICE_PNG
+        assert client.get(path).content == INVOICE_PNG
+        version = response.json()["version"]
+        removed = client.delete(
+            path, params={"expected_version": version, "request_uid": str(uuid4())}
+        )
+        assert removed.status_code == 200, removed.text
+        after = importer.run(imported.model_copy(update={"event_uid": uuid4()}))
+        assert after.status == "already_exists" and after.invoice_uid == event_uid
+        assert client.get(root + "documents/").json()["items"] == []
+        assert client.get(root + "invoice-file/").status_code == 404
+        assert client.get(path).status_code == 404
+        invoice = finance.get("invoices", event_uid)
+        assert invoice["version"] == removed.json()["version"]
+        assert (
+            InvoiceFiles(finance).artifacts().read(invoice["invoice_file"]["artifact_uid"])
+            == original
+        )

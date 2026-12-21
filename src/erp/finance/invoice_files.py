@@ -1,8 +1,9 @@
-"""Finance owns original bill evidence and its authorization boundary."""
+"""Invoice document storage, history and invoice-scoped authorization."""
 
 import base64
 import os
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -11,13 +12,38 @@ from urllib.request import HTTPRedirectHandler, build_opener
 from uuid import UUID, uuid5
 
 from erp_mail_contracts.commands import INVOICE_FILE_MAX_BYTES, InvoiceFileUpload
+from sqlalchemy import insert, select
 
 from mainsequence.client import Artifact
 from mainsequence.client.exceptions import ApiError, DoesNotExist
+from metatables.compiled_sql.v1 import GuardedStatement
+from src.erp.base.metatables import OperatingCompany
 from src.erp.module_access import admission
 from src.erp.user_preferences.scope import configured_scope
 
 from .errors import FinanceError
+from .metatables import EmployeeExpense, InvoiceDocumentChange
+
+
+def expense_guards(bill, descriptor):
+    """Serialize a posted original against expense claims in the same operating company."""
+    if not descriptor or not bill.get("operating_company_uid"):
+        return []
+    company = UUID(str(bill["operating_company_uid"]))
+    return [
+        GuardedStatement(
+            select(OperatingCompany.uid).where(OperatingCompany.uid == company).with_for_update(),
+            expect_rows=1, label="invoice_company",
+        ),
+        GuardedStatement(
+            select(EmployeeExpense.uid).where(
+                EmployeeExpense.operating_company_uid == company,
+                EmployeeExpense.state != "draft",
+                EmployeeExpense.original_document["sha256"].as_string() == descriptor["sha256"],
+            ).with_for_update(),
+            expect_rows=0, label="invoice_original_already_claimed",
+        ),
+    ]
 
 BUCKET_NAME = "erp-finance-invoice-files"
 FILE_SIGNATURES = {
@@ -29,6 +55,10 @@ FILE_SIGNATURES = {
 
 def missing_file():
     return FinanceError(404, "invoice_file_missing", "The original invoice file is unavailable")
+
+
+def missing_document():
+    return FinanceError(404, "invoice_document_missing", "The supporting document is unavailable")
 
 
 def storage_unavailable():
@@ -233,6 +263,7 @@ class InvoiceFiles:
         values = {"invoice_file": descriptor}
         version = bill["version"]
         return [
+            *(expense_guards(bill, descriptor) if bill["state"] == "posted" else []),
             self.finance.guard("invoices", bill, version, values),
             self.finance.audit("invoices", bill["uid"], "attach-invoice-file", version + 1, values),
         ]
@@ -272,10 +303,159 @@ class InvoiceFiles:
 
     def download(self, uid):
         bill = self.finance.get("invoices", uid)
-        descriptor = bill["invoice_file"]
-        if bill["kind"] != "vendor" or not descriptor:
+        descriptor = self.active_document(bill, self.original_uid(uid))
+        if bill["kind"] != "vendor" or descriptor is None:
             raise missing_file()
+        return self.read_bytes(descriptor)
+
+    @staticmethod
+    def original_uid(uid):
+        return uuid5(UUID(str(uid)), "original-invoice-file")
+
+    def active_document(self, bill, document_uid):
+        model = InvoiceDocumentChange
+        rows = self.finance.store.read(
+            select(model.descriptor)
+            .where(
+                model.invoice_uid == UUID(bill["uid"]),
+                model.document_uid == document_uid,
+                model.invoice_version <= bill["version"],
+            )
+            .order_by(model.invoice_version.desc())
+            .limit(1)
+        )
+        if rows:
+            return rows[0]["descriptor"]
+        return bill["invoice_file"] if document_uid == self.original_uid(bill["uid"]) else None
+
+    def list_documents(self, uid):
+        uid = UUID(str(uid))
+        bill = self.finance.get("invoices", uid)
+        original_uid = str(self.original_uid(uid))
+        documents = {original_uid: bill["invoice_file"]} if bill["invoice_file"] else {}
+        table = InvoiceDocumentChange.__table__
+        newer = table.alias("later_invoice_document_change")
+        query = (
+            select(table.c.document_uid, table.c.descriptor)
+            .where(
+                table.c.invoice_uid == uid,
+                table.c.invoice_version <= bill["version"],
+                ~select(newer.c.uid)
+                .where(
+                    newer.c.invoice_uid == table.c.invoice_uid,
+                    newer.c.document_uid == table.c.document_uid,
+                    newer.c.invoice_version > table.c.invoice_version,
+                    newer.c.invoice_version <= bill["version"],
+                )
+                .exists(),
+            )
+            .order_by(table.c.document_uid)
+            .limit(100)
+        )
+        after = None
+        while True:
+            rows = self.finance.store.read(
+                query if after is None else query.where(table.c.document_uid > after)
+            )
+            for row in rows:
+                if row["descriptor"] is None:
+                    documents.pop(row["document_uid"], None)
+                else:
+                    documents[row["document_uid"]] = row["descriptor"]
+            if len(rows) < 100:
+                break
+            after = UUID(rows[-1]["document_uid"])
+        items = [
+            {
+                "uid": document_uid,
+                "original": document_uid == original_uid,
+                **{name: descriptor[name] for name in ("filename", "media_type", "sha256")},
+            }
+            for document_uid, descriptor in documents.items()
+        ]
+        return {"items": items, "invoice_version": bill["version"]}
+
+    def download_document(self, uid, document_uid):
+        descriptor = self.active_document(
+            self.finance.get("invoices", uid), UUID(str(document_uid))
+        )
+        if descriptor is None:
+            raise missing_document()
+        return self.read_bytes(descriptor)
+
+    def read_bytes(self, descriptor):
         data = self.artifacts().read(descriptor["artifact_uid"])
         if sha256(data).hexdigest() != descriptor["sha256"]:
             raise storage_unavailable()
         return descriptor, data
+
+    def change_document(
+        self, uid, document_uid, action, request_uid, expected_version, original=None
+    ):
+        self.finance.require("finance.write")
+        uid, document_uid, request_uid = (
+            UUID(str(value)) for value in (uid, document_uid, request_uid)
+        )
+        bill = self.finance.get("invoices", uid)
+        if self.document_replay(uid, document_uid, action, request_uid, original):
+            return self.finance.get("invoices", uid)
+        if action == "add" and document_uid == self.original_uid(uid):
+            raise FinanceError(409, "request_conflict", "This document request is already in use.")
+        if expected_version != bill["version"]:
+            raise FinanceError(
+                409, "conflict", "The invoice changed. Reload it before changing documents."
+            )
+        if action != "add" and self.active_document(bill, document_uid) is None:
+            raise missing_document()
+        descriptor = self.stage(uid, original) if original else None
+        try:
+            self.finance.transact(
+                [
+                    self.finance.guard("invoices", bill, expected_version, {}),
+                    insert(InvoiceDocumentChange).values(
+                        uid=request_uid,
+                        invoice_uid=uid,
+                        document_uid=document_uid,
+                        invoice_version=expected_version + 1,
+                        action=action,
+                        descriptor=descriptor,
+                        actor_uid=self.finance.actor_uid,
+                        occurred_at=datetime.now(timezone.utc),
+                    ),
+                    self.finance.audit(
+                        "invoices",
+                        uid,
+                        f"{action}-invoice-document",
+                        expected_version + 1,
+                        ["supporting_documents"],
+                    ),
+                ]
+            )
+        except FinanceError as error:
+            if error.code not in {"conflict", "constraint_conflict"} or not self.document_replay(
+                uid, document_uid, action, request_uid, original
+            ):
+                raise
+        return self.finance.get("invoices", uid)
+
+    def document_replay(self, uid, document_uid, action, request_uid, original):
+        model = InvoiceDocumentChange
+        rows = self.finance.store.read(select(model.__table__).where(model.uid == request_uid))
+        if not rows:
+            return False
+        row = rows[0]
+        descriptor = row["descriptor"] or {}
+        if (
+            row["invoice_uid"] != str(uid)
+            or row["document_uid"] != str(document_uid)
+            or row["actor_uid"] != str(self.finance.actor_uid)
+            or row["action"] != action
+            or original is not None
+            and (
+                descriptor.get("sha256") != original.digest
+                or descriptor.get("filename") != original.filename
+                or descriptor.get("media_type") != original.media_type
+            )
+        ):
+            raise FinanceError(409, "request_conflict", "This document request is already in use.")
+        return True

@@ -9,7 +9,6 @@ from sqlalchemy import select
 from api.erp.approval_identity import direct_approver
 from mainsequence.client import User
 from src.erp.base.merchant_aliases import AliasChange
-from src.erp.finance.merchant_aliases import change_alias, party_aliases, view as merchant_alias
 from src.erp.finance.bank_charges import CONTRACT, BankCharges, grant_required
 from src.erp.finance.banking import FENCE_PATH, WORKFLOW, Banking, change_fence, fence_uid
 from src.erp.finance.banking_contracts import (
@@ -27,6 +26,8 @@ from src.erp.finance.banking_contracts import (
     SourceMapping,
 )
 from src.erp.finance.errors import FinanceError
+from src.erp.finance.merchant_aliases import change_alias, party_aliases
+from src.erp.finance.merchant_aliases import view as merchant_alias
 from src.erp.finance.merchant_resolution import (
     AcceptedAssignment,
     MerchantAssignment,
@@ -41,6 +42,15 @@ from src.erp.finance.recurring import (
     changes,
     evaluate,
 )
+from src.erp.finance.statement_contracts import (
+    StatementAccount,
+    StatementDecision,
+    StatementMapping,
+    StatementPage,
+    StatementReceipt,
+    StatementRow,
+)
+from src.erp.finance.statements import Statements
 from src.erp.user_preferences.admission import guard_active, lock_admission, require_integration
 from src.erp.user_preferences.connector_registry import (
     banking_registration,
@@ -170,6 +180,38 @@ def banking_routes(service, store, *, local):
             raise grant_required()
         require_workflow_admin(binding, lambda: owner)
         return BankCharges(finance, environment, policy, local=local, scheduled=scheduled)
+
+    def statement_peer(request):
+        return Statements(charge_peer(request, BANKING_ADMISSION_KEY, requester_required=True))
+
+    @router.post(ROOT + "/intake/statements/accounts/", response_model=StatementMapping)
+    def statement_account(request: Request, payload: StatementAccount):
+        return statement_peer(request).register(payload)
+
+    @router.post(ROOT + "/intake/statements/", response_model=StatementReceipt)
+    def statement_row(request: Request, payload: StatementRow):
+        return statement_peer(request).admit(payload)
+
+    @router.get(ROOT + "/intake/statements/", response_model=StatementPage)
+    def statement_history(
+        request: Request,
+        bank_account_uid: UUID,
+        movement_uid: UUID | None = None,
+        review: bool = False,
+        page_index: int = Query(default=0, ge=0, le=100_000),
+    ):
+        return Statements(saved_vendor(request)).history(
+            bank_account_uid, movement_uid=movement_uid, review=review, page_index=page_index
+        )
+
+    @router.post(ROOT + "/intake/statements/{receipt_uid}/decision/", response_model=StatementReceipt)
+    def statement_decision(request: Request, receipt_uid: UUID, payload: StatementDecision):
+        direct_approver(request, local=local, error=FinanceError)
+        current = saved_vendor(request)
+        policy = require_integration(current.scope, BANKING_ADMISSION_KEY, local=local)
+        require_workflow_admin(policy["connector_binding"],
+                               lambda: connector_request_person(current.actor, current.scope, local=local))
+        return Statements(current, policy).decide(receipt_uid, payload)
 
     @router.get(ROOT + "/intake/")
     def discovery(

@@ -247,7 +247,7 @@ class Banking:
             )
         return self.save_source_mapping(source, connector.binding.installation_uid, command.bank_account_uid)
 
-    def save_source_mapping(self, source, installation_uid, bank_account_uid, *, guards=()):
+    def save_source_mapping(self, source, installation_uid, bank_account_uid, *, guards=(), finalize=None):
         self.finance.require("finance.configure")
         company_uid = source.company_uid
         currency_uid, currency_code = self.company_bank_currency(company_uid)
@@ -259,6 +259,9 @@ class Banking:
             )
         previous = self.source_mapping(installation_uid, source.uid)
         if previous:
+            if finalize:
+                # A concurrent approval appeared after the caller inspected this source.
+                raise stale()
             account = self.account(previous["bank_account_uid"])
             self.require_account_company(account, company_uid)
             self.require_account_currency(account, currency_uid)
@@ -325,8 +328,11 @@ class Banking:
                 ),
             ]
         )
+        result = {"mapping_uid": mapping_uid, "bank_account_uid": account_uid, "version": 1}
+        if finalize:
+            return finalize(steps, result)
         self.finance.transact(steps)
-        return {"mapping_uid": mapping_uid, "bank_account_uid": account_uid, "version": 1}
+        return result
 
     @staticmethod
     def require_account_company(account, company_uid):
@@ -555,8 +561,18 @@ class Banking:
                     }
                 )
                 continue
+            from .statements import upload_for_live
+
+            try:
+                matched = upload_for_live(self, account, evidence)
+            except FinanceError as error:
+                if error.code != "correction_review":
+                    raise
+                items.append({**result, "outcome": "correction_review"})
+                continue
             details = {
                 "kind": "source",
+                "matched_upload_uid": matched["uid"] if matched else None,
                 "binding": command.binding,
                 "evidence": evidence.model_dump(mode="json"),
                 "mapping_uid": str(mapping["uid"]),
@@ -566,6 +582,10 @@ class Banking:
             review = self.save_review(
                 account, evidence.transaction, details=details, party=command.party_uid
             )
+            if matched:
+                review["candidate_movements"] = [
+                    row for row in review["candidate_movements"] if row["uid"] == matched["uid"]
+                ]
             items.append(
                 {
                     **result,
@@ -774,6 +794,9 @@ class Banking:
                     "invalid_reversal_link",
                     "Choose the original booking in the same account and currency",
                 )
+        if (movement and movement["evidence"].get("entry_kind") in {"repayment", "refund"}
+                and command.action == "post_customer_receipt"):
+            raise FinanceError(422, "invalid_receipt", "Review this statement credit separately")
         if command.action == "link_duplicate":
             if not evidence or str(command.target_movement_uid) not in snapshot["duplicates"]:
                 raise stale()
@@ -969,6 +992,9 @@ class Banking:
             or mapping["version"] != command.expected_mapping_version
         ):
             raise stale()
+        if linked := details.get("matched_upload_uid"):
+            if command.action != "link_duplicate" or command.target_movement_uid != uid(linked):
+                raise stale()
         guards = (
             one_guard(self.fence_query(command.binding, evidence), "bank_grant_open"),
             one_guard(

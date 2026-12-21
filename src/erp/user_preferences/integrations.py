@@ -2,9 +2,9 @@
 
 from dataclasses import dataclass
 from importlib.resources import files
+from uuid import UUID
 
 import yaml
-from uuid import UUID
 
 from src.erp.modules import REQUIRED_MODULES, module_closure
 
@@ -14,6 +14,7 @@ from .schemas import WorkflowSettings
 LEGACY = yaml.safe_load(files("config.erp").joinpath("connector-compatibility.yaml").read_text(encoding="utf-8"))
 CRM_IMPORT_PERMISSIONS = frozenset({"crm.read", "crm.transfer.import"})
 LOCAL_TOKEN_HEADER = "X-ERP-Connector-Local-Token"
+FINANCE_DRIVE = "google-workspace.finance.drive-import"
 BANKING_CONNECTOR = "banking"
 BANKING_WORKFLOW = "finance.bank-reconciliation"
 BANKING_ADMISSION_KEY = f"{BANKING_CONNECTOR}.{BANKING_WORKFLOW}"
@@ -43,6 +44,10 @@ WORKFLOWS = {
         Workflow(
             "finance.mail-import", "finance", "Import emailed bills", "gmail.erp-import",
             ("gmail.erp-import",), frozenset({"finance.read", "finance.write"}),
+        ),
+        Workflow(
+            "finance.drive-import", "finance", "Import Drive invoices", "drive.erp-import",
+            ("drive.erp-import",), frozenset({"finance.read", "finance.write"}),
         ),
         Workflow(
             BANKING_WORKFLOW, "finance", "Bank reconciliation", "banking.transactions",

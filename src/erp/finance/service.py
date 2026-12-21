@@ -57,7 +57,12 @@ class Service:
         self.require("finance.read")
         model = self.model(resource)
         uid = UUID(str(uid))
-        rows = self.store.read(select(model.__table__).where(model.uid == uid).limit(1))
+        columns = (model.__table__,)
+        if resource == "invoices":
+            from .collection_methods import expose_method, invoice_projection
+
+            columns = invoice_projection(self.store)
+        rows = self.store.read(select(*columns).where(model.uid == uid).limit(1))
         if not rows:
             raise FinanceError(404, "not_found", "Finance record not found")
         row = rows[0]
@@ -76,6 +81,7 @@ class Service:
             else "unpaid"
         )
         if resource == "invoices":
+            expose_method(row, detail=True)
             row["lines"] = self.store.read(
                 select(InvoiceLine.__table__)
                 .where(InvoiceLine.invoice_uid == uid)
@@ -132,6 +138,11 @@ class Service:
             )
         if state:
             terms.append(model.state == state)
+        projection = None
+        if resource == "invoices":
+            from .collection_methods import expose_method, invoice_projection
+
+            projection = invoice_projection(self.store)
         page = read_page(
             self.store,
             model.__table__,
@@ -139,7 +150,11 @@ class Service:
             (model.created_at.desc(), model.uid),
             page_index=page_index,
             page_size=page_size,
+            projection=projection,
         )
+        if resource == "invoices":
+            for row in page["items"]:
+                expose_method(row)
         return reference_page(page, model=model)
 
     def transact(self, steps):
@@ -232,13 +247,24 @@ class Service:
         lines = []
         if resource == "invoices":
             for position, line in enumerate(data.lines, 1):
-                net = self.quantize(
-                    Decimal(line.quantity)
-                    * Decimal(line.unit_price)
-                    * (1 - Decimal(line.discount) / 100),
-                    refs["snapshot"],
-                )
-                tax = self.quantize(net * Decimal(line.tax_rate) / 100, refs["snapshot"])
+                snapshot = refs["snapshot"]
+                rate = Decimal(line.tax_rate) / 100
+                if line.line_amount is None:
+                    net = self.quantize(
+                        Decimal(line.quantity)
+                        * Decimal(line.unit_price)
+                        * (1 - Decimal(line.discount) / 100),
+                        snapshot,
+                    )
+                    tax = self.quantize(net * rate, snapshot)
+                else:
+                    amount = self.quantize(line.line_amount, snapshot, strict=True)
+                    if line.amount_basis == "gross":
+                        net = self.quantize(amount / (1 + rate), snapshot)
+                        tax = amount - net
+                    else:
+                        net = amount
+                        tax = self.quantize(net * rate, snapshot)
                 lines.append(
                     {
                         "uid": uuid4(),
@@ -265,7 +291,7 @@ class Service:
             result["lines"] = [
                 {
                     key: line[key]
-                    for key in ("description", "quantity", "unit_price", "discount", "tax_rate")
+                    for key in ("description", "quantity", "unit_price", "discount", "tax_rate", "line_amount", "amount_basis")
                 }
                 for line in row["lines"]
             ]
@@ -288,6 +314,8 @@ class Service:
             raise FinanceError(
                 409, "conflict", "Only the current draft can be edited; reload and review"
             )
+        if old and resource == "invoices" and "due_date" not in payload:
+            payload = {**payload, "due_date": old["due_date"]}
         target = uid or UUID(str(request_uid))
         values, lines = self.prepare(resource, payload, target, planned_party=planned_party)
         if resource == "invoices":
@@ -298,6 +326,10 @@ class Service:
             reference = old["snapshot"].get("supplier_reference") if old else supplier_reference
             if reference:
                 values["snapshot"]["supplier_reference"] = reference
+            if old:
+                for field in ("document_source", "document_segment"):
+                    if field in old["snapshot"]:
+                        values["snapshot"][field] = old["snapshot"][field]
         if (
             old
             and resource == "invoices"
@@ -421,6 +453,10 @@ class Service:
                     "Currency precision changed; review and save the draft before posting",
                 )
             steps = self.posting_steps(resource, row, "post")
+            if resource == "invoices" and row["kind"] == "vendor":
+                from .invoice_files import expense_guards
+
+                steps = [*expense_guards(row, row["invoice_file"]), *steps]
             values = {"state": "posted", "posted_at": now()}
         elif action == "void":
             if not reason.strip():

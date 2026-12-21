@@ -222,3 +222,139 @@ Environment, company, bank account, adapter, installation and source account.
 The peer supplier-resolution operation returns the decision and version.
 The reconciliation feed recomputes the fingerprint for open debits. Identity
 alone cannot authorize settlement or verify the invoice issuer.
+
+## Supplier document delivery receipts
+
+The Finance readiness response advertises `finance.document-admission@v1` in
+`contracts`. Existing mail-import wire 1 remains available. The new receipt
+operations use the vendor assertion and upload from erp-mail-contracts 0.1.7.
+They are specific to Finance. A receipt records one admitted delivery. Its
+target is an invoice or employee expense. A review can have no target yet.
+
+### Connector operations
+
+POST to `/api/erp/v1/integrations/{key}/document-admission/` as the registered
+connector for the enrolled person. Use `google-workspace.finance.mail-import`
+for source `inbox`. Drive needs a distinct `google-workspace.finance.drive-import`
+binding with capability `drive.erp-import` and source `drive`. Check access
+to the original before each delivery.
+
+For both bindings, POST actor_uid, installation_uid and binding_generation to
+`/api/erp/v1/integrations/{key}/operating-companies/` before selecting a company.
+Use `FinanceMailboxCompanyQuery` and `FinanceMailboxCompanies` from the same
+package for either source. Each item in `items` has `uid` and `display_name`.
+Use default_operating_company_uid only if present among those choices. Drive
+requires its own enabled binding, current installation, generation, authorized
+person with base.read and finance.write, and active Base and Finance modules.
+Recheck choices before provider reads. Stop that request on denied, stale or
+empty choices. There is no fallback to Inbox.
+
+Include `contract`, actor_uid, installation_uid, binding_generation, request_uid,
+source, event_uid, default_operating_company_uid, segment, original_sha256 and
+assertion. The event UUID identifies one opaque source delivery including the
+segment. Use a positive segment ordinal and the lowercase SHA-256 digest of the
+unchanged file. Include invoice_file as filename, media_type and content_base64.
+Use execute=false for preflight, then execute=true to save. Omission of the file
+with execute=true records pending_original. Supply it with the same event and
+digest and a fresh request to complete the delivery.
+
+After a lost response POST the original contract, actor_uid, installation_uid,
+binding_generation and request_uid to the sibling `document-receipts/` route.
+It returns the current authorized receipt. A changed operation body under a used
+request UUID conflicts. Keep a pending request on a timeout. Record item-level
+denials privately at source. Neither a duplicate nor a denial changes connector
+state. Use independent requests for subsequent items.
+
+### Finance review
+
+| Method and relative path | Result |
+| --- | --- |
+| GET `document-deliveries/?target_kind=invoice&target_uid={uuid}` | Current receipts for the bill. Use expense for an employee expense. |
+| GET `document-deliveries/?review=true` | Open or deferred items. Optional operating_company_uid narrows the current Environment. |
+| POST `document-deliveries/{receipt_uid}/decision/` | Versioned decision by a direct Finance writer. |
+| GET `document-deliveries/operations/{request_uid}/` | The caller's recorded decision result. |
+
+Lists contain contract, items, page_index and has_next. Start at page_index 0
+with 25 items per page. Each receipt contains contract, receipt_uid, version,
+source, status, operating_company_uid, operating_company_display_name, reference,
+target_kind, target_uid, target_version, original_confirmed, original_sha256,
+differences, candidates, actions and occurred_at. Unknown values and unassigned
+target fields are null. Finance views omit the private digest by returning null.
+A source confirmation describes the retained bytes. Check target_uid separately.
+Typical outcomes are ready in preflight, pending_original, created, existing,
+review, deferred, linked or separate. Version 1 is the first persisted result.
+
+Send request_uid, expected_version, action and reason (1–500 characters).
+For link send target_kind, target_uid and expected_target_version from the
+chosen candidate. Each candidate has a display_name. For separate supply a
+distinct_reference (1–160 characters) from the reviewed evidence. Defer leaves
+the review open. Only use advertised actions. Compare terms and original
+differences with the actual record. Linking a rescan leaves the existing
+original intact. Linking a missing original can attach it with its invoice
+version guard. Drive deliveries create drafts and cannot inherit an Inbox
+posting policy. No admission or decision records a payment.
+
+## Reviewed bank and card statements
+
+Look for `finance.statement-intake@v1` in Finance readiness `contracts`.
+Use the registered `banking.finance.bank-reconciliation` connector with a
+verified requester. The source operates without a live grant. The existing
+live resolve and commit operations still require one.
+
+An authorized Banking configurator with finance.configure can POST to
+`/api/erp/v1/integrations/banking.finance.bank-reconciliation/bank-account-options/`.
+Send actor_uid, installation_uid, binding_generation, operating_company_uid
+and a nullable source_account_uid. The response includes currency_code,
+linked_account_uid and items with uid and a masked display_name. The list
+includes the first 100 labels for the selected company and currency. Preserve
+the original upload source.uid. Pass it as source_account_uid to include its
+linked account even beyond that limit. Check the expected company, currency,
+linked account, person and private file authorization before access. A null
+link does not establish a mapping. A source from another company is denied.
+
+| Method and relative path | Purpose |
+| --- | --- |
+| POST `intake/statements/accounts/` | A Finance configurator approves one masked bank or credit_card upload source. |
+| POST `intake/statements/` | A Finance writer submits one confirmed booked row. |
+| GET `intake/statements/?bank_account_uid={uuid}` | Read permitted provenance, optionally filtered by movement_uid or review=true. Same page envelope as delivery history. |
+| POST `intake/statements/{receipt_uid}/decision/` | A direct writer chooses link or separate after reviewing an overlap. |
+| GET `intake/operations/{request_uid}/` | Read back a personal decision. Connectors add binding=banking.finance.bank-reconciliation for their own submissions. |
+
+Both connector requests carry contract, actor_uid, installation_uid,
+binding_generation and request_uid. Register account_kind and source with
+uid, company_uid, adapter_key=user_upload, masked_label (up to four digits),
+currency_code and a keyed account_fingerprint. Optionally select the existing
+bank_account_uid. Use an independent upload source UUID. The mapping result
+contains contract, account_kind, mapping_uid, bank_account_uid and version.
+
+For a confirmed row include origin=user_upload, source_account_uid,
+bank_account_uid, operating_company_uid, expected_mapping_version, batch_uid,
+evidence_uid, statement_sha256, page, row_locator, entry_kind, transaction and
+confirmed=true. Row numbers are one-based across the complete file. Keep the
+restricted original with Banking. Include a booking_digest only for a strong
+bank identifier comparable to the registered provider transaction digest.
+The transaction carries booking_status=booked, booking_date, signed_amount as
+a decimal string and currency_code. A purchase or debit is negative. Refund,
+repayment and credit are positive. Reversals carry correction=reversal.
+Verify all pages and balances in Banking before submission. For a card,
+-100 opening plus -30, -30, +10 and +40 closes at -110 (EUR 110 owing).
+
+Results include contract, origin, receipt_uid, version, bank_account_uid,
+account_kind, outcome, movement_uid, movement_version, entry_kind, booking_date,
+signed_amount, currency_code, page, row_locator, evidence_uid, reason, actions
+and candidates. Only the original submitting actor can see evidence_uid.
+Outcome recorded or linked identifies the movement. A review has null movement
+fields. A reviewer supplies request_uid, expected_version, action and reason.
+Link requires movement_uid and expected_movement_version from a candidate.
+Each candidate has movement_uid, version, display_name, origin, booking_date,
+signed_amount, currency_code and nullable page and row_locator. A strong
+booking digest repeated on two ordinals of the same original contradicts
+row identity and yields HTTP 409 `correction_review` on that row.
+Separate creates a distinct movement. The result has outcome linked or
+separate and the new receipt version. The original operation stays replayable.
+
+HTTP 404 with `operation_not_found` means the request was not found for this
+actor and scope. Check the original binding before resending an unchanged
+request. Never infer a successful write after a timeout. An HTTP 409 requires
+review of the conflict. Continue unrelated rows. Neither uploading nor linking
+a movement authorizes an automatic payment or replaces an allocation.

@@ -53,3 +53,21 @@ Purchasing can create one full received-order draft vendor bill through an autho
 Finance plan. Commercial source terms stay locked; dates/tax remain editable. Returns
 require financial review and never imply automatic credits. Finance revision 0002
 owns the nullable unique Purchasing source reference; existing manual/Sales flows remain.
+
+## Multiple deliveries and one obligation
+
+A supplier may send the same A-104 invoice to two people. Finance can confirm
+both deliveries against one bill when the supplier, company, buyer, printed
+reference, terms, segment and original agree. A new scan with different bytes
+can require a reviewer. Linking records that decision while preserving the
+bill's original and payment history. An item without a confirmed target remains
+in review. Another person's mailbox details stay private.
+
+## Statement-only accounts
+
+An approved upload source can point to an existing company account or a new
+bank or credit card account. Several sources can describe one booked movement.
+Two equal purchases with separate statement ordinals can also be distinct.
+Use the cited page, row and booking identity when deciding an overlap. A card
+repayment reduces debt. A statement records evidence of movement. Posting an
+invoice and settling it are independent Finance decisions.
