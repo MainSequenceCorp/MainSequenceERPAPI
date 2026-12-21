@@ -1,4 +1,4 @@
 interface:
-  display_name: "CRM frontend verification"
-  short_description: "CRM frontend verification with pinned Main Sequence contracts"
-  default_prompt: "Use $verify-mainsequence-crm-frontend to implement the requested CRM work using current code, maintained documentation and installed SDK contracts."
+  display_name: "CRM frontend verification issue"
+  short_description: "Draft a GitHub issue for frontend verification"
+  default_prompt: "Use $verify-mainsequence-crm-frontend to draft a Main-Sequence-ERP dependency issue from local API evidence."

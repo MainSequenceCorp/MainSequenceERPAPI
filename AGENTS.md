@@ -1,5 +1,43 @@
 # Repository instructions
 
+## Read across repositories, change only the assigned repository
+
+Before any work, confirm `pwd -P` and `git rev-parse --show-toplevel` identify
+the assigned checkout and `git remote get-url origin` identifies
+`MainSequenceCorp/MainSequenceERPAPI`. Stop and report a mismatch or missing
+identity.
+
+**Read-only cross-repository inspection is allowed.** For diagnosis, design
+and review, you may enter existing checkouts or use authorized remote source
+tools to search, read and compare relevant code, tests, documentation,
+configuration and Git history. Inspection requires no GitHub issue or
+additional approval. Identify the repository and revision when reporting
+findings. Distinguish local edits from released and running behavior.
+
+Keep all changes, builds, tests, commits and release work in the assigned repository.
+Never clone, modify, run, build, test, commit, push or deploy another project.
+This includes indirect actions through linked paths, worktrees, scripts,
+shared launchers, remote tools or delegation. Use published interfaces for
+integration. Reading source alone cannot verify a deployment.
+
+**Coordinate work owned elsewhere through GitHub issues only.**
+Follow the [development protocol](.agents/skills/domains/erp/development/develop-erp-api/references/development-protocol.md#repository-scope).
+From here, verify the owning repository through issue metadata, search and
+reuse a matching issue or file one only when authorized. Include sanitized
+evidence, expected and actual behavior, the required contract and acceptance
+tests. Link `owner/repo#number` and mark only the affected local work blocked.
+If access, identity or authorization is missing, keep a draft and report the
+blocker. Continue independent work. The owning agent handles its ADR, code,
+tests, release and issue closure. Resume against the verified available contract,
+test locally and resolve or close only this repository's issues when authorized.
+
+## Development and release
+
+For development, investigation, issue creation or architectural review in
+MainSequenceERPAPI, use [develop-erp-api](.agents/skills/domains/erp/development/develop-erp-api/SKILL.md).
+Follow its evidence and ownership rules and the [engineering issue template](.github/ISSUE_TEMPLATE/engineering-change.md).
+Write or amend an ADR before implementing an architectural change.
+
 Module development, mutation tests and first deployments must use verified
 MetaTables local mode (ready SQLite runtime and expected local DataSource).
 Platform deployment requires explicit user approval after local verification.
@@ -7,7 +45,7 @@ Do not push commits/tags or reconcile workflows that can deploy before approval.
 Local commits do not authorize deployment. ERP Base is the first expansion module;
 CRM extraction is a separate later step. Each module owns its models and
 migration history and follows ADR, development, testing, deployment and frontend
-integration. Module API ADRs exclude new Agent and MCP work.
+integration through linked issues. Module API ADRs exclude new Agent and MCP work.
 
 Base work under `src/erp/base/`, `api/erp/base/`, `tests/erp/base/`,
 `docs/base/`, `documentation/base/`, `engineering/base/`, `apps/base/`, and
@@ -21,16 +59,14 @@ Maintain each business domain independently. CRM work in `src/erp/crm/`,
 must read [.agents/domains/crm/AGENTS.md](.agents/domains/crm/AGENTS.md) before editing.
 This also applies when changing the root composition, toolchain or workflows for CRM.
 
-Project-owned skills live in `.agents/skills/domains/crm/development/` and,
-where present, `.agents/skills/domains/crm/usage/`. Installed SDK skill
+Project-owned skills live under `.agents/skills/domains/`. Installed SDK skill
 namespaces remain managed by their installers. Preserve injected identity,
 existing public contracts and the repository's deployment resource identities.
 
-Every ERP model or project ontology change also requires reviewing the shared
-React relationship map in the companion Main Sequence ERP frontend checkout
-(`main-sequence-crm`). Follow its project skill at
-`.agents/skills/domains/erp/development/maintain-erp-relationship-map/SKILL.md`
-and deliver the matching graph update with the model change.
+For every ERP model or project ontology change, document the relationship
+impact here and request frontend map review and any matching graph or form
+changes through a linked `MainSequenceCorp/Main-Sequence-ERP` dependency issue.
+The frontend agent owns map updates and verification.
 
 The separately deployed CRM assistant uses `.tau/SYSTEM.md` and its effective
 CRM tool catalogue. In CRM chat, these coding

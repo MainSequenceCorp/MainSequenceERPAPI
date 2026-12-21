@@ -5,24 +5,24 @@ description: "Implement the existing-identity FastAPI CRM routes, strict domain 
 
 # CRM FastAPI contracts
 
+## Repository scope
+
+Verify the Git root and origin under the [root instructions](../../../../../../AGENTS.md#read-across-repositories-change-only-the-assigned-repository).
+Read-only inspection of other repositories is allowed. Keep changes and execution in the assigned repository.
+Coordinate external work through GitHub issues under the [development protocol](../../../erp/development/develop-erp-api/references/development-protocol.md#repository-scope).
+
 ## Read before changing code
 
-Read the owning repository's `AGENTS.md`, current implementation and tests,
-and the maintained documentation for the affected surface. Paths below are
-relative to the named checkout; API and frontend are separate repositories.
+Read the [CRM instructions](../../../../../domains/crm/AGENTS.md), local implementation,
+tests and documentation for the affected surface.
 
 - API: `docs/crm/api/index.md`, `docs/crm/api/route-index.md`, `docs/crm/api/conventions.md`,
   `src/erp/crm/models/`, `src/erp/crm/services/`, and route/contract tests under `tests/`.
-- Frontend: `src/api.ts` and the installed Command Center contract schemas/fixtures.
+- Use published Command Center schemas and fixtures. Request client checks through a Main-Sequence-ERP issue.
 
-Read the matching installed SDK skills. Main Sequence and Tau guidance lives
-in the API checkout; Command Center guidance lives in the frontend checkout.
-Never edit SDK-owned skills during application work:
+Read the relevant locally installed SDK skills. Preserve SDK-owned files.
 
 - `.agents/skills/mainsequence/application_surfaces/api_surfaces/SKILL.md`
-- `.agents/skills/command-center/contracts/implement-command-center-contract/SKILL.md`
-- `.agents/skills/command-center/contracts/implement-resource-collection-contract/SKILL.md`
-- `.agents/skills/command-center/contracts/implement-bulk-actions-contract/SKILL.md`
 
 For optional module routes and public provider ingress, also read
 `.agents/skills/domains/crm/development/build-mainsequence-crm-extensions/SKILL.md`.

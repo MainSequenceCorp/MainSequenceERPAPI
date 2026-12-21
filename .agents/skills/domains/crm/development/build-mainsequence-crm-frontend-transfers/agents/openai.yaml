@@ -1,4 +1,4 @@
 interface:
-  display_name: "CRM migration frontend"
-  short_description: "CRM migration frontend with pinned Main Sequence contracts"
-  default_prompt: "Use $build-mainsequence-crm-frontend-transfers to implement the requested CRM work using current code, maintained documentation and installed SDK contracts."
+  display_name: "CRM migration frontend issue"
+  short_description: "Draft a GitHub issue for CRM transfer screens"
+  default_prompt: "Use $build-mainsequence-crm-frontend-transfers to draft a Main-Sequence-ERP dependency issue from local API evidence."

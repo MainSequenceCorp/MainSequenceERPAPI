@@ -5,18 +5,22 @@ description: "Build the CRM storage and integrity layer using SQLAlchemy-authore
 
 # CRM MetaTables backend
 
+## Repository scope
+
+Verify the Git root and origin under the [root instructions](../../../../../../AGENTS.md#read-across-repositories-change-only-the-assigned-repository).
+Read-only inspection of other repositories is allowed. Keep changes and execution in the assigned repository.
+Coordinate external work through GitHub issues under the [development protocol](../../../erp/development/develop-erp-api/references/development-protocol.md#repository-scope).
+
 ## Read before changing code
 
-Read the owning repository's `AGENTS.md`, current implementation and tests,
-and the maintained documentation for the affected surface. Paths below are
-relative to the named checkout; API and frontend are separate repositories.
+Read the [CRM instructions](../../../../../domains/crm/AGENTS.md), local implementation,
+tests and documentation for the affected surface.
 
 - API: `docs/crm/delivery/persistence.md`, affected pages under `docs/crm/concepts/`,
   `src/erp/crm/metatables/`, `src/erp/crm/migrations/`, `src/erp/crm/repositories/`, and
   `tests/erp/crm/integration/test_migrations.py` / `tests/erp/crm/integration/test_catalog.py`.
 
-Read the installed MetaTables client skills in the API checkout; never edit
-them during application work:
+Read the locally installed MetaTables skills. Preserve SDK-owned files.
 
 - `.agents/skills/metatables/metatables-meta-tables/SKILL.md`
 - `.agents/skills/metatables/metatables-migrations/SKILL.md`

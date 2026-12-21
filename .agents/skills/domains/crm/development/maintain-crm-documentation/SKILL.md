@@ -5,6 +5,12 @@ description: Keep this repository's MkDocs CRM concepts, HTTP API reference, and
 
 # Maintain CRM documentation
 
+## Repository scope
+
+Verify the Git root and origin under the [root instructions](../../../../../../AGENTS.md#read-across-repositories-change-only-the-assigned-repository).
+Read-only inspection of other repositories is allowed. Keep changes and execution in the assigned repository.
+Coordinate external work through GitHub issues under the [development protocol](../../../erp/development/develop-erp-api/references/development-protocol.md#repository-scope).
+
 Use this skill in the same task as any material CRM model or functionality
 change. The documentation source is `docs/crm/`; `mkdocs.yml` is its navigation.
 Do not defer the update to an unspecified later task.

@@ -1,4 +1,4 @@
 interface:
-  display_name: "CRM embedded frontend shell"
-  short_description: "CRM embedded frontend shell with pinned Main Sequence contracts"
-  default_prompt: "Use $build-mainsequence-crm-frontend-shell to implement the requested CRM work using current code, maintained documentation and installed SDK contracts."
+  display_name: "CRM embedded frontend shell issue"
+  short_description: "Draft a GitHub issue for CRM startup and routing"
+  default_prompt: "Use $build-mainsequence-crm-frontend-shell to draft a Main-Sequence-ERP dependency issue from local API evidence."

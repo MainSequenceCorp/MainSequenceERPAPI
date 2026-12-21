@@ -1,4 +1,4 @@
 interface:
-  display_name: "CRM resource screens"
-  short_description: "CRM resource screens with pinned Main Sequence contracts"
-  default_prompt: "Use $build-mainsequence-crm-frontend-resources to implement the requested CRM work using current code, maintained documentation and installed SDK contracts."
+  display_name: "CRM resource screens issue"
+  short_description: "Draft a GitHub issue for record lists, forms and pickers"
+  default_prompt: "Use $build-mainsequence-crm-frontend-resources to draft a Main-Sequence-ERP dependency issue from local API evidence."

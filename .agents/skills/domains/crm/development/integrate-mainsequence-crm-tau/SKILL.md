@@ -5,19 +5,22 @@ description: "Add a separately deployed Tau assistant to an already functioning 
 
 # CRM Tau integration
 
+## Repository scope
+
+Verify the Git root and origin under the [root instructions](../../../../../../AGENTS.md#read-across-repositories-change-only-the-assigned-repository).
+Read-only inspection of other repositories is allowed. Keep changes and execution in the assigned repository.
+Coordinate external work through GitHub issues under the [development protocol](../../../erp/development/develop-erp-api/references/development-protocol.md#repository-scope).
+
 ## Read before changing code
 
-Read the owning repository's `AGENTS.md`, current implementation and tests,
-and the maintained documentation for the affected surface. Paths below are
-relative to the named checkout; API and frontend are separate repositories.
+Read the [CRM instructions](../../../../../domains/crm/AGENTS.md), local implementation,
+tests and documentation for the affected surface.
 
 - API: `docs/crm/concepts/assistant.md`, `docs/crm/api/mcp.md`,
   `docs/crm/crm_core/adrs/0005-crm-application-mcp.md`, `.tau/SYSTEM.md`,
   `api/erp/crm/mcp_tools.py`, `api/agents/crm/`, and `tests/erp/crm/agent/test_tau_runtime.py`.
 
-Read the matching installed SDK skills. Main Sequence and Tau guidance lives
-in the API checkout; Command Center guidance lives in the frontend checkout.
-Never edit SDK-owned skills during application work:
+Read the relevant locally installed SDK skills. Preserve SDK-owned files.
 
 - `.agents/skills/ms_tau_sdk/tau_repository_integration/SKILL.md`
 - `.agents/skills/ms_tau_sdk/tau_project_customization/SKILL.md`

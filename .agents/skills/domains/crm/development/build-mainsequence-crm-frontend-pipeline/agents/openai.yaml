@@ -1,4 +1,4 @@
 interface:
-  display_name: "CRM pipeline and merge UI"
-  short_description: "CRM pipeline and merge UI with pinned Main Sequence contracts"
-  default_prompt: "Use $build-mainsequence-crm-frontend-pipeline to implement the requested CRM work using current code, maintained documentation and installed SDK contracts."
+  display_name: "CRM pipeline and merge UI issue"
+  short_description: "Draft a GitHub issue for board moves and contact merges"
+  default_prompt: "Use $build-mainsequence-crm-frontend-pipeline to draft a Main-Sequence-ERP dependency issue from local API evidence."
