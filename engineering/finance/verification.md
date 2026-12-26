@@ -133,3 +133,40 @@ the staged whitespace check passed.
 The isolated rerun resolves the earlier local regression gap. Existing
 connector grants, authenticator credentials and other workspaces were
 never imported. The deployment and real-provider checks remain outstanding.
+
+## Reviewed CSV and JSON exports · 26 December 2026
+
+[API #28](https://github.com/MainSequenceCorp/MainSequenceERPAPI/issues/28)
+extends the reviewed statement contract with `finance.export-intake@v1`.
+Tested local changes against main f527291. The dedicated API test bundle
+was built from 1,010 tracked files and the seven relevant Python changes.
+Only the new route and readiness edits from the two mixed API files were
+included. Verified the distinct private MetaTables SQLite file, bootstrap
+readiness and expected DataSource before installing isolated Base, Settings
+and Finance fixtures. Finance remains at revision 0012.
+
+Eleven tests passed together with two warnings. The selection comprised
+`tests/erp/finance/test_exports.py`, `test_statements.py` and the two
+`test_bank_charges.py` cases for booked credit without payment and
+duplicate correction with schedule enrollment. The initial expanded run
+compared the entire account across writes. The version guard legitimately
+advances intake_version on each movement. The corrected assertion checks
+that exact increment and compares every other field unchanged.
+
+Checks covered accepted CSV and nested JSON citations, malformed paths,
+redacted errors, missing permissions, wrong company, stale mapping, request
+recovery, changed ordinals, simultaneous retries, distinct equal purchases,
+both feed orders, candidate visibility, paged statement compatibility,
+review choices, card repayments and a reversing entry. A bank account
+rejected a repayment. No new payment, allocation, grant or mapping followed
+the row admissions. The assembled ERP OpenAPI verified the three new
+responses, ten prior responses and the existing page requirement. Ruff,
+both strict documentation builds and whitespace checks passed.
+
+A temporary Finance app allowed scoped GETs only. API readback confirmed
+two CSV purchases, a held JSON overlap with two candidates, a JSON refund
+and a distinct paged repayment. A write, a wrong account and an unlisted
+route were denied. The app was stopped after consumer readback. The handoff
+and versioned example are in [the issue](https://github.com/MainSequenceCorp/MainSequenceERPAPI/issues/28#issuecomment-8095322891).
+Banking owns original parsing and model consent. No real files, model call,
+live payment, remote push or platform deployment was exercised here.

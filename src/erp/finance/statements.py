@@ -54,6 +54,12 @@ def upload_for_live(bank, account, evidence):
 
 
 class Statements:
+    contract = CONTRACT
+    row_type = StatementRow
+    receipt_type = StatementReceipt
+    page_type = StatementPage
+    private_fields = ("evidence_uid",)
+
     def __init__(self, bank, policy=None):
         self.bank = bank
         self.finance = bank.finance
@@ -198,7 +204,14 @@ class Statements:
         page = details.get("statement_page")
         ordinal = details.get("statement_row")
         source = "user_upload" if ordinal else "other"
-        suffix = f"page {page}, row {ordinal}" if ordinal else f"booking {movement['uid'][:8]}"
+        if details.get("source_format") == "csv":
+            suffix = f"CSV record {details['csv_record']}"
+        elif details.get("source_format") == "json":
+            suffix = f"JSON row {ordinal}"
+        elif page and ordinal:
+            suffix = f"page {page}, row {ordinal}"
+        else:
+            suffix = f"booking {movement['uid'][:8]}"
         return dict(
             movement_uid=movement["uid"],
             version=movement["version"],
@@ -245,7 +258,13 @@ class Statements:
                     )
                     .limit(1)
                 )
-                require(not same_file and same_booking(movement, tx), "correction_review")
+                recorded_kind = movement["evidence"].get("entry_kind")
+                require(
+                    not same_file
+                    and same_booking(movement, tx)
+                    and (not recorded_kind or recorded_kind == row.entry_kind),
+                    "correction_review",
+                )
                 return marker, movement, []
         # Distinct statement ordinals represent distinct occurrences even at the
         # same price. Never collapse two of them onto an earlier statement row.
@@ -283,22 +302,26 @@ class Statements:
     def project(self, data):
         receipt = data["receipt"].copy()
         if data["command"]["actor_uid"] != str(self.bank.actor):
-            receipt["evidence_uid"] = None
+            for field in self.private_fields:
+                receipt[field] = None
         if "finance.write" not in self.finance.capabilities:
             receipt["actions"] = []
-        return StatementReceipt.model_validate(receipt)
+        return self.receipt_type.model_validate(receipt)
 
     def history(self, account_uid, *, movement_uid=None, review=False, page_index=0):
         self.finance.require("finance.read")
         self.bank.account(account_uid)
         receipt = FinanceDecision.decision["receipt"]
-        filters = [receipt["bank_account_uid"].as_string() == str(account_uid)]
+        filters = [
+            receipt["bank_account_uid"].as_string() == str(account_uid),
+            receipt["contract"].as_string() == self.contract,
+        ]
         if movement_uid:
             filters.append(receipt["movement_uid"].as_string() == str(movement_uid))
         if review:
             filters.append(receipt["outcome"].as_string() == "review")
         rows = latest(self.store, self.scope, ROW, *filters, page_index=page_index)
-        return StatementPage(
+        return self.page_type(
             items=[self.project(row["decision"]) for row in rows[:25]],
             has_next=len(rows) > 25,
             page_index=page_index,
@@ -306,6 +329,7 @@ class Statements:
 
     @exact
     def admit(self, row):
+        require(row.contract == self.contract, "contract_mismatch")
         for attempt in range(3):
             try:
                 return self.save(row)
@@ -318,9 +342,17 @@ class Statements:
         self.finance.require("finance.read")
         self.finance.require("finance.write")
         data = Journal(self.finance, self.scope, ROW, receipt_uid).current
-        if not data:
+        if not data or data["receipt"]["contract"] != self.contract:
             raise FinanceError(404, "review_unavailable", "The review is unavailable")
-        return self.save(StatementRow.model_validate(data["command"]), decision=decision)
+        return self.save(self.row_type.model_validate(data["command"]), decision=decision)
+
+    def citation(self, row):
+        # Page number is part of the v1 idempotency digest.
+        return row.page, {"page": row.page}, {"statement_page": row.page}
+
+    def reserve_locator(self, row, receipt_uid, identity):
+        # A statement's whole-file ordinal is already its authoritative locator.
+        return []
 
     def save(self, row, decision=None):
         kind, account, steps = self.context(row, owner=not decision)
@@ -333,8 +365,9 @@ class Statements:
         if prior := self.bank.get_result(command.request_uid, request_digest):
             return prior
         tx = row.transaction
+        locator, receipt_fields, movement_fields = self.citation(row)
         identity = fingerprint(
-            [row.page, row.entry_kind, row.booking_digest, tx.model_dump(mode="json")]
+            [locator, row.entry_kind, row.booking_digest, tx.model_dump(mode="json")]
         )
         if decision:
             require(
@@ -351,6 +384,8 @@ class Statements:
                 self.project(journal.current).model_dump(mode="json"),
             )
 
+        if not journal.version:
+            steps.extend(self.reserve_locator(row, receipt_uid, identity))
         marker, movement, candidates = self.classify(account, row)
         if decision:
             require(not movement, "stale_review")
@@ -378,7 +413,7 @@ class Statements:
             if candidates
             else "recorded"
         )
-        receipt = StatementReceipt(
+        receipt = self.receipt_type(
             receipt_uid=receipt_uid,
             version=journal.version + 1,
             bank_account_uid=row.bank_account_uid,
@@ -388,7 +423,7 @@ class Statements:
             booking_date=tx.booking_date,
             signed_amount=tx.signed_amount,
             currency_code=tx.currency_code,
-            page=row.page,
+            **receipt_fields,
             row_locator=row.row_locator,
             evidence_uid=row.evidence_uid,
             candidates=candidates if outcome == "review" else [],
@@ -418,7 +453,7 @@ class Statements:
                             **normalized,
                             "origin": "user_upload",
                             "entry_kind": row.entry_kind,
-                            "statement_page": row.page,
+                            **movement_fields,
                             "statement_row": row.row_locator,
                         },
                         party_uid=None,

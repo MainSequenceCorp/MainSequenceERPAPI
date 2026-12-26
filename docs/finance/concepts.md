@@ -71,3 +71,18 @@ Two equal purchases with separate statement ordinals can also be distinct.
 Use the cited page, row and booking identity when deciding an overlap. A card
 repayment reduces debt. A statement records evidence of movement. Posting an
 invoice and settling it are independent Finance decisions.
+
+## Partial activity in a transaction export
+
+A CSV or JSON transaction list can show booked entries without giving the
+period boundaries, opening balance or closing balance. An activity total
+describes only the observed rows. For example, two EUR 30 card purchases
+and a EUR 10 refund change the signed total by EUR -50. The balance due
+remains unknown. A pending overlap should stay outside the posted total.
+
+Check the logical CSV record or the original JSON array entry while reviewing
+a source. Two equal purchases can be separate bookings. A second export of
+either purchase can point to the existing movement. When no strong booking
+identity settles the question, compare the cited entries before linking them
+or recording a separate movement. Account access, connection status and
+payment approvals stay unchanged.

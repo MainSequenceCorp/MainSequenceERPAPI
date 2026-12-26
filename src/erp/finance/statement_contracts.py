@@ -48,7 +48,7 @@ class StatementMapping(Input):
     version: Version
 
 
-class StatementRow(StatementScope):
+class ReviewedRow(StatementScope):
     origin: Literal["user_upload"]
     source_account_uid: UUID
     bank_account_uid: UUID
@@ -57,7 +57,6 @@ class StatementRow(StatementScope):
     batch_uid: UUID
     evidence_uid: UUID
     statement_sha256: DIGEST
-    page: Version
     row_locator: Version
     entry_kind: EntryKind
     booking_digest: DIGEST | None = None
@@ -77,6 +76,10 @@ class StatementRow(StatementScope):
         ):
             raise ValueError("Check the transaction direction and classification")
         return self
+
+
+class StatementRow(ReviewedRow):
+    page: Version
 
 
 class StatementDecision(Input):
@@ -108,8 +111,8 @@ class StatementCandidate(Input):
     currency_code: str
 
 
-class StatementReceipt(Input):
-    contract: Literal["finance.statement-intake@v1"] = CONTRACT
+class UploadReceipt(Input):
+    contract: str
     origin: Literal["user_upload"] = "user_upload"
     receipt_uid: UUID
     version: Version
@@ -122,12 +125,16 @@ class StatementReceipt(Input):
     booking_date: date
     signed_amount: str
     currency_code: str
-    page: Version
     row_locator: Version
     evidence_uid: UUID | None = None
     reason: str | None = None
     actions: list[Literal["link", "separate"]] = Field(default_factory=list)
     candidates: list[StatementCandidate] = Field(default_factory=list)
+
+
+class StatementReceipt(UploadReceipt):
+    contract: Literal["finance.statement-intake@v1"] = CONTRACT
+    page: Version
 
 
 class StatementPage(Input):

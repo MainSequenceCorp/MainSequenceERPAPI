@@ -358,3 +358,47 @@ actor and scope. Check the original binding before resending an unchanged
 request. Never infer a successful write after a timeout. An HTTP 409 requires
 review of the conflict. Continue unrelated rows. Neither uploading nor linking
 a movement authorizes an automatic payment or replaces an allocation.
+
+## Partial CSV and JSON exports
+
+Check GET `/api/finance/v1/ready/` for both
+`finance.statement-intake@v1` and `finance.export-intake@v1`. Reuse the
+approved upload source and account from statement intake. Account approval
+keeps the original statement contract. The Banking connector can send one
+reviewed, confirmed booking per POST to `/api/finance/v1/intake/exports/`.
+Use the reviewed statement fields above with the following changes.
+
+| Field | CSV | JSON |
+| --- | --- | --- |
+| contract | `finance.export-intake@v1` | `finance.export-intake@v1` |
+| source_format | `csv` | `json` |
+| coverage | `partial` | `partial` |
+| row_locator | Original one-based entry ordinal | Original one-based entry ordinal |
+| csv_record | Positive logical record including any header | Omit or null |
+| json_pointer | Omit or null | Absolute RFC 6901 path to the array entry |
+
+Keep the original file digest in statement_sha256. Preserve row_locator
+before filtering, sorting or exclusions. Record numbers count quoted
+multiline CSV entries once. JSON examples include `/0`, `/transactions/3`
+and `/accounts/0/bank~1card/2`. Escape tilde as `~0` and slash as `~1`.
+The last token must be zero or a positive decimal index without a leading
+zero. Paths are limited to 512 characters. Omit page and account balances.
+The API refuses a missing or contradictory citation with HTTP 422
+`invalid_evidence`. Reinterpreting a previously recorded source position
+under a different ordinal results in HTTP 409 `correction_review`.
+
+GET the export collection with bank_account_uid and optional movement_uid,
+review=true or page_index. Each page contains contract, items, page_index
+and has_next. A maximum of 25 receipts is returned. Each receipt uses the
+export contract, source_format, coverage, nullable csv_record and nullable
+json_pointer in place of page. Only the submitter receives the private
+evidence_uid and the original JSON Pointer. Candidates may have a null page.
+Use display_name for the source cue and only offer returned actions.
+
+Resolve a review with POST `/api/finance/v1/intake/exports/{receipt_uid}/decision/`
+using the same direct reviewer payload and versions as a statement decision.
+A successful decision returns the updated export receipt. Reload history
+afterwards. The shared operation lookup returns the exact original
+response for its requester, including a review that may since have been
+resolved. A connector supplies the approved binding on that lookup.
+A timeout or a missing operation is never evidence of a movement or payment.

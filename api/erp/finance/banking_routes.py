@@ -26,6 +26,8 @@ from src.erp.finance.banking_contracts import (
     SourceMapping,
 )
 from src.erp.finance.errors import FinanceError
+from src.erp.finance.export_contracts import ExportPage, ExportReceipt, ExportRow
+from src.erp.finance.exports import Exports
 from src.erp.finance.merchant_aliases import change_alias, party_aliases
 from src.erp.finance.merchant_aliases import view as merchant_alias
 from src.erp.finance.merchant_resolution import (
@@ -204,14 +206,40 @@ def banking_routes(service, store, *, local):
             bank_account_uid, movement_uid=movement_uid, review=review, page_index=page_index
         )
 
-    @router.post(ROOT + "/intake/statements/{receipt_uid}/decision/", response_model=StatementReceipt)
-    def statement_decision(request: Request, receipt_uid: UUID, payload: StatementDecision):
+    def reviewed_upload(request, owner):
         direct_approver(request, local=local, error=FinanceError)
         current = saved_vendor(request)
         policy = require_integration(current.scope, BANKING_ADMISSION_KEY, local=local)
-        require_workflow_admin(policy["connector_binding"],
-                               lambda: connector_request_person(current.actor, current.scope, local=local))
-        return Statements(current, policy).decide(receipt_uid, payload)
+        require_workflow_admin(
+            policy["connector_binding"],
+            lambda: connector_request_person(current.actor, current.scope, local=local),
+        )
+        return owner(current, policy)
+
+    @router.post(ROOT + "/intake/statements/{receipt_uid}/decision/", response_model=StatementReceipt)
+    def statement_decision(request: Request, receipt_uid: UUID, payload: StatementDecision):
+        return reviewed_upload(request, Statements).decide(receipt_uid, payload)
+
+    @router.post(ROOT + "/intake/exports/", response_model=ExportReceipt)
+    def export_row(request: Request, payload: ExportRow):
+        bank = charge_peer(request, BANKING_ADMISSION_KEY, requester_required=True)
+        return Exports(bank).admit(payload)
+
+    @router.get(ROOT + "/intake/exports/", response_model=ExportPage)
+    def export_history(
+        request: Request,
+        bank_account_uid: UUID,
+        movement_uid: UUID | None = None,
+        review: bool = False,
+        page_index: int = Query(default=0, ge=0, le=100_000),
+    ):
+        return Exports(saved_vendor(request)).history(
+            bank_account_uid, movement_uid=movement_uid, review=review, page_index=page_index
+        )
+
+    @router.post(ROOT + "/intake/exports/{receipt_uid}/decision/", response_model=ExportReceipt)
+    def export_decision(request: Request, receipt_uid: UUID, payload: StatementDecision):
+        return reviewed_upload(request, Exports).decide(receipt_uid, payload)
 
     @router.get(ROOT + "/intake/")
     def discovery(

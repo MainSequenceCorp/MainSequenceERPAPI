@@ -263,7 +263,21 @@ def create_app(*, enabled=True, local=False, install_identity=True):
 
     @app.exception_handler(RequestValidationError)
     async def validation_errors(request, error):
-        if "/document-deliveries/" in request.url.path or "/intake/statements/" in request.url.path or request.url.path.endswith(("/issuer-verifications/", "/collection-method/", "/recurring-evidence/", "/settlement-evidence/", "/supplier-resolution/")):
+        path = request.url.path
+        if (
+            "/document-deliveries/" in path
+            or "/intake/statements/" in path
+            or "/intake/exports/" in path
+            or path.endswith(
+                (
+                    "/issuer-verifications/",
+                    "/collection-method/",
+                    "/recurring-evidence/",
+                    "/settlement-evidence/",
+                    "/supplier-resolution/",
+                )
+            )
+        ):
             return JSONResponse({"error":{"code":"invalid_evidence","message":"Verify evidence fields and versions"}},status_code=422)
         return await request_validation_exception_handler(request,error)
 
@@ -300,7 +314,11 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 "module": "finance",
                 "local": local,
                 "schema_revision": SCHEMA_REVISION,
-                "contracts": ["finance.document-admission@v1", "finance.statement-intake@v1"],
+                "contracts": [
+                    "finance.document-admission@v1",
+                    "finance.statement-intake@v1",
+                    "finance.export-intake@v1",
+                ],
                 "data_source_uid": current.store.data_source_uid,
                 "dependencies": current.dependencies.ready(),
                 "capabilities": sorted(current.capabilities),
