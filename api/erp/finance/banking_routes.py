@@ -183,6 +183,10 @@ def banking_routes(service, store, *, local):
         require_workflow_admin(binding, lambda: owner)
         return BankCharges(finance, environment, policy, local=local, scheduled=scheduled)
 
+    from .transfer_routes import mount as mount_transfers
+
+    mount_transfers(router, ROOT, saved_vendor, charge_peer, local=local)
+
     def statement_peer(request):
         return Statements(charge_peer(request, BANKING_ADMISSION_KEY, requester_required=True))
 

@@ -32,6 +32,7 @@ from .metatables import (
     Payment,
 )
 from .service import exact, now
+from .transfer_protection import require_ordinary
 
 WORKFLOW = "finance.bank-reconciliation"
 FENCE_PATH = "/api/finance/v1/intake/grant-fences/"
@@ -780,8 +781,11 @@ class Banking:
         status = "unmatched" if party_uid else "needs_review"
         if transaction.correction == "reversal":
             status = "reversal_review"
+        if movement:
+            require_ordinary(movement)
         if command.reverses_movement_uid:
             original = self.movement(command.reverses_movement_uid)
+            require_ordinary(original)
             if (
                 transaction.correction != "reversal"
                 or original["bank_account_uid"] != account["uid"]
@@ -802,6 +806,8 @@ class Banking:
                 raise stale()
             movement_uid = command.target_movement_uid
             existing = self.movement(movement_uid)
+            if review["context"].get("matched_upload_uid") != str(movement_uid):
+                require_ordinary(existing)
             payment_uid = uid(existing["payment_uid"]) if existing["payment_uid"] else None
             status = "duplicate_linked"
         else:
@@ -1053,6 +1059,7 @@ class Banking:
     def review_movement(self, movement_uid, party):
         self.finance.require("finance.read")
         movement = self.movement(movement_uid)
+        require_ordinary(movement)
         account = self.account(movement["bank_account_uid"])
         result = self.save_review(
             account,
@@ -1099,6 +1106,7 @@ class Banking:
     def alias(self, movement_uid, command):
         self.finance.require("finance.configure")
         movement = self.movement(movement_uid)
+        require_ordinary(movement)
         company_uid = uid(self.account(movement["bank_account_uid"])["company_uid"])
         fingerprint = self.transaction(movement).counterparty_fingerprint
         if not fingerprint or movement["version"] != command.expected_movement_version:

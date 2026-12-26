@@ -170,3 +170,38 @@ route were denied. The app was stopped after consumer readback. The handoff
 and versioned example are in [the issue](https://github.com/MainSequenceCorp/MainSequenceERPAPI/issues/28#issuecomment-8095322891).
 Banking owns original parsing and model consent. No real files, model call,
 live payment, remote push or platform deployment was exercised here.
+
+## Card repayment reconciliation · 26 December 2026
+
+[API #29](https://github.com/MainSequenceCorp/MainSequenceERPAPI/issues/29)
+on local main 6029e75 plus task changes. Verified independent, private,
+ready MetaTables local SQLite files and the expected DataSource before
+fixture setup. The clean candidate combined tracked inputs and the transfer
+changes only. It excluded pre-existing edits, including an additional
+vendor eligibility HTTP route. The checks exercise the underlying eligibility
+function and the existing settlement-decision route on the clean candidate.
+The working checkout also rejected that additional supplier eligibility
+request on the protected debit. A mismatched-company fixture was corrected
+to use a real second synthetic company and restore a typed date.
+
+Six focused cases in `tests/erp/finance/test_card_repayments.py` and four
+prior tests passed. The latter cover distinct statement occurrences,
+export, statement and feed overlap, enrollment, and an ordinary booked
+credit. Checked two same-value provider debits without an upload role, one
+card credit, scoped peer status and scheduled enrollment, rejected automatic
+settlement without independent approval before matching, protections after
+matching, direct-person permissions, malformed requests, wrong scope,
+fee and reversal exclusions, conflict races, recovery, undo and relinking.
+A provider credit received before the statement retained its original
+evidence digest and one canonical movement after classification.
+
+The assembled ERP OpenAPI verified all five new responses and thirteen
+prior response types. Required version fields, Ruff, both strict Markdown
+builds and whitespace checks passed. The separate
+[synthetic browser fixture](https://github.com/MainSequenceCorp/MainSequenceERPAPI/issues/29#issuecomment-8096794611)
+served the ERP consumer. After three confirmations and three undos the
+same three movements remained unmatched with versions 1, 7 and 7. There
+were six immutable decisions, three source observations, two mappings and
+one grant fence. Invoice, expense, payment, allocation and posting counts
+remained zero. The fixture and its dedicated runtime were stopped. No real
+record or provider was used for these tests. No push or deployment.

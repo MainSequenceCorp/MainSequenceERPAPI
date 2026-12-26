@@ -402,3 +402,49 @@ afterwards. The shared operation lookup returns the exact original
 response for its requester, including a review that may since have been
 resolved. A connector supplies the approved binding on that lookup.
 A timeout or a missing operation is never evidence of a movement or payment.
+
+## Internal card repayments
+
+Discover `finance.card-repayment@v1` in Finance readiness. The routes below
+use `/api/finance/v1/`. An active Finance reader acting personally can open
+a saved movement or recover a decision. A direct writer with the same read
+access can confirm or undo. No vendor, customer, payment or invoice is
+required.
+
+| Method and route | Input | Result |
+| --- | --- | --- |
+| GET `bank-movements/{movement_uid}/card-repayment/` | Optional zero-based page_index | Movement, up to 25 candidates and active transfer |
+| POST `card-repayments/` | request_uid, debit_uid, repayment_uid, expected_debit_version, expected_repayment_version, reason | Confirmed transfer |
+| POST `card-repayments/{transfer_uid}/undo/` | request_uid, expected_version, expected_debit_version, expected_repayment_version, reason | Undone transfer |
+| GET `card-repayments/operations/{request_uid}/` | Original request UUID | Exact operation result for this person |
+| POST `bank-movements/{movement_uid}/reconciliation/transfer-status/` | Banking scope object under scope | Read-only exclusion for that source only |
+
+A movement projection has movement_uid, version, bank_account_uid,
+display_name, account_kind, entry_kind, booking_date, signed_amount,
+currency_code, state and source_label. Role fields can be null on unrelated
+records. Display the approved masked account and safe booking sequence.
+The view contains contract, movement, candidates, page_index, has_next,
+actions, reason and transfer. An absent transfer is null. An ineligible leg
+or missing counterpart returns ineligible or no_candidates. Use only the
+actions returned. A suggestion never selects an account on the user's behalf.
+
+A confirmation requires both selected versions, a fresh request UUID and
+a reason of 1–500 characters. The result contains contract, transfer_uid,
+version, status, debit, repayment and reason. Confirmed is version 1 with
+status `confirmed`. Undo is version 2 with status `undone`. Each action
+advances both movement versions. A timeout requires an operation lookup
+or a byte-for-byte equivalent retry. Missing operations return HTTP 404
+`operation_not_found`. Stale or competing decisions return 409. Invalid
+terms return 422 and denied access returns 403. Reload both movements after
+an action or conflict. Recovery can show a confirmation since undone.
+
+The authenticated Banking peer supplies its existing BankChargeScope
+including the current installation, mapping source and grant generation.
+An enrolled registration worker may read this projection. The response
+contains contract, movement_uid, movement_version, state, excluded and
+reason. Reasons are `internal_transfer`, `repayment` or null. No information
+about another account is included. Protected supplier and payment attempts
+return HTTP 409 `transfer_excluded`. Consult status again after recovery
+of an earlier registration. Never advance an old review version silently.
+The existing bound operation recovery endpoint requires a signed-in
+requester. A scheduled worker cannot use it to inspect a lost response.

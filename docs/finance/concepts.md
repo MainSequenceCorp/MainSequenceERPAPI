@@ -86,3 +86,23 @@ either purchase can point to the existing movement. When no strong booking
 identity settles the question, compare the cited entries before linking them
 or recording a separate movement. Account access, connection status and
 payment approvals stay unchanged.
+
+## Reconciling a card repayment
+
+A bank debit of EUR 50 and a credit-card repayment of EUR 50 can describe
+the same transfer between two company accounts. Each account keeps its
+own signed booking. An internal transfer adds no expense, payment, posting
+or receipt. Both sides remain visible in Bank reconciliation.
+
+Select a saved movement. The other leg must belong to a different approved
+account in the same operating company, use the same currency, have the exact
+opposite amount and fall within seven calendar days. Only a reviewed card
+repayment qualifies. A refund or a fee cannot stand in for it. If two bank
+debits have the same terms, compare their original records before choosing
+one. Leave the suggestion open if the source is unclear.
+
+Confirm with a reason after checking both accounts. While linked, neither
+movement can be allocated to a bill or expense. Open either leg to undo a
+mistaken pairing and give a reason. The history preserves both decisions.
+The prior booking states return with fresh versions. Compare again before
+confirming a different transfer.

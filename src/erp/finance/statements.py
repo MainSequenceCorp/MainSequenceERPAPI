@@ -15,6 +15,7 @@ from .evidence_history import latest
 from .metatables import BankMovement, BankMovementSource, BankSourceAccountMap, FinanceDecision
 from .service import exact, now
 from .statement_contracts import CONTRACT, StatementPage, StatementReceipt, StatementRow
+from .transfer_protection import LINKED, require_ordinary
 
 ROW = "statement_row"
 MAPPING = "statement_mapping"
@@ -134,6 +135,18 @@ class Statements:
                 require(account.current["account_kind"] == command.account_kind, "account_kind")
                 steps.append(account.guard())
             else:
+                # A bank feed may already have funded an active transfer. A new
+                # upload approval cannot turn that account into its card side.
+                if command.account_kind == "credit_card":
+                    require(
+                        not self.bank.one(
+                            select(BankMovement.uid).where(
+                                BankMovement.bank_account_uid == uid(result["bank_account_uid"]),
+                                BankMovement.state == LINKED,
+                            )
+                        ),
+                        "account_kind",
+                    )
                 steps.append(
                     account.append(uuid4(), request_digest, {"account_kind": command.account_kind})
                 )
@@ -401,6 +414,11 @@ class Statements:
                     )
                 movement = self.bank.movement(decision.movement_uid)
                 require(movement["version"] == decision.expected_movement_version, "stale_review")
+                if movement["state"] == LINKED:
+                    require_ordinary(movement)
+                recorded = movement["evidence"].get("entry_kind")
+                if "repayment" in (recorded, row.entry_kind) and recorded:
+                    require(recorded == row.entry_kind, "correction_review")
             else:
                 earlier = journal.current["receipt"]["candidates"]
                 require(candidates == earlier, "stale_review")
@@ -437,7 +455,25 @@ class Statements:
             if movement:
                 receipt.movement_uid = uid(movement["uid"])
                 receipt.movement_version = movement["version"]
-                steps.append(self.bank.movement_guard(movement))
+                if row.entry_kind == "repayment" and not movement["evidence"].get("entry_kind"):
+                    # A provider observation may predate the reviewed card export.
+                    # Retain every original field and digest, add only the confirmed role.
+                    require(
+                        movement["state"] in {"unmatched", "needs_review"}
+                        and not movement["payment_uid"]
+                        and not movement["party_uid"],
+                        "correction_review",
+                    )
+                    receipt.movement_version += 1
+                    steps.append(
+                        self.bank.movement_guard(
+                            movement,
+                            evidence={**movement["evidence"], "entry_kind": "repayment"},
+                            version=receipt.movement_version,
+                        )
+                    )
+                else:
+                    steps.append(self.bank.movement_guard(movement))
             else:
                 receipt.movement_uid = uuid4()
                 receipt.movement_version = 1

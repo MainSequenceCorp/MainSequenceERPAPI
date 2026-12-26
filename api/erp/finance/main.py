@@ -268,6 +268,8 @@ def create_app(*, enabled=True, local=False, install_identity=True):
             "/document-deliveries/" in path
             or "/intake/statements/" in path
             or "/intake/exports/" in path
+            or "/card-repayments/" in path
+            or path.endswith(("/card-repayment/", "/transfer-status/"))
             or path.endswith(
                 (
                     "/issuer-verifications/",
@@ -318,6 +320,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                     "finance.document-admission@v1",
                     "finance.statement-intake@v1",
                     "finance.export-intake@v1",
+                    "finance.card-repayment@v1",
                 ],
                 "data_source_uid": current.store.data_source_uid,
                 "dependencies": current.dependencies.ready(),

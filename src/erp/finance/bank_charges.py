@@ -23,6 +23,7 @@ from .metatables import (
     Payment,
 )
 from .service import exact, now
+from .transfer_protection import require_ordinary
 
 CONTRACT = "erp.finance.bank-charges@v1"
 
@@ -373,6 +374,7 @@ class BankCharges(Banking):
                     if movement["bank_account_uid"] == account["uid"]
                     else stale_movement()
                 )
+            require_ordinary(movement)
             steps.append(self.movement_guard(movement))
             action, outcome = "link-charge-source", "already_registered"
         else:
@@ -443,7 +445,7 @@ class BankCharges(Banking):
         )
         return one_guard(statement, "bank_movement_version")
 
-    def scoped_movement(self, movement_uid, scope, *, purpose="register"):
+    def scoped_movement(self, movement_uid, scope, *, purpose="register", status_read=False):
         mapping, account = self.mapping_for_scope(scope, purpose=purpose)
         movement = self.movement(movement_uid)
         source = self.one(
@@ -456,6 +458,8 @@ class BankCharges(Banking):
         )
         if not source or movement["bank_account_uid"] != account["uid"]:
             raise FinanceError(404, "movement_unavailable", "Bank movement is unavailable")
+        if not status_read:
+            require_ordinary(movement)
         return mapping, account, movement
 
     def vendor_movement(self, movement_uid, command, *, purpose="register"):
@@ -465,6 +469,7 @@ class BankCharges(Banking):
         return None, self.account(movement["bank_account_uid"]), movement
 
     def validate_movement(self, movement, account, version):
+        require_ordinary(movement)
         if movement["version"] != version or movement["state"] == "expense_settled":
             raise stale_movement(movement)
         transaction = self.transaction(movement)

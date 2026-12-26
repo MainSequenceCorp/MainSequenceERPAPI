@@ -22,6 +22,7 @@ from .schemas import Input, Version
 from .service import exact, now
 from .source_evidence import Scheme, compare_sources
 from .supplier_links import merchant_flags
+from .transfer_protection import require_ordinary
 
 Proof = Literal["mandate", "billing_account"]
 
@@ -337,6 +338,7 @@ def evaluate(bank, movement_uid, command=None, *, guards=None):
     else:
         movement = bank.movement(movement_uid)
         account = bank.account(movement["bank_account_uid"])
+        require_ordinary(movement)
     transaction = bank.transaction(movement)
     party = movement["party_uid"]
     current = movement_identity(bank, account, movement, guards)
