@@ -791,7 +791,7 @@ class BankCharges(Banking):
         )
         # Preserve the wire fingerprint of pre-automatic connector requests.
         payload = command.model_dump(mode="json")
-        for key in ("decision_fingerprint", "expected_policy_version", "alias_uid", "expected_alias_version"):
+        for key in ("decision_fingerprint", "expected_policy_version", "alias_uid", "expected_alias_version", "proposal_fingerprint"):
             if payload.get(key) is None:
                 payload.pop(key, None)
         automatic = payload.pop("automatic", False)
@@ -813,7 +813,12 @@ class BankCharges(Banking):
             from .recurring import verified_guards
 
             decision, automatic_guards = verified_guards(self, movement_uid, command)
-        if command.alias_uid:
+        proposal = None
+        if getattr(command, "proposal_fingerprint", None):
+            from .manual_proposals import verify_confirmation
+
+            proposal = verify_confirmation(self, movement_uid, command, automatic_guards)
+        elif command.alias_uid:
             from .merchant_resolution import movement_identity
 
             current = movement_identity(self, account, movement, automatic_guards) or {}
@@ -966,7 +971,7 @@ class BankCharges(Banking):
             steps.extend(
                 [
                     insert(Payment).values(**values),
-                    *self.finance.posting_steps("payments", values, "post"),
+                    *self.finance.posting_steps("payments", values, "post", bank=account["uid"]),
                     self.finance.audit(
                         "payments",
                         payment_uid,
@@ -1002,7 +1007,8 @@ class BankCharges(Banking):
         remainder = total - allocated
         version = movement["version"] + 1
         movement_changes = {
-            "party_uid": uid(movement["party_uid"]) if (decision or command.alias_uid) and movement["party_uid"] else command.party_uid,
+            "party_uid": (uid(movement["party_uid"]) if movement["party_uid"] else None)
+            if (decision or proposal or command.alias_uid) else command.party_uid,
             "payment_uid": payment_uid,
             "state": "reconciled" if remainder == 0 else "unmatched",
             "version": version,
@@ -1015,6 +1021,18 @@ class BankCharges(Banking):
             "allocation_uids": allocation_uids,
             "unallocated_amount": str(remainder),
         }
+        if proposal:
+            result["manual_proposal"] = {
+                "status": "confirmed",
+                "proposal_fingerprint": proposal["proposal_fingerprint"],
+                "invoice_uid": proposal["invoice_uid"],
+                "invoice_version": proposal["invoice_version"] + 1,
+                "alias_uid": proposal["alias_uid"],
+                "alias_version": proposal["alias_version"],
+                "amount": proposal["amount"],
+                "currency_code": proposal["currency_code"],
+                "payment_choice": proposal["payment_choice"],
+            }
         if decision:
             result["decision"] = {key: decision[key] for key in (
                 "mode", "decision_fingerprint", "policy_version", "evidence_version", "reason"

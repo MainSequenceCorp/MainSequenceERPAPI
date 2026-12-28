@@ -190,3 +190,20 @@ class PurchaseBillInput(Input):
     document_date: date
     due_date: date | None = None
     tax_rate: DecimalText = "0"
+
+
+class ExpenseSettlement(VersionInput):
+    request_uid: UUID
+    action: Literal["company_paid", "personal_outlay", "reimburse", "reverse"]
+    evidence_reference: str = Field(min_length=1, max_length=250)
+    movement_uid: UUID | None = None
+    expected_movement_version: Version | None = None
+    payee_uid: UUID | None = None
+
+    @model_validator(mode="after")
+    def movement_required(self):
+        needs_debit = self.action in {"company_paid", "reimburse"}
+        for field in (self.movement_uid, self.expected_movement_version, self.payee_uid):
+            if (field is not None) != needs_debit:
+                raise ValueError("Supply the movement, its version and payee only for a booked debit")
+        return self

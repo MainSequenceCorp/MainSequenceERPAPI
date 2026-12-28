@@ -136,3 +136,12 @@ nested address object or separate street-name/building-number schema.
 
 For both resources, patch bodies have an `expected_version` and nonempty
 `changes`. See [request conventions](conventions.md) for headers and errors.
+
+### Affiliation dates and observation dates
+
+A person first observed in 2026 can have a former stint recorded as 2019
+through 2021-06, a current primary stint with no known start date, and
+additional concurrent roles. Leave unknown dates blank on transfer.
+Neither `first_seen` nor `last_seen` indicates when employment started or
+ended. A contact can have no affiliation at all. Archive and restore affect
+visibility and eligibility for new associations while retaining the timeline.

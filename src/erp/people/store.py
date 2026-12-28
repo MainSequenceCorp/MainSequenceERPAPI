@@ -8,6 +8,8 @@ from src.erp.catalog_bindings import active_catalog_rows
 from src.erp.module_access import execute_write, guard_write
 from src.erp.people.metatables import MODELS
 
+SCHEMA_REVISION = "0002"
+
 
 def require_local_runtime():
     state = get_runtime_status()
@@ -55,7 +57,7 @@ class Store:
         if (
             len(sources) != 1
             or providers != {"src.erp.people:erp-people"}
-            or revisions != {"0001"}
+            or revisions != {SCHEMA_REVISION}
             or None in providers
         ):
             raise RuntimeError("People table people contains inconsistent revisions or sources")

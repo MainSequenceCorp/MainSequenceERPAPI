@@ -730,6 +730,7 @@ class Service:
             row["snapshot"]["operating_company_uid"],
             row["snapshot"]["currency_uid"],
             row["net_value"],
+            row["snapshot"].get("purchase_net"),
         )
         self.transact(
             [
@@ -799,6 +800,8 @@ class Service:
                 snapshot["operating_company_uid"],
                 snapshot["currency_uid"],
                 values["net_value"],
+                snapshot.get("purchase_net"),
+                uid,
             )
         self.transact(
             [
@@ -850,6 +853,7 @@ class Service:
         values["snapshot"].update(
             purchase_order_uid=str(order["uid"]),
             purchase_order_name=order["name"],
+            purchase_net=str(line["net_total"]),
             purchase_line_uid=str(line["uid"]),
         )
         uid = values["uid"]

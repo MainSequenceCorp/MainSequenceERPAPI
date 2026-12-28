@@ -97,6 +97,12 @@ def dispatch(key, command, person, scope, policy_version, *, local, review_origi
         )
         finance = Finance(FinanceStore(local_only=local), actor, caps, Dependencies(base))
 
+        from src.erp.finance.source_evidence import InvoiceObservation, invoice_observation
+        if isinstance(command,InvoiceObservation):
+            if str(finance.store.data_source_uid)!=str(base.store.data_source_uid):
+                raise FinanceError(503,"source_mismatch","Directory and Finance must share storage")
+            return invoice_observation(finance,scope,command,guards("base","finance") if command.execute else [])
+
         def people_service():
             permissions = people_permissions(person, local=local)
             if "people.read" not in permissions:

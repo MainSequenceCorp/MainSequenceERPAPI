@@ -85,7 +85,8 @@ class Employee(Owned, Tracked, PlatformManagedMetaTable, Base):
         ),
         CheckConstraint("state IN ('active','archived')", name="ck_people_employee_state"),
         CheckConstraint(
-            "end_date IS NULL OR end_date >= start_date", name="ck_people_employee_dates"
+            "end_date IS NULL OR (start_date IS NOT NULL AND end_date >= start_date)",
+            name="ck_people_employee_dates",
         ),
         CheckConstraint("version >= 1", name="ck_people_employee_version"),
     )
@@ -113,7 +114,11 @@ class Employee(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Department name", "Department name captured at save; empty when unassigned.", String(200)
     )
     job_title: Mapped[str] = field("Job title", "Employee's current work role.", String(200))
-    start_date: Mapped[date] = field("Start date", "First inclusive employment day.", Date())
+    start_date: Mapped[date | None] = field(
+        "Start date",
+        "First inclusive employment day, null until verified for imported staff.",
+        Date(),
+    )
     end_date: Mapped[date | None] = field(
         "End date", "Last inclusive employment day; null for an open employment period.", Date()
     )

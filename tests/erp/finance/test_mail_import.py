@@ -9,7 +9,7 @@ from src.erp.finance.metatables import Invoice
 
 
 @pytest.mark.parametrize("missing_due_date", [True, False])
-def test_atomic_party_bill_and_replay(business, missing_due_date):
+def test_directory_approval_then_bill_and_replay(business, missing_due_date):
     finance, base = business["service"], business["base"]
     party_name = f"Alba {uuid4().hex} GmbH"
     importer = BillImport(finance, base, uuid4(), lambda: [])
@@ -42,9 +42,14 @@ def test_atomic_party_bill_and_replay(business, missing_due_date):
     )
     own_party = None
     try:
+        pending = importer.run(command)
+        assert pending.status == "needs_review"
+        assert not finance.store.read(select(Invoice.uid).where(Invoice.uid == event_uid))
+        supplier = base.save("parties", {"name": party_name, "kind": "organization"})
+        own_party = UUID(supplier["uid"])
         result = importer.run(command)
         assert result.status == "automatically_classified"
-        own_party = result.party_uid
+        assert result.party_uid == own_party
         business["documents"].append(("invoices", result.invoice_uid))
         invoice = finance.get("invoices", result.invoice_uid)
         assert invoice["state"] == "draft"

@@ -255,3 +255,15 @@ request. The signed Organization admin policy and existing capability sets
 are unchanged. Delegated checks concern only the requester; a missing lookup
 or backend failure cannot borrow the workload's grants or reuse cached access.
 This changes no Team configuration, resource grant, storage schema or migration.
+
+## 13 December 2026 amendment for MainSequenceCorp/MainSequenceERPAPI#3
+
+For every hosted direct business call, use one caller-scoped
+`User.filter(uid=caller.uid, identity_type="human", as_caller=True)` and no preliminary
+retrieve. Accept exactly one matching, active row. A missing type projection
+is acceptable because the directory filters the type. Explicit contradictory
+types, missing and ambiguous results fail closed. Directory failure is
+unavailability. Keep the existing denial telemetry, signed requester path and
+fresh capability check. No identity caching, schema or permission change.
+The shared ERP catalogue still computes visibility under its admission policy.
+Restore the previous two-read proof if the exact directory filter changes.

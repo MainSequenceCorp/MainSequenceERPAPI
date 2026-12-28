@@ -31,8 +31,10 @@ References and readiness expose authorized Base reads; optional order references
 require Sales access. Audit requires configure permission.
 
 Invoices use kind customer/vendor, active party/company/currency, manual unique
-reference, invoice and due dates, notes and at most 100 description/quantity/price/
-discount/tax-rate lines. Require company currency. Quantity > 0, price >= 0,
+reference, invoice date, notes and at most 100 description/quantity/price/
+discount/tax-rate lines. A customer invoice requires a due date. A vendor bill
+can save a blank due date and retain its original invoice. Require company
+currency. Quantity > 0, price >= 0,
 discount/tax percentage in [0,100]. Currency-rounded net and tax are calculated
 per line and summed; total must be positive for posting. Dates cannot put due date
 before invoice date, and future-dated records cannot post. Snapshot Base identity,

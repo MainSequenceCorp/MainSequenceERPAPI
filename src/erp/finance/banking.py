@@ -740,7 +740,7 @@ class Banking:
         return (
             [
                 insert(Payment).values(**values),
-                *self.finance.posting_steps("payments", values, "post"),
+                *self.finance.posting_steps("payments", values, "post", bank=account["uid"]),
                 *steps,
                 self.finance.audit("payments", payment_uid, "bank-receipt", 1, values.keys()),
             ],
@@ -818,7 +818,7 @@ class Banking:
                     "possible_duplicate",
                     "Link the reviewed duplicate or explain why this is a separate movement",
                 )
-            if movement and movement["payment_uid"]:
+            if movement and (movement["payment_uid"] or movement["state"] == "expense_settled"):
                 raise stale()
             if command.action == "post_customer_receipt":
                 payment_uid = uuid4()

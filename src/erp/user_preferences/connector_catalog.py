@@ -22,6 +22,7 @@ from .metatables import (
     ConnectorCatalogChange,
     ConnectorDeployment,
     ConnectorInstallation,
+    ConnectorRegistryRevision,
     EnvironmentModuleActivation,
 )
 from .scope import provisioned_module_keys
@@ -316,17 +317,63 @@ def _api_registration(release_uid, workload_uid, branch_uid, *, local):
     return workload_uid
 
 
-def _api_values(store, scope, key, installation, previous, payload, branch_uid, *, local):
+def _rotate_bindings(scope, installation, actor, policy, bindings, *, api=None):
+    """Append a snapshot for the affected installation only, inside the policy write."""
+    current = policy["connector_registry_revision"]
+    uid = UUID(str(installation["uid"]))
+    affected = {key for key, binding in bindings.items() if binding.installation_uid == uid}
+    if not affected:
+        return current, []
+    revision = current + 1
+    snapshot = []
+    for key, binding in bindings.items():
+        if key in affected:
+            if api and (binding.release_uid, binding.workload_uid) != api:
+                # The manager must authorize workflows for the replacement API.
+                continue
+            binding = binding.model_copy(update={"generation": revision})
+        snapshot.append(binding.model_dump(mode="json"))
+    return revision, [insert(ConnectorRegistryRevision.__table__).values(
+        environment_uid=scope, revision=revision, published_by_uid=actor,
+        published_at=now(), bindings=snapshot,
+        document_yaml=json.dumps({"kind": "retire_generation", "installation_uid": str(uid)}),
+    )]
+
+
+def _api_values(store, scope, key, installation, previous, payload, branch_uid, actor, *, local):
     from .admission import lock_admission, read_policy
 
-    fields = ("api_release_uid", "api_workload_uid", "api_generation")
+    fields = ("api_release_uid", "api_workload_uid", "api_generation", "api_revision_uid")
     values = {field: previous[field] if previous else None for field in fields}
     release_uid = payload.api_release_uid
     if release_uid is None:
         return values, []
 
     workload_uid = _api_registration(release_uid, payload.api_workload_uid, branch_uid, local=local)
-    if (values["api_release_uid"], values["api_workload_uid"]) == (str(release_uid), _uuid_string(workload_uid)):
+    revision_uid = payload.api_revision_uid
+    if values["api_revision_uid"] and revision_uid is None:
+        raise _unavailable("Republish the verified API revision")
+    if revision_uid:
+        try:
+            if local:
+                active = local_target(release_uid).revision_uid
+            else:
+                release = ResourceRelease.get(pk=str(release_uid))
+                if (
+                    str(release.uid) != str(release_uid)
+                    or release.release_kind != "fastapi"
+                    or str(release.code_repository_branch_uid) != str(branch_uid)
+                    or str(release.workload_user_uid) != str(workload_uid)
+                ):
+                    raise ValueError
+                active = release.active_revision
+            if str(active) != str(revision_uid):
+                raise ValueError
+        except Exception as exc:
+            raise _unavailable("The API revision is not active on the registered release") from exc
+    if (values["api_release_uid"], values["api_workload_uid"], values["api_revision_uid"]) == (
+        str(release_uid), _uuid_string(workload_uid), _uuid_string(revision_uid)
+    ):
         return values, []
 
     policy = read_policy(store, scope, allow_uninitialized=True, include_integrations=True)
@@ -342,17 +389,30 @@ def _api_values(store, scope, key, installation, previous, payload, branch_uid, 
     guards = []
     if policy:
         state = EnvironmentModuleActivation.__table__
+        bindings = read_bindings(store, scope, registry_revision)
+        revision, snapshots = _rotate_bindings(
+            scope, installation, actor, policy, bindings, api=(release_uid, workload_uid)
+        )
+        retired = {
+            name for name, binding in bindings.items()
+            if str(binding.installation_uid) == str(installation["uid"])
+            and (binding.release_uid, binding.workload_uid) != (release_uid, workload_uid)
+        }
         guards = [
             lock_admission(scope),
+            *snapshots,
             GuardedStatement(
                 update(state)
                 .where(state.c.environment_uid == scope, state.c.version == policy["version"])
-                .values(version=policy["version"] + 1)
+                .values(
+                    version=policy["version"] + 1, connector_registry_revision=revision,
+                    active_integration_keys=sorted(set(policy["active_integration_keys"]) - retired),
+                )
                 .returning(state.c.environment_uid),
                 expect_rows=1, label="erp_connector_api_policy_version",
             ),
         ]
-    return dict(zip(fields, (release_uid, workload_uid, generation), strict=True)), guards
+    return dict(zip(fields, (release_uid, workload_uid, generation, revision_uid), strict=True)), guards
 
 
 def _register(store, scope, key, actor, payload, site, branch_uid, existing, *, local):
@@ -379,7 +439,7 @@ def _register(store, scope, key, actor, payload, site, branch_uid, existing, *, 
         "agent_uid": None,
     }
     api_values, guards = _api_values(
-        store, scope, key, installation, previous, payload, branch_uid, local=local,
+        store, scope, key, installation, previous, payload, branch_uid, actor, local=local,
     )
     values.update(api_values)
     approvals = {}
@@ -542,11 +602,29 @@ def activate(service, key, payload, *, local):
     else:
         active.difference_update(keys)
     state = EnvironmentModuleActivation.__table__
+    revision = policy["connector_registry_revision"]
+    changes = []
+    if installation["enabled"] and not payload.enabled:
+        revision, changes = _rotate_bindings(
+            service.scope, installation, service.actor, policy, bindings
+        )
+        deployment = _deployment(service.store, installation)
+        if deployment and deployment["api_generation"] is not None:
+            changes.append(GuardedStatement(
+                update(DEPLOYMENTS).where(
+                    DEPLOYMENTS.c.installation_uid == installation_uid,
+                    DEPLOYMENTS.c.environment_uid == service.scope,
+                    DEPLOYMENTS.c.api_generation == deployment["api_generation"],
+                ).values(api_generation=DEPLOYMENTS.c.api_generation + 1)
+                .returning(DEPLOYMENTS.c.installation_uid),
+                expect_rows=1, label="erp_connector_retire_api",
+            ))
     activation = GuardedStatement(
         update(state)
         .where(state.c.environment_uid == service.scope, state.c.version == policy["version"])
         .values(
             active_integration_keys=sorted(active), version=policy["version"] + 1,
+            connector_registry_revision=revision,
             updated_at=now(), actor_uid=service.actor,
         ).returning(state.c.environment_uid),
         expect_rows=1, label="erp_connector_activation_policy_version",
@@ -556,7 +634,7 @@ def activate(service, key, payload, *, local):
             service.store, installation, service.actor, "activation",
             {"enabled": payload.enabled, "previous_enabled": installation["enabled"]},
             policy={"enabled": payload.enabled}, guards=[lock_admission(service.scope)],
-            statements=[activation], request_uid=payload.request_uid,
+            statements=[activation, *changes], request_uid=payload.request_uid,
         )
     except (UserPreferencesError, BadRequestError, ConflictError):
         replay = _activation_replay(service, installation, payload)

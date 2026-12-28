@@ -102,13 +102,16 @@ def test_mcp_uses_requester_teams_and_never_workload_admin(signed_caller, monkey
 def test_mcp_accepts_direct_human_and_rechecks_capability(signed_caller, monkeypatch, memberships):
     app, store = hosted_app(monkeypatch)
 
-    def lookup(uid, *, as_caller):
-        # The SDK presents the caller's assertion on a read made with as_caller=True.
+    calls = []
+
+    def lookup(*, uid, identity_type, as_caller):
+        calls.append((uid, identity_type))
         assert as_caller is True
         assert uid == str(ACTOR)
-        return SimpleNamespace(is_active=True, identity_type="human")
+        return [SimpleNamespace(uid=uid, is_active=True, identity_type="human")]
 
-    monkeypatch.setattr("api.erp.crm.mcp_server.User.get_by_uid", lookup)
+    monkeypatch.setattr("api.erp.crm.mcp_server.User.filter", lookup)
+    monkeypatch.setattr("api.erp.crm.mcp_server.User.get_by_uid", lambda uid, **_: pytest.fail("Extra retrieve"))
     with TestClient(app) as client:
         memberships.people[str(ACTOR)] = {WRITERS}
         allowed = call(
@@ -127,14 +130,15 @@ def test_mcp_accepts_direct_human_and_rechecks_capability(signed_caller, monkeyp
     assert allowed["structuredContent"]["code"] == "ok"
     assert denied["structuredContent"]["code"] == "forbidden"
     assert len(store.calls) == 1
+    assert calls == [(str(ACTOR), "human")] * 2
 
 
 def test_mcp_rejects_unbound_workload_and_logs_reason(signed_caller, monkeypatch, caplog, memberships):
     app, store = hosted_app(monkeypatch)
     memberships.people[str(AGENT)] = {WRITERS}
     monkeypatch.setattr(
-        "api.erp.crm.mcp_server.User.get_by_uid",
-        lambda uid, *, as_caller: SimpleNamespace(is_active=True, identity_type="workload"),
+        "api.erp.crm.mcp_server.User.filter",
+        lambda *, uid, identity_type, as_caller: [SimpleNamespace(uid=uid, is_active=True, identity_type="workload")],
     )
     with TestClient(app) as client:
         denied = call(
@@ -245,7 +249,7 @@ def test_mcp_human_directory_projection_requires_exact_type_proof(
     memberships.people[str(ACTOR)] = {READERS}
     monkeypatch.setattr(
         "api.erp.crm.mcp_server.User.get_by_uid",
-        lambda uid, *, as_caller: SimpleNamespace(uid=uid, is_active=True, identity_type=None),
+        lambda uid, **_: pytest.fail("Filtered lookup needs no preliminary retrieve"),
     )
     def human_filter(**filters):
         assert filters == {"uid": str(ACTOR), "identity_type": "human", "as_caller": True}
@@ -255,3 +259,31 @@ def test_mcp_human_directory_projection_requires_exact_type_proof(
         result = call(client, "crm_contacts_list", headers=signed_caller(ACTOR))
     assert result["structuredContent"]["code"] == expected
     assert len(store.calls) == (1 if expected == "ok" else 0)
+
+
+def test_direct_person_is_fresh_and_directory_failure_is_closed(monkeypatch):
+    from api.erp.crm import mcp_server
+
+    request = SimpleNamespace(state=SimpleNamespace())
+    principal = SimpleNamespace(uid=str(ACTOR), is_active=True)
+    calls = []
+
+    def filtered(**query):
+        calls.append(query)
+        if len(calls) == 3:
+            raise RuntimeError("Directory unavailable")
+        return [principal]
+
+    monkeypatch.setattr(User, "get_logged_user", lambda: principal)
+    monkeypatch.setattr(User, "get_by_uid", lambda uid, **_: pytest.fail("No preliminary retrieve"))
+    monkeypatch.setattr(User, "get_requester", lambda: None)
+    monkeypatch.setattr(User, "filter", filtered)
+    assert mcp_server._require_hosted_person(request) == "direct_human"
+    principal.is_active = False
+    with pytest.raises(mcp_server.AccessDenied):
+        mcp_server._require_hosted_person(request)
+    with pytest.raises(mcp_server.ServiceUnavailable):
+        mcp_server._require_hosted_person(request)
+    monkeypatch.setattr(User, "get_requester", lambda: principal)
+    assert mcp_server._require_hosted_person(request) == "delegated_requester"
+    assert calls == [{"uid": str(ACTOR), "identity_type": "human", "as_caller": True}] * 3

@@ -18,6 +18,8 @@ FINANCE_DRIVE = "google-workspace.finance.drive-import"
 BANKING_CONNECTOR = "banking"
 BANKING_WORKFLOW = "finance.bank-reconciliation"
 BANKING_ADMISSION_KEY = f"{BANKING_CONNECTOR}.{BANKING_WORKFLOW}"
+WORKSPACE_USERS_WORKFLOW = "base.workspace-users"
+WORKSPACE_USERS_BINDING = f"google-workspace.{WORKSPACE_USERS_WORKFLOW}"
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,10 @@ WORKFLOWS = {
         Workflow(
             "base.people-import", "base", "Add contacts to People", "people.contacts",
             ("people.contacts",), frozenset({"base.read"}),
+        ),
+        Workflow(
+            WORKSPACE_USERS_WORKFLOW, "base", "Import Workspace users", "workspace.directory.users",
+            ("workspace.directory.users",), frozenset({"base.read", "base.write"}),
         ),
         Workflow(
             "crm.contacts-import", "crm", "Contacts import", "people.contacts",

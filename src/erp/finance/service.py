@@ -94,8 +94,8 @@ class Service:
         row["postings"] = self.store.read(
             select(Posting.__table__)
             .where(Posting.resource == resource, Posting.record_uid == uid)
-            .order_by(Posting.occurred_at, Posting.account_role)
-            .limit(20)
+            .order_by(Posting.occurred_at, Posting.ordinal)
+            .limit(404), max_rows=404
         )
         return reference_record(row, model=model)
 
@@ -305,7 +305,7 @@ class Service:
         return self.get(resource, target)
 
     @exact
-    def plan_save(self, resource, payload, *, uid=None, expected_version=None, request_uid=None, planned_party=None, supplier_reference=None):
+    def plan_save(self, resource, payload, *, uid=None, expected_version=None, request_uid=None, planned_party=None, supplier_reference=None, planned_lines=None):
         self.require("finance.write")
         model = self.model(resource)
         uid = UUID(str(uid)) if uid else None
@@ -356,6 +356,10 @@ class Service:
                     )
                 line["source"] = previous["source"]
         if old:
+            # Retain exact row identity for unchanged terms. Never carry a reviewed
+            # account to a different line just because the position was reused.
+            from .ledger import preserve_assignments
+            preserve_assignments(resource, old, values, lines)
             steps = [self.guard(resource, old, expected_version, values)]
             if resource == "invoices":
                 steps.append(delete(InvoiceLine).where(InvoiceLine.invoice_uid == target))
@@ -380,6 +384,8 @@ class Service:
             steps = [insert(model).values(**values)]
             version = 1
         if lines:
+            if planned_lines is not None:
+                planned_lines.extend(lines)
             steps.append(insert(InvoiceLine).values(lines))
         steps.append(
             self.audit(resource, target, "update" if old else "create", version, values.keys())
@@ -387,46 +393,19 @@ class Service:
         return target, steps, values
 
     @exact
-    def posting_steps(self, resource, row, phase):
-        total = Decimal(row["total"])
-        customer = row["kind"] == "customer"
-        if resource == "invoices":
-            net, tax = Decimal(row["net_total"]), Decimal(row["tax_total"])
-            entries = (
-                [("receivable", total), ("income", -net), ("tax_payable", -tax)]
-                if customer
-                else [("expense", net), ("tax_recoverable", tax), ("payable", -total)]
-            )
-        else:
-            entries = (
-                [("bank", total), ("receivable", -total)]
-                if customer
-                else [("payable", total), ("bank", -total)]
-            )
-        if sum(value for _, value in entries) != 0:
-            raise FinanceError(422, "unbalanced", "Posting entries do not balance")
-        return [
-            insert(Posting).values(
-                [
-                    {
-                        "uid": uuid4(),
-                        "resource": resource,
-                        "record_uid": UUID(str(row["uid"])),
-                        "operating_company_uid": UUID(str(row["operating_company_uid"])),
-                        "currency_uid": UUID(str(row["currency_uid"])),
-                        "phase": phase,
-                        "account_role": role,
-                        "amount": str(-amount if phase == "void" else amount),
-                        "occurred_at": now(),
-                    }
-                    for role, amount in entries
-                    if amount != 0
-                ]
-            )
-        ]
+    def posting_steps(self, resource, row, phase, *, bank=None, reason=""):
+        from .ledger import Book
+        book = Book(self, row["operating_company_uid"], row["currency_uid"])
+        book.document(resource, row, phase, bank=bank, reason=reason)
+        return book.steps()
 
     @exact
     def transition(self, resource, uid, action, expected_version, reason=""):
+        self.transact(self.plan_transition(resource, uid, action, expected_version, reason))
+        return self.get(resource, uid)
+
+    @exact
+    def plan_transition(self, resource, uid, action, expected_version, reason="", *, book=None, operation=None):
         self.require("finance.post")
         row = self.get(resource, uid)
         if row["version"] != expected_version:
@@ -452,7 +431,11 @@ class Service:
                     "currency_changed",
                     "Currency precision changed; review and save the draft before posting",
                 )
-            steps = self.posting_steps(resource, row, "post")
+            if book is None:
+                steps = self.posting_steps(resource, row, "post")
+            else:
+                book.document(resource, row, operation=operation)
+                steps = book.steps()
             if resource == "invoices" and row["kind"] == "vendor":
                 from .invoice_files import expense_guards
 
@@ -470,18 +453,15 @@ class Service:
                     409, "allocated", "Reverse active payment allocations before voiding"
                 )
             if row["state"] == "posted":
-                steps = self.posting_steps(resource, row, "void")
+                steps = self.posting_steps(resource, row, "void", reason=reason)
             values = {"state": "void", "void_reason": reason}
         else:
             raise FinanceError(422, "invalid_action", "Unknown Finance action")
-        self.transact(
-            [
-                self.guard(resource, row, expected_version, values),
-                *steps,
-                self.audit(resource, uid, action, expected_version + 1, values.keys()),
-            ]
-        )
-        return self.get(resource, uid)
+        return [
+            self.guard(resource, row, expected_version, values),
+            *steps,
+            self.audit(resource, uid, action, expected_version + 1, values.keys()),
+        ]
 
     @exact
     def allocate(self, payload):
@@ -693,57 +673,49 @@ class Service:
         return self.get("invoices", uid)
 
     @exact
-    def plan_inventory_valuation(self, move_uid, company_uid, currency_uid, amount):
-        """Owner-authored statements; caller joins its Inventory version fence atomically.
+    def plan_inventory_valuation(self, move_uid, company_uid, currency_uid, amount, purchase=None, reverse=None):
+        return self.plan_inventory_batch([(move_uid, company_uid, currency_uid, amount, purchase, reverse)])
 
-        No HTTP mutation exposes arbitrary source amounts. Inventory derives them
-        from immutable completed stock entries and executes the complete plan.
-        """
+    @exact
+    def plan_inventory_batch(self, movements):
+        from .ledger import Book, check, current, uid
         import re
 
         self.require("finance.post")
-        if not isinstance(amount, str) or not re.fullmatch(
-            r"-?(?:0|[1-9][0-9]{0,47})(?:\.[0-9]{1,6})?", amount
-        ):
-            raise FinanceError(
-                422, "amount", "Inventory valuation requires an exact bounded decimal string"
-            )
-        company = self.dependencies.base.get("operating-companies", company_uid)
-        currency = self.dependencies.base.get("currencies", currency_uid)
-        if (
-            company.get("archived_at")
-            or currency.get("archived_at")
-            or str(company["currency_uid"]) != str(currency_uid)
-        ):
-            raise FinanceError(
-                422,
-                "company_currency",
-                "Inventory valuation requires the active company's currency",
-            )
-        value = Decimal(amount)
-        value = self.quantize(
-            value,
-            {"minor_units": currency["minor_units"], "rounding": currency["rounding"]},
-            strict=True,
-        )
-        entries = [
-            {
-                "uid": uuid4(),
-                "resource": "inventory",
-                "record_uid": UUID(str(move_uid)),
-                "operating_company_uid": UUID(str(company_uid)),
-                "currency_uid": UUID(str(currency_uid)),
-                "phase": "post",
-                "account_role": role,
-                "amount": format(signed, "f"),
-                "occurred_at": now(),
-            }
-            for role, signed in [("inventory", value), ("stock_clearing", -value)]
-        ]
-        return [
-            insert(Posting).values(entries),
-            self.audit("inventory", move_uid, "stock_valuation", 1, ["postings"]),
-        ]
+        book = Book(self, movements[0][1], movements[0][2])
+        audits = []
+        for move, company, currency, amount, purchase, reverse in movements:
+            current(uid(company) == book.company and uid(currency) == book.currency)
+            check(isinstance(amount, str) and re.fullmatch(r"-?(?:0|[1-9][0-9]{0,47})(?:\.[0-9]{1,6})?", amount),
+                  "Inventory valuation requires an exact bounded decimal string", "amount")
+            value = self.quantize(amount, book.money, strict=True)
+            if reverse:
+                origins = book.origin("inventory",reverse)
+                if origins:
+                    original = origins[0]
+                    before = book.original_lines(original["uid"])
+                    current(sum(Decimal(r["amount"]) for r in before if r["account_role"]=="inventory")==-value)
+                    header=book.reverse(original,"Return of valued stock",now().date(),uid(move))
+                    header["source_uid"]=uid(move)
+                    header["record_uid"]=uid(move)
+                    for line in book.lines:
+                        if line["entry_uid"]==header["uid"]:
+                            line["record_uid"]=uid(move)
+                else:
+                    current(not value and not purchase)
+            else:
+                clearing = self.quantize(purchase, book.money, strict=True) if purchase is not None else value
+                parts = [book.part(role, signed) for role,signed in (
+                    ("inventory",value), ("stock_clearing",-clearing), ("variance",clearing-value)
+                ) if signed]
+                if not parts:
+                    # Preserve the signed zero valuation evidence required by Inventory.
+                    parts=[book.part("inventory",value),book.part("stock_clearing",-value)]
+                if parts:
+                    book.add("inventory",move,parts,reference="Stock movement",description="Inventory valuation",
+                             date_value=now().date())
+            audits.append(self.audit("inventory",move,"stock_valuation",1,["postings"]))
+        return [*book.steps(), *audits]
 
     def inventory_valuation(self, move_uid):
         self.require("finance.read")
@@ -816,6 +788,7 @@ class Service:
             line["source"] = {
                 "purchase_order_uid": order["uid"],
                 "purchase_order_name": order["name"],
+                "stock_purchase": source["snapshot"].get("kind") == "product",
                 "line_uid": source["uid"],
                 "item_uid": source["item_uid"],
                 "unit_uid": source["unit_uid"],

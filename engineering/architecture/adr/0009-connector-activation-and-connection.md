@@ -2,7 +2,7 @@
 
 **Date** 23 November 2026
 
-**Status** The installation switch and Configure interaction are implemented. Banking uses its registered API and installation state for Finance admission. API revision publication, installation activation generations, hosted job enforcement and the reserved `POST /connect` route are proposed. [Implemented contract](../../../docs/crm/api/connector-contract.md)
+**Status** The installation switch and Configure interaction are implemented. Banking uses its registered API and installation state for Finance admission. The 13 December amendment adds local revision and generation checks. Hosted job enforcement and the reserved `POST /connect` route remain proposed. [Implemented contract](../../../docs/crm/api/connector-contract.md)
 
 This decision replaces the operator-facing workflow activation in
 [ADR 0002](0002-provider-connectors-and-intake-ports.md#optional-routing-and-access)
@@ -148,3 +148,36 @@ The connector owns cleanup and recovery. ERP owns the write fence that rejects s
    Verify personal and organization setup, a connector with zero configured
    accounts, and independent publication of a replacement API. Use the verified
    local MetaTables SQLite runtime before requesting a hosted rollout.
+
+## 13 December 2026 amendment for MainSequenceCorp/MainSequenceERPAPI#15
+
+Local implementation decision for ERP admission v2. Hosted adoption depends on
+MainSequenceCorp/ERPConnectorBase#1 and provider integration evidence.
+
+    Previously  ON → OFF → ON could reuse a workflow generation
+    Now         ON → OFF retires generation → ON requires fresh admission
+    Replacement verified API release, workload or active revision → new generation
+
+Keep the installation UID, administrator choice and business history. On OFF,
+advance generations only for that installation. For Google workflows append a
+new immutable registry snapshot. For the registered Banking API increment
+api_generation. For replacement or rollback, verify the release, workload and
+branch, and verify any supplied api_revision_uid against the active release
+(local tests use a configured loopback target). Once pinned, a client cannot
+silently drop the revision. Invalidate previous workflow generations and
+require a manager to republish bindings if the release or workload changes.
+An unchanged deployment, switch request replay or site-only publication leaves
+authority intact. Use the same admission lock and expected policy version for
+changes and business commit. A stale operation fails before writes. Reacquire
+admission and recover existing receipts by operation ID instead of resubmitting
+old work. Cleanup keeps its existing narrower historical registration checks.
+
+Apply Settings 0009 before API rollout. Legacy clients without a pinned API
+retain v1 behavior for same-release updates. Never infer a revision from site
+identity. A job must pin the original Environment, installation, workflow,
+generation, actor and grant through enqueue and execution. ERP cannot prove a
+job's original admission if a producer silently substitutes fresh credentials.
+Keep hosted enforcement proposed until the producer attests that behavior.
+A deployment gains one optional API revision reference. Existing installation
+and deployment cardinality is unchanged. Request frontend map review before
+release. Never downgrade by discarding a pinned revision.

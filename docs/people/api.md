@@ -23,6 +23,21 @@ and update. Employee identity, department company and request employee are immut
 Server returns full authoritative records; absence detail includes current employee
 version/state and inclusive `calendar_days`; department detail includes active members.
 
+The delegated Workspace Users command can register an Employee after Base confirms
+the roster member's Person. It checks `people.write` and `people.read`, active
+Base references and a shared DataSource. The command pins the approved operating
+company or the company in Shared defaults. The Employee transaction rechecks the
+enrollment, source link and module permissions. A new Employee and its creation
+audit commit together, with the Workspace operation UID in the audit context.
+The result includes `employee_uid` and `employee_outcome` (`created` or `reused`).
+Retries and concurrent registrations reuse the unique Person and company pair
+without changing fields or adding duplicate audits.
+
+Employee list and detail responses can contain `start_date: null` for imported
+staff whose employment start is unknown. Standard Employee POST and PUT still
+require a date. Absence entry, submission, approval and project staffing return
+`409 employment_start_required` until People verifies the start through an edit.
+
 POST `{employees|departments}/{uid}/actions/{archive|restore}/` accepts
 `expected_version`. POST `absences/{uid}/actions/{submit|approve|reject|cancel}/`
 accepts `expected_version`, `expected_employee_version`, `note` (max 1000).

@@ -1,6 +1,8 @@
 """Bind Directory aliases to immutable, single-source bank observations."""
 
 import re
+from typing import Literal
+from uuid import UUID
 
 from sqlalchemy import select
 
@@ -19,6 +21,7 @@ from src.erp.module_access import admitted_guards
 from .banking import one_guard
 from .decisions import fingerprint, require, uid
 from .metatables import BankAccount, BankMovement, BankMovementSource
+from .schemas import Input
 from .supplier_links import merchant_flags
 
 # The E-COMM merchant ends before the asterisk. Never search a payment narrative.
@@ -44,6 +47,30 @@ GENERIC = {
     "refund",
     "e-comm",
 }
+
+
+class MerchantAlias(Input):
+    alias_uid: UUID
+    version: int
+    descriptor: str
+    descriptor_source: Literal["card_merchant", "remittance_text"]
+    movement_uid: UUID
+    movement_version: int
+    bank_account_uid: UUID
+    bank_account_display_name: str
+    account_version: int
+    source: str
+    operating_company_uid: UUID
+    operating_company_display_name: str
+    decision: Literal["verified", "conflict", "revoked", "unconfirmed"]
+    canonical_party_uid: UUID | None
+    canonical_party_display_name: str | None
+    can_configure: bool
+    can_revoke: bool
+
+
+class MerchantAliases(Input):
+    items: list[MerchantAlias]
 
 
 def descriptor(transaction):
@@ -199,7 +226,7 @@ def view(bank, movement_uid):
 
 def change_alias(bank, movement_uid, command):
     from .merchant_resolution import assignment_log
-    from .recurring import check_account, identity
+    from .recurring import check_account, deny_if_found, identity
 
     directory = bank.finance.dependencies.base
     bank.finance.require("finance.read")
@@ -230,6 +257,12 @@ def change_alias(bank, movement_uid, command):
     require(version == command.expected_version, "stale_alias")
     target = command.canonical_party_uid
     if target:
+        reversals = select(BankMovement.uid).where(BankMovement.reverses_movement_uid == movement_uid)
+        require(not bank.one(reversals), "reversal")
+        guards.append(deny_if_found(reversals, "alias_reversal"))
+        company = directory.get("operating-companies", account["company_uid"])
+        require(not company.get("archived_at"), "inactive_company")
+        guards.append(active(OperatingCompany, company))
         current = identity(bank, account, movement["party_uid"], guards) or {}
         require(
             not assignment.version

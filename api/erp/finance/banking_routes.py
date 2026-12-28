@@ -22,13 +22,18 @@ from src.erp.finance.banking_contracts import (
     ResolveBankRows,
     SaveCounterpartyAlias,
     SavedVendorCandidates,
-    SettleSavedVendorMovement,
     SourceMapping,
 )
 from src.erp.finance.errors import FinanceError
 from src.erp.finance.export_contracts import ExportPage, ExportReceipt, ExportRow
 from src.erp.finance.exports import Exports
-from src.erp.finance.merchant_aliases import change_alias, party_aliases
+from src.erp.finance.manual_proposals import ManualSettlement, PeerEligibility, SettlementDecision
+from src.erp.finance.merchant_aliases import (
+    MerchantAlias,
+    MerchantAliases,
+    change_alias,
+    party_aliases,
+)
 from src.erp.finance.merchant_aliases import view as merchant_alias
 from src.erp.finance.merchant_resolution import (
     AcceptedAssignment,
@@ -40,10 +45,17 @@ from src.erp.finance.merchant_resolution import (
 from src.erp.finance.metatables import BankGrantFence
 from src.erp.finance.recurring import (
     AutomaticSettlement,
+    EligibilityQuery,
+    EvidenceApproval,
     LateEvidence,
+    RecurringRule,
+    approve,
     changes,
     evaluate,
+    recurring_policy,
+    reviewed_eligibility,
 )
+from src.erp.finance.source_evidence import BankObservation, BankReceipt, bank_observation
 from src.erp.finance.statement_contracts import (
     StatementAccount,
     StatementDecision,
@@ -315,9 +327,30 @@ def banking_routes(service, store, *, local):
             ],
         }
 
-    @router.get(ROOT + "/bank-movements/{movement_uid}/settlement-decision/")
-    def settlement_decision(request: Request,movement_uid: UUID):
-        return evaluate(saved_vendor(request),movement_uid)
+    @router.get(ROOT + "/recurring-settlement-policy/")
+    def recurring_read(request: Request, bank_account_uid: UUID, observed_party_uid: UUID):
+        return recurring_policy(saved_vendor(request),bank_account_uid,observed_party_uid)
+
+    @router.put(ROOT + "/recurring-settlement-policy/")
+    def recurring_save(request: Request,payload: RecurringRule):
+        direct_approver(request, local=local, error=FinanceError)
+        return recurring_policy(saved_vendor(request),payload.bank_account_uid,payload.observed_party_uid,payload)
+
+    @router.get(
+        ROOT + "/bank-movements/{movement_uid}/settlement-decision/",
+        response_model=SettlementDecision,
+    )
+    def settlement_decision(request: Request, movement_uid: UUID):
+        return evaluate(saved_vendor(request), movement_uid, manual=True)
+
+    @router.put(ROOT + "/bank-movements/{movement_uid}/settlement-evidence/")
+    def settlement_evidence(request: Request,movement_uid: UUID,payload: EvidenceApproval):
+        direct_approver(request, local=local, error=FinanceError)
+        return approve(saved_vendor(request),movement_uid,payload)
+
+    @router.post(ROOT + "/bank-movements/{movement_uid}/reconciliation/recurring-evidence/",response_model=BankReceipt)
+    def record_bank_source(request:Request,movement_uid:UUID,payload:BankObservation):
+        return bank_observation(charge_peer(request,payload.scope.binding,payload.scope),movement_uid,payload)
 
     @router.post(ROOT + "/bank-movements/{movement_uid}/reconciliation/supplier-resolution/")
     def read_supplier(request:Request,movement_uid:UUID,payload:SupplierQuery):
@@ -332,15 +365,22 @@ def banking_routes(service, store, *, local):
     def reconciliation_changes(request: Request,payload: LateEvidence):
         return changes(charge_peer(request,payload.scope.binding,payload.scope),payload)
 
-    @router.get(ROOT + "/merchant-aliases/")
+    @router.post(
+        ROOT + "/bank-movements/{movement_uid}/reconciliation/eligibility/",
+        response_model=PeerEligibility,
+    )
+    def settlement_eligibility(request: Request,movement_uid: UUID,payload: EligibilityQuery):
+        return reviewed_eligibility(charge_peer(request,payload.scope.binding,payload.scope),movement_uid,payload)
+
+    @router.get(ROOT + "/merchant-aliases/", response_model=MerchantAliases)
     def directory_aliases(request: Request, party_uid: UUID):
         return party_aliases(saved_vendor(request), party_uid)
 
-    @router.get(ROOT + "/bank-movements/{movement_uid}/merchant-alias/")
+    @router.get(ROOT + "/bank-movements/{movement_uid}/merchant-alias/", response_model=MerchantAlias | None)
     def read_alias(request: Request, movement_uid: UUID):
         return merchant_alias(saved_vendor(request), movement_uid)
 
-    @router.put(ROOT + "/bank-movements/{movement_uid}/merchant-alias/")
+    @router.put(ROOT + "/bank-movements/{movement_uid}/merchant-alias/", response_model=MerchantAlias | None)
     def confirm_alias(request: Request, movement_uid: UUID, payload: AliasChange):
         direct_approver(request, local=local, error=FinanceError)
         return change_alias(saved_vendor(request), movement_uid, payload)
@@ -416,8 +456,9 @@ def banking_routes(service, store, *, local):
 
     @router.post(ROOT + "/bank-movements/{movement_uid}/reconciliation/vendor-settlement/")
     def settle_saved_vendor(
-        request: Request, movement_uid: UUID, payload: SettleSavedVendorMovement
+        request: Request, movement_uid: UUID, payload: ManualSettlement
     ):
+        direct_approver(request, local=local, error=FinanceError)
         return saved_vendor(request).settle(movement_uid, payload)
 
     @router.get(ROOT + "/bank-movements/")

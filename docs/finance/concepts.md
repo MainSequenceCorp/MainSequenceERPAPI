@@ -6,7 +6,17 @@ tax-percentage lines. Finance stores independent snapshots. Quantities are posit
 prices nonnegative, percentage values in [0,100]. Decimal strings allow 18 integer
 and 12 fractional digits. Net and simple exclusive tax are rounded per line using
 currency precision; rounded amounts are summed. Tax percentages are operator input,
-not localized rate rules. Due date cannot precede document date.
+not localized rate rules. A supplied due date cannot precede the document date.
+Customer invoices require a due date. A vendor bill can retain its original
+invoice and remain available for payment allocation with the due date unknown.
+
+A supplier may specify how it expects to collect an invoice. For example,
+“The amount will be charged automatically” records an automatic charge
+instruction. Until Finance records and allocates an actual payment, the
+invoice can still be unpaid. A partial payment, reversal or void retains
+that history. A missing method means the source did not establish one.
+Finance keeps versioned source and manual decisions independently of
+the accounting entries.
 
 Drafts can be edited. Posting requires positive value, active Base references,
 unchanged currency precision and a date no later than today UTC. Posted terms and
@@ -15,15 +25,55 @@ record adds opposite entries. No reopening or destructive business delete exists
 
 Payments record observed customer receipts or vendor payments and their external
 reference. They do not initiate bank transfers. Posting balances bank against
-receivable/payable. Invoices balance receivable against income/tax payable; bills
-balance expense/tax recoverable against payable. Fixed account roles establish a
-bounded subledger, not a configurable general ledger or financial statements.
+receivable or payable. Invoices debit receivables and credit revenue and tax.
+Bills credit payables and debit the selected cost accounts and reviewed tax.
+Positive journal amounts are debits. Negative amounts are credits.
+
+## Company books
+
+The initial chart provides twelve generic roles. Each company can create groups
+and posting accounts and change its mappings. An unassigned required mapping
+blocks posting. A funding account can map to an asset or liability. An omitted
+funding choice uses the default bank account. An explicitly cleared bank mapping
+blocks that bank. The first accounting write fixes the company currency. The
+inclusive lock date protects all entries, including automatic postings and
+reversals. Historical entries retain the labels and signed amounts they used.
+
+A vendor bill of 120 including 20 tax with a reviewed separate tax amount of 15
+records a cost of 105, a tax debit of 15 and a payable credit of 120. Customer
+invoices assign the full supplied tax. The application does not decide which
+tax treatment is permitted. Future jurisdiction-specific connectors can propose
+amounts and mappings for review. Country rules, national charts, statutory
+exports and submissions belong to those connectors.
+
+For a product purchase of 100 received at 92.50, the receipt debits inventory
+92.50 and variance 7.50 and credits stock clearing 100. The bill debits clearing
+100 and credits payables 100 before tax. Either event can arrive first. A full
+return reverses the receipt, including variance. A zero-value movement retains
+its two zero rows for stock traceability. Manual journals require nonzero lines.
+
+## Settlement and reporting
+
+Personal outlay credits the employee liability. A reimbursement debits that
+liability and credits funding. A company-paid expense records cost against
+funding directly. Reversal releases the matched bank evidence and reverses the
+original entries. Reconciling an already posted payment or an existing card
+repayment adds no duplicate cash entry.
 
 Allocations require posted records with the same kind, party, company and currency.
 Both expected versions guard remaining balances atomically with allocation/audit.
 Amounts cannot exceed either remaining balance. Reversal retains allocation history
 and restores balances; reverse active allocations before voiding either document.
 Details show the latest 100 allocation events and all posting/reversal entries.
+
+The trial balance separates opening, debit, credit and closing balances. An
+opening entry on the first day contributes to opening. Income uses the selected
+interval. The balance sheet uses cumulative balances through the cutoff and
+includes cumulative net result once. Aging treats unapplied payments as credits,
+retains a no-due-date bucket and applies only allocations active at the cutoff.
+Integrity checks compare open items with control account balances and inspect
+entries and reversal pairs. Direct control adjustments can therefore surface
+a discrepancy even when the journal balances.
 
 Optional Sales conversion copies one full confirmed order and registers a
 Sales-owned downstream link in the same governed transaction. A unique source

@@ -26,7 +26,6 @@ def test_emailed_bill_requires_receipt_and_links_the_order(purchase, monkeypatch
             "classification": "finance.vendor_bill",
             "record": {
                 "document_date": "2026-11-15",
-                "due_date": "2026-12-15",
                 "lines": [
                     {
                         "description": order["lines"][0]["description"],
@@ -68,6 +67,8 @@ def test_emailed_bill_requires_receipt_and_links_the_order(purchase, monkeypatch
     assert result.status == "created_after_review"
     purchase["purchase_bills"].append(result.invoice_uid)
     assert UUID(purchasing.get(order["uid"])["bill_uid"]) == result.invoice_uid
-    assert finance.get("invoices", result.invoice_uid)["snapshot"]["supplier_reference"] == "S-4711"
+    bill = finance.get("invoices", result.invoice_uid)
+    assert bill["snapshot"]["supplier_reference"] == "S-4711"
+    assert bill["due_date"] is None
     assert InvoiceFiles(finance, scope=scope).download(result.invoice_uid)[1] == INVOICE_PNG
     assert importer.run(command) == result

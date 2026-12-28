@@ -5,6 +5,8 @@ from dataclasses import asdict
 from uuid import UUID
 
 from fastapi import FastAPI, Query, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import EmailStr, Field, create_model
 from sqlalchemy import select
@@ -107,6 +109,12 @@ def create_app(*, enabled=True, local=False, install_identity=True):
             {"error": {"code": error.code, "message": error.message}}, status_code=error.status
         )
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_errors(request, error):
+        if request.url.path.endswith(("/issuer-verifications/", "/recurring-evidence/", "/settlement-evidence/", "/supplier-resolution/")):
+            return JSONResponse({"error":{"code":"invalid_evidence","message":"Verify evidence fields and versions"}},status_code=422)
+        return await request_validation_exception_handler(request,error)
+
     @app.exception_handler(Exception)
     async def unexpected(_request, error):
         logging.getLogger(__name__).exception("Base request failed", exc_info=error)
@@ -125,6 +133,9 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         return {"status": "running", "module": "base", "enabled": bool(modules)}
 
     if modules:
+        from .supplier_resolutions import mount as mount_suppliers
+
+        mount_suppliers(app, PREFIX, service, local)
 
         @app.get(PREFIX + "/ready/")
         def ready():

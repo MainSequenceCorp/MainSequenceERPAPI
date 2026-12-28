@@ -48,6 +48,22 @@ Both applications also expose configuration and connection views for their own s
 
 ## Proposed lifecycle
 
-ADR 0009 reserves `POST /connect` for personal or organization setup. Installation-wide activation generations, API revision publication, and job admission against that generation belong to the proposed lifecycle. [Lifecycle decision](https://github.com/MainSequenceCorp/MainSequenceERPAPI/blob/main/engineering/architecture/adr/0009-connector-activation-and-connection.md)
+ADR 0009 reserves `POST /connect` for personal or organization setup. The local API implements the generation checks below. Hosted job enforcement remains proposed. [Lifecycle decision](https://github.com/MainSequenceCorp/MainSequenceERPAPI/blob/main/engineering/architecture/adr/0009-connector-activation-and-connection.md)
 
 Connector authors use the independent Base project's guide and shared packages. [ERPConnectorBase](https://github.com/MainSequenceCorp/ERPConnectorBase)
+
+### ERP admission v2 in the local API
+
+Migrate Settings to 0009 before publishing `api_revision_uid` with
+`api_release_uid` and the verified workload. ERP checks an explicitly
+published revision against the active release. Once pinned, the API update
+must keep supplying its revision. Legacy registrations cannot detect
+same-release replacement until they opt in. Site-only changes retain the pin.
+
+OFF retires the admitted generation. Replacement and rollback also advance
+the generation. Retain the Environment, installation, actor, workflow, grant
+and `binding_generation` through enqueue and execution. Revalidate before
+commit. Stop stale work and check existing operation receipts before requesting
+fresh admission. An API identity replacement needs new workflow approval.
+Publication by real Google and Banking jobs and hosted queue enforcement
+remain unverified. See MainSequenceCorp/ERPConnectorBase#1.

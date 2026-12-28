@@ -6,10 +6,79 @@ Existing Teams in `FINANCE_READER_TEAM_UIDS`, `FINANCE_WRITER_TEAM_UIDS`,
 read/write, read/write/post, or all Finance capabilities. Base reads additionally
 require Base access. Sales conversion requires Sales configure/read access.
 
+## General accounting
+
+The ready response advertises `finance.accounting@v1` in `contracts` and an
+opaque `accounting_session` for isolating browser recovery state. Use the same
+ERP session for every request. Never pass an actor in the command. Read access
+requires `finance.read`. Preview and commands additionally require an admitted
+direct approver and the permission indicated below.
+
+Append these paths to `/api/finance/v1/accounting/`. Company, record, entry,
+operation and token identifiers are UUIDs.
+
+| Method and path | Request and result |
+|---|---|
+| GET `companies/` | Active authorized operating companies, labels, currency and server dates. |
+| GET `{company}/configuration/` | Chart including archived accounts, settings version, role mappings, funding options and inclusive lock date. Version zero denotes an unsaved starter chart. |
+| GET `{company}/sources/{kind}/{uid}/` | `invoice`, `payment`, `expense` or `movement`. Draft rows, readiness, blockers and links to committed journals. |
+| GET `{company}/journals/` | Newest first. Pass the returned `next` offset as `cursor` for subsequent 25-entry pages. |
+| GET `{company}/journals/{entry}/` | Historical lines and labels, operation, source, full reversal and original links when available. |
+| POST `{company}/preview/` | A source, opening, manual or reversal intent. Requires `finance.post`. Returns ordered lines, token and expiry. Stores a review proof for 15 minutes of validity. |
+| POST `{company}/commands/` | One operation UUID and a typed command. Returns a receipt and the entry link for a post. |
+| GET `{company}/receipts/{operation}/` | Committed result for that actor and company or `pending` when no result is confirmed. |
+| POST `{company}/reports/` | Read-only period query. Returns rows, whole-report totals, labels, warnings, snapshot, generation time and next cursor. |
+
+Use calendar dates and decimal strings at company precision. For example, preview
+an already saved invoice with its current version.
+
+```json
+{"kind":"source","source":{"kind":"invoice","uid":"82570f79-e756-4359-935d-e949602824cd"},"version":3}
+```
+
+Confirm by sending a new operation UUID and the actual token from the preview.
+
+```json
+{"operation":"b94f5eff-195f-4792-91c8-20aea87b9bd7","command":{"kind":"post","token":"71c49889-c6fd-4622-95a5-bdac6f68bc71"}}
+```
+
+- `finance.configure` permits `account` with values and optional previous UID/version,
+  `archive` or `restore` with UID/version, and `settings` with the current version,
+  complete `defaults` and `funding` maps and nullable `lockedThrough`. Group parents
+  must be active in the same company and category. Type and posting use are fixed.
+- `finance.write` permits `assign` with source and version, nullable funding UID and
+  ordered rows containing line UID, account UID and optional tax account and
+  assigned amount. Saving changes the draft version. Changing material terms
+  invalidates the dependent choices.
+- `finance.post` permits `post` with the reviewed token. For a manual or opening
+  preview send `kind`, `description`, `date` and 2–100 lines containing account
+  UUID, description and signed amount. A `reverse` preview needs the original
+  entry UUID, date and reason. A source transaction is reversed by its owner.
+
+Preview and commit check scope, versions, balance, date and account eligibility.
+The same committed operation and payload returns the same receipt. Reusing the
+identity with different content or submitting an expired or stale preview fails.
+Resolve 403 through access control, 409 by reloading and 422 by correcting the
+inputs. After a lost reply check the receipt. Pending conveys uncertainty.
+Avoid issuing another operation until the outcome has been established.
+
+Report kinds are `ledger`, `trial`, `balance`, `income`, `receivables`, `payables`
+and `exceptions`. Supply `through` and optionally `from`. A ledger accepts an
+`account` UUID. Statements accept a `comparison` period. Repeat the query with
+the returned `snapshot` and `cursor` taken from `next` for the next 50 rows.
+Restart the report after a snapshot conflict. The implementation scans the
+company's journal on each request. Large-book throughput is unmeasured.
+
+## Document operations
+
 | Route | Behavior |
 | --- | --- |
 | GET `ready/` | Exact source/revision, capabilities, Base readiness, optional Sales flag. |
 | GET `invoices/`, `payments/` | Normalized paginated search/status collections; discovery at `discovery/`. |
+| GET `employee-expenses/` | Paginated employee expense drafts. See `discovery/` for the list contract. |
+| GET `employee-expenses/{uid}/` | Expense detail with attributed company, optional Person and Employee, and original invoice metadata. |
+| GET `employee-expenses/{uid}/documents/{document_uid}/` | Authorized download of the original expense invoice. |
+| PUT `employee-expenses/{uid}/person/` | Versioned correction of the expense's Person link. |
 | POST `invoices/`, `payments/` | Strict independent draft creation with client `request_uid`, response 201. |
 | GET / PUT `{resource}/{uid}/` | Detail or full draft replacement with `expected_version`. |
 | POST `{resource}/{uid}/post/` | Positive `expected_version`; requires finance.post. |
@@ -52,12 +121,175 @@ and the Sales owner link plan; same-source callers commit the entire plan with t
 own guard. Existing `from_sales` executes that plan and returns the saved invoice.
 No schema or HTTP behavior changes. A failed caller guard rolls all owners back.
 
-## Original vendor invoice file
+## Vendor bills without a due date
 
-Invoice rows return `invoice_file: null` while no original is attached. Once
-attached, `invoice_file` contains `artifact_uid`, `filename`, `media_type` and
-`sha256`. The descriptor holds no storage URL. The original supplier file is
-separate from source-email provenance.
+Finance stores a missing vendor bill due date as `null`. Gmail Inbox can create
+the draft and retain the original invoice when the buyer, supplier, currency,
+reference, invoice date and line terms are resolved. It reports remaining
+issues, such as missing line prices, for review. A supplied due date must be on
+or after the document date. Customer invoice creation continues to require a
+due date.
+
+A versioned draft update can set a vendor bill due date or clear it with
+`due_date: null`. Leaving the field out of the update preserves the saved date.
+Replaying the original import preserves the saved date and file. An
+automatic-charge notice creates no payment. A posted vendor bill can be settled
+through Banking using a verified transaction even when the due date is blank.
+
+## Vendor bill collection instructions
+
+The [private 0.1.7 wheel](https://github.com/MainSequenceCorp/MainSequenceERPAPI/releases/tag/erp-mail-contracts-v0.1.7)
+is available. The Finance receiver is a local candidate. Wire version stays
+`"1"`. Use the 0.1.6 request until the running receiver passes the
+[capability check](https://github.com/MainSequenceCorp/MainSequenceERPAPI/issues/24#issuecomment-7731685750).
+Omission and null mean unknown. Older bills remain readable.
+
+A signed-in Finance reader can use `GET /api/finance/v1/invoices/` and
+`GET /api/finance/v1/invoices/{uid}/`. Both return `collection_method`,
+`collection_method_source` (mail, original, manual or null) and the separate
+`collection_method_version` (zero before any decision). Detail includes
+`collection_method_evidence` with the available hash of the source file,
+citation digest and import event UID. No raw quote is exposed. Verify
+`payment_status`, `remaining`, allocations and postings independently.
+A voided record retains the historical term.
+
+For example, the following properties appear on a paged list item and
+on detail for a cited automatic charge.
+
+```json
+{
+  "collection_method": "automatic_charge",
+  "collection_method_source": "mail",
+  "collection_method_version": 1
+}
+```
+
+Detail adds `collection_method_evidence`, either null or an object whose
+`original_sha256`, `citation_digest` and `event_uid` are each nullable.
+A legacy draft replacement can omit every collection field without clearing
+the term. The ordinary invoice editor rejects attempts to write that field,
+including explicit null. When a bill changes company, supplier or kind,
+Finance hides the old term. A replaced or removed original also invalidates
+the displayed term tied to it. Finance retains the decision for audit.
+
+### New mail deliveries
+
+For an incoming `finance.vendor_bill` assertion only, add the method to
+`record` and a citation to `evidence` alongside the existing fields.
+
+```json
+{
+  "record": {"collection_method": "automatic_charge"},
+  "evidence": [{
+    "part": "pdf-1-page-1",
+    "path": "/record/collection_method",
+    "quote": "The amount will be charged automatically."
+  }]
+}
+```
+
+The example shows the added fields only. Other observations still need
+their own citations. The receiver permits `automatic_charge`, `direct_debit`,
+`bank_transfer`, `card` or `cash`. Require an explicit instruction. Omit
+ambiguous, optional, negated or missing terms. A due date, card logo, IBAN
+or paid receipt alone cannot establish one. Unknown values, missing citations
+and mismatched quotes fail validation. When an original is supplied, Finance
+checks the citation against its PDF text and leaves the method unknown for
+unreadable or conflicting evidence. Scans without text require manual review.
+The first accepted method shares the import transaction. Replays never set,
+clear or overwrite it.
+
+### Correcting or reviewing an existing bill
+
+A directly signed-in person with Finance read and write may
+`PUT /api/finance/v1/invoices/{uid}/collection-method/`. Read the bill
+first. Set `expected_invoice_version` from its `version` and
+`expected_version` from `collection_method_version`.
+
+```json
+{
+  "action": "backfill",
+  "operating_company_uid": "00000000-0000-4000-8000-000000000001",
+  "request_uid": "00000000-0000-4000-8000-000000000002",
+  "expected_invoice_version": 2,
+  "expected_version": 0,
+  "execute": false
+}
+```
+
+Use the selected bill's actual operating company and a fresh operation UUID.
+Backfill inspects only the unchanged, digest-verified original of one
+imported vendor bill. It accepts no caller-supplied method. The response
+returns `ready` and `proposed_method` for one unambiguous supported term,
+`unknown` if no supported term is visible, or `preserved` when a decision
+already exists. A manual correction uses `action` of `correct` and requires
+`collection_method` with the enum value or explicit null to clear it.
+
+After review, send the same command with `execute` true. A successful
+write returns `recorded`. Retry that exact command after an uncertain
+response and re-read the detail. A replay returns current metadata and
+preserves later corrections. Denial returns 403. A void, version or scope
+mismatch, different original or reused request with changed content returns
+409. Refresh before making a new decision. An invalid command returns 422.
+No accounting version, receipt, posting, payment or allocation changes.
+
+## Employee expense intake
+
+The Gmail Finance Inbox workflow sends an original invoice and its authorized
+default operating company. Finance uses the regular vendor-bill workflow when
+the printed buyer uniquely matches an active operating company. Otherwise it
+can create a draft employee expense under the enrollment company. The draft
+preserves the printed buyer, the supplier's name and reference, and any
+available invoice date, currency and total. An unresolved identity leaves the
+Person link pending. Posting and reimbursement are separate Finance actions.
+
+The intake operation confirms the retained original with an expense UID and a
+document UID, filename, media type and SHA-256. A repeated event reuses the saved
+draft and original. A forwarded copy can reuse the same draft when the
+operating company, original bytes, supplier name and reference agree. Finance
+compares the stored original bytes when confirming and validates the digest on
+every download.
+
+Collection, detail and original download require `finance.read`. A detail
+includes `person_link_status` (`linked` or `pending`) and an `original_document`
+descriptor with `uid`, `filename`, `media_type`, `sha256` and `original`.
+Use `GET references/people/` to look up active People with Base read access.
+Use `PUT employee-expenses/{uid}/person/` with `person_uid` and
+`expected_version` to link a verified Person. Correction requires
+`finance.write` and `base.read`. When permitted by People policy, Finance
+also links existing active employment in the expense company. The correction
+records a Finance audit and preserves the printed buyer and original document.
+
+## Invoice supporting documents
+
+The invoice-scoped supporting-document API requires `finance.read` for listing
+and downloads. Add, replace and remove also require `finance.write`.
+
+- `GET /api/finance/v1/invoices/{uid}/documents/` returns `items` and
+  `invoice_version`. Each active item has `uid`, `filename`, `media_type`,
+  `sha256` and an `original` flag. An original already attached through the
+  vendor-bill import appears in this list.
+- `POST /api/finance/v1/invoices/{uid}/documents/` adds one file.
+- `GET /api/finance/v1/invoices/{uid}/documents/{document_uid}/` downloads one
+  active file using the invoice's access checks.
+- `PUT /api/finance/v1/invoices/{uid}/documents/{document_uid}/` replaces
+  one active file while keeping its document UID.
+- `DELETE /api/finance/v1/invoices/{uid}/documents/{document_uid}/` removes
+  the file from the active list.
+
+Each write requires `expected_version` (the invoice version) and a caller
+generated `request_uid` in the query string. Add and replace accept the JSON
+file input described below. An identical request replay by the same actor
+returns the current invoice. Changes advance its version and keep the financial
+terms intact. Finance records the affected document, action, actor and time.
+Replaced and removed files remain in history under the existing Artifact
+retention rules. The active download returns 404 for a removed document.
+
+### Original vendor invoice compatibility
+
+The existing `invoice_file` field retains the original attachment received at
+intake. Its descriptor contains `artifact_uid`, `filename`, `media_type` and
+`sha256`. Use the supporting-document API to read the current files.
 
 `PUT /api/finance/v1/invoices/{uid}/invoice-file/?expected_version={version}`
 requires `finance.write` and the current version of a saved vendor bill.
@@ -68,11 +300,14 @@ Replaying the same bytes returns the current bill even if the original
 `invoice_file_conflict` and preserve the original.
 
 `GET /api/finance/v1/invoices/{uid}/invoice-file/` checks current bill access
-(`finance.read`) and returns the original bytes as an attachment with their
+(`finance.read`) and returns the active revision of the original as an attachment with its
 validated media type. It returns 403 for denied bill access and 404 for a missing
 bill or original. The ERP workload resolves Artifacts in the bill's Environment
 and checks the recorded SHA-256 before returning data. The bill endpoint authorizes
 the download, so Finance users use their existing bill access.
+
+GoogleConnector import retries reuse the original intake descriptor for
+idempotency. A retry leaves Finance replacements and removals in place.
 
 Hosted ERP uses the Environment's `erp-finance-invoice-files` Bucket. The ERP
 workload needs contributor access to upload and visibility of its Artifacts to
@@ -137,13 +372,15 @@ Purchasing handoff uses Finance-owned plan_from_purchase (no arbitrary HTTP snap
 Invoice.source_purchase_order_uid is distinct from source_order_uid; draft commercial
 source locks also cover vendor bills. The API returns that field on invoice details.
 
-## Banking vendor charges
+## Banking transaction registration and reconciliation
 
-The Banking connector owns matching, merchant aliases and the pending review
-queue. Finance records booked debits and validates the reviewed accounting
-decision. A vendor is an active Business Directory Party acting as a supplier.
-Banking uses the same BankMovement, vendor Invoice, Payment and Allocation
-records as Finance. The existing customer-receipt intake stays available.
+The Banking connector registers booked credits and debits. Registration stores
+the signed movement and its source without assigning a party or creating a
+payment. Banking supplies merchant observations and owns scheduled
+processing. Directory owns exact merchant aliases. Finance owns saved debit
+proposals, payments and allocations. Finance users
+review saved credits for customer receipts and saved debits for vendor bills
+under Saved movements.
 
 The approved Banking installation uses the
 `banking.finance.bank-reconciliation` binding. For the new commands, `scope`
@@ -155,10 +392,12 @@ and grant. The existing account-link response supplies the mapping `version`.
 | Route | Request and result |
 | --- | --- |
 | GET `intake/?binding=banking.finance.bank-reconciliation&source_account_uid={uid}` | For a verified requester and an admitted mapped source, returns `bank_charge_contract: "erp.finance.bank-charges@v1"`, `bank_account_uid` and `mapping_version`. Unscoped discovery retains its legacy projection. |
-| POST `bank-movements/register/` | Accepts `request_uid`, `binding`, `expected_mapping_version`, normalized `evidence` and optional `duplicate_resolution`. Returns `outcome`, `movement_uid`, `movement_version` and `bank_account_uid`. Registration writes the booked debit and its source together. |
+| POST `bank-movements/register/` | Accepts `request_uid`, `binding`, `expected_mapping_version`, normalized `evidence` and optional `duplicate_resolution`. Returns `outcome`, `movement_uid`, `movement_version` and `bank_account_uid`. Registration writes the booked credit or debit and its source together. |
 | POST `bank-movements/{uid}/reconciliation/candidates/` | Accepts `scope`, `expected_movement_version`, optional `party_uid`, `merchant_query`, `cursor` and `limit`. Returns the movement and linked payment IDs and version, candidate parties, posted vendor bills with balances, compatible vendor payments with allocations, and `next_cursor`. |
-| POST `bank-movements/{uid}/reconciliation/vendor-payment/` | Accepts `request_uid`, `scope`, `expected_movement_version`, `party_uid`, `payment_choice` and `allocations`. Returns movement and payment UIDs and versions, new `allocation_uids` and `unallocated_amount`. |
-| GET `intake/operations/{request_uid}/?binding=banking.finance.bank-reconciliation` | Recovers the previous operation for the verified requester in the same Environment and installation. Unscoped requests continue to recover legacy operations. |
+| POST `bank-movements/{uid}/reconciliation/vendor-payment/` | Accepts `request_uid`, `scope`, `expected_movement_version`, `party_uid`, `payment_choice`, `allocations` and optional `automatic`. Returns movement and payment UIDs and versions, new `allocation_uids` and `unallocated_amount`. |
+| POST `bank-movements/{uid}/reconciliation/vendor-directory/` | Accepts `scope`, `expected_movement_version` and `action`. Use `get` with `party_uid`, `search` with `name` and optional `page_index` and `page_size`, or `create` with `name` and `request_uid`. Search returns active organizations. Creation requires Finance write and Business Directory write. Reusing the request UID and name recovers the original Party. |
+| POST `bank-movements/{uid}/reconciliation/vendor-assignment/` | Accepts `scope`, `expected_movement_version` and optional `party_uid`. Returns `movement_uid`, `movement_version`, `party_uid` and `payment_uid`. Finance write permits assigning a missing party. An existing assignment is returned as recorded. |
+| GET `intake/operations/{request_uid}/?binding=banking.finance.bank-reconciliation` | Recovers the previous operation for the verified requester in the same Environment and installation. Unscoped requests recover operations submitted directly to Finance. |
 | PUT `intake/reconciliation-enrollment/` | The verified owner sends `{scope, mode}`. Modes are `disabled`, `register` and `automatic`. The owner must be able to write Finance, with posting access for automatic settlement. |
 
 Registration uses the existing Evidence shape. The digest is the SHA-256 of
@@ -170,6 +409,14 @@ with candidate UIDs and versions. A verified reviewer may choose
 `{mode: "link_existing", movement_uid, expected_movement_version}` or
 `{mode: "register_distinct", reason}`. Identical evidence returns the canonical
 movement. Registration creates no payment or allocation.
+
+Finance can review a saved credit with
+`POST bank-movements/{uid}/reconciliation/reviews/?party_uid={party_uid}`.
+To post the reviewed customer receipt, send
+`POST bank-movements/{uid}/reconciliation/` with `action: "post_customer_receipt"`,
+`request_uid`, `review_uid`, `expected_movement_version`, `party_uid`, and the
+selected `allocations`. Vendor candidates and vendor settlement require an
+uncorrected booked debit.
 
 Use a merchant query to find active Base parties, then request bills and payments
 for the chosen party. Finance derives company and currency from the movement.
@@ -187,20 +434,393 @@ allocation list can link an already allocated payment. Finance derives the total
 from the booked debit, validates current versions and remaining balances, and
 commits posting or reuse, allocations and movement linkage together.
 
+Finance users can open a saved debit under Saved movements. The API uses the
+verified ERP requester's identity and permissions.
+
+| Route | Request and result |
+| --- | --- |
+| POST `bank-movements/{uid}/reconciliation/vendor-candidates/` | Requires Finance read. Accepts `expected_movement_version`, optional `party_uid`, `merchant_query`, `cursor` and `limit`. Returns movement and payment IDs, versions, vendor and bill candidates, and `next_cursor`. |
+| POST `bank-movements/{uid}/reconciliation/vendor-settlement/` | Requires Finance read and post. Accepts `request_uid`, `expected_movement_version`, `party_uid`, `payment_choice` and `allocations`. Returns movement and payment UIDs and versions, new `allocation_uids` and `unallocated_amount`. A reviewer can correct the assigned vendor before a payment is linked. |
+| GET `intake/operations/{request_uid}/` | Recovers the verified ERP requester's settlement result. The same settlement payload with the same request UID also recovers the result. |
+
 Discovery and candidates require Finance read. Registration requires Finance
 read and write. Settlement requires Finance post. A background worker must be the
 approved Banking workload and resolve the owner of an explicitly enrolled active
-source grant. Bank-read scheduling alone permits no charge write. Automatic
-settlement is limited to a new payment against one eligible bill with an exact
-trusted bank reference and matching full balances. Duplicate decisions and all
-other settlement choices require a verified person. Grant rotation or close
-invalidates scheduled authority. A worker can replay its identical command
-while enrolled. Requester-bound recovery uses the operation endpoint.
+source grant. Scheduled vendor lookup, creation, assignment and posting require
+active automatic enrollment. Scheduled settlement and any connector settlement
+with `automatic: true` use the trusted reference rule by default. Only an
+explicitly approved recurring exception can proceed without that reference.
+Both paths require one eligible bill, the full balance and a new payment. A verified reviewer can resolve duplicates
+and apply other settlement choices. Grant rotation or close invalidates
+scheduled authority. An enrolled worker can replay its identical command.
+Requester-bound recovery uses the operation endpoint.
 
 Retry a lost response with the same request UID and canonical payload. A changed
 payload returns `409 request_conflict`. A stale movement or balance returns
 `409 stale_review` and includes the current movement UID and version when
 authorized. Refresh candidates and use a new operation UID for a revised decision.
+
+## Recovering a missing local expense original
+
+Replay the original Finance inbox mail event with its original actor and
+operating company, current authorized installation and generation, and
+the exact original file. Include the confirmed attachment UID in
+`answers["expense.original_uid"]` to require an existing receipt. A changed
+or unknown source cannot create a new expense in this mode. If extraction
+was discarded, use the incoming bill classification with its actual
+source citation and empty record and source facts. Do not invent fields.
+
+Preflight has no side effects. An intact attachment returns
+`already_exists`. For a missing local file, verify that `ready` identifies
+the expected expense in `objects.expense` as a match. Only then repeat
+with `execute=true`. The current policy, source, filename, media type,
+SHA-256 and scoped document and file IDs must all agree. A successful
+recovery returns `already_exists` after readback. It cannot replace an
+existing file, restore removed bill documents or change expense metadata
+or accounting entries.
+
+## Printed vendor bill amounts
+
+Finance revision 0010 accepts an amount after discounts instead of a unit
+price. For example, a printed line may contain
+`{"description":"Service","quantity":"3","line_amount":"10.00","amount_basis":"net","tax_rate":"0"}`.
+Omit quantity when unknown. A gross amount already contains tax. Never apply
+the discount again. A draft can mix priced and amount lines. Imported amounts
+need citations, tax basis, an explicit tax rate and a matching printed total.
+Purchase orders continue to require priced terms. The existing due date,
+original download, manual posting and payment rules apply. Send the additional
+fields from erp-mail-contracts 0.1.6 only after receiver deployment.
+
+## Imported bill approval and review
+
+```mermaid
+flowchart TD
+    Mail[Imported bill with original] --> Draft[Finance draft]
+    Draft --> Enabled{Approved company and source?}
+    Enabled -->|No| Manual[Keep draft with reason]
+    Enabled -->|Yes| Check{Evidence, identity and terms valid?}
+    Check -->|No| Manual
+    Manual -->|Authorized explicit recheck| Enabled
+    Check -->|Yes| Post[One balanced posting]
+    Post --> Open[Open unpaid balance]
+    Open --> Review[Independent Banking review]
+```
+
+Finance 0012 and Directory 0006 introduce versioned decisions. Installation
+leaves all policies disabled. The former proposed process setting has no
+authority. Each change needs a verified person acting directly. Use
+`finance.configure` and `finance.post` for policy and evidence changes,
+`finance.post` for a bill recheck, and `finance.read` for decision views.
+All changes require a unique `request_uid` and the current `expected_version`.
+On uncertainty repeat the same request, then read the current decision.
+A changed command under the same ID conflicts. Refresh after a version conflict.
+
+1. Read `GET import-posting-policy/` with `operating_company_uid` and
+   `source=google-workspace.finance.mail-import`. Check `source_active`,
+   `current_actor_uid`, `current_actor_display_name`, `can_configure`,
+   `currency_code`, `version`, `reason` and `history`. Version zero means manual.
+2. To authorize, PUT the same scope with request and version, `enabled=true`,
+   an approval `reason`, `actor_uid` equal to the current approver,
+   `supplier_uid`, company `currency_uid`, inclusive ISO dates
+   `period_start` and `period_end`, positive decimal text `maximum`, and
+   `tax_rates` as decimal strings. The approved period must cover the bill date
+   and posting date. Replacing the approval creates another version. To revoke,
+   send the scope, request and version, `enabled=false` and a reason.
+3. Inspect `GET invoices/{uid}/posting-decision/`. A newly verified import may
+   post once under the current rule. A policy change alone never posts earlier
+   drafts. For an existing draft, POST `invoices/{uid}/posting-recheck/`
+   with request ID, draft `expected_version`, `expected_policy_version` and
+   `execute=false` for a preview. Explicit execution with `execute=true`
+   records the reason and posts only an approved draft. GET and POST return
+   the current `state`, `version`, `policy_version`, `reason`, `eligible`,
+   `posting_uid`, `supplier`, `history`, `remaining`, `can_recheck`,
+   `evidence_status`, `proof_version` and `evidence_complete`.
+   Confirm the actual posting entries and unpaid balance on invoice detail.
+
+Typical reasons are `manual`, `revoked`, `authority_required`, `source_inactive`,
+`draft_changed`, `source_proof_required`, `human_correction`,
+`incomplete_evidence`, `supplier_unverified`, `supplier_conflict`,
+`outside_policy`, `closed_period`, `amount_limit`, `tax_review`,
+`original_changed`, `purchasing_review`, `duplicate` and `approved`.
+A blank optional due date is permitted. Preserve the draft for any exception.
+Posting records the liability. It leaves settlement independent.
+
+### Existing source receipts
+
+On the authorized mail intake with erp-mail-contracts 0.1.6, a minimal
+vendor assertion with the same event, verified actor, company, exact original
+upload and no answers can recover the bill and party IDs as `already_exists`.
+For a legacy draft missing source proof, use header
+`X-ERP-Mail-Review-Origin: system_recheck` and supply only
+`answers["bill.invoice_uid"]` identifying the original event, plus complete
+cited source facts, itemized terms and original bytes. Require `execute=false`
+to return `ready` and `objects.bill.action=match` with that UID before
+repeating with `execute=true`. The match path can append only the proof
+receipt. It cannot create a bill, change terms, replace a file or post.
+Any accounting answer remains a human correction. A corrected draft,
+different supplier, company, terms, actor, event or original cannot use
+this path. Retain the source digest, citation digest, classification origin
+and approval versions. The proof journal does not store mail or copied PDFs.
+
+On a proof mismatch, inspect `error.code` and the optional `error.reason`.
+For `receipt_conflict` or `supplier_conflict`, the reason may identify
+`receipt_scope`, `invoice_uid`, `actor`, `company`, `original_sha256`,
+`media_type`, `filename`, `active_original`, `incomplete_proof`, `event_uid`,
+`draft_state`, `draft_version`, `purchase_order`, `invoice_number`,
+`currency_code`, `supplier_name`, `buyer_company`, `printed_total`,
+`document_date`, `due_date`, `line_count`, `description`, `amount_basis`,
+`quantity`, `unit_price`, `discount`, `tax_rate`, `line_amount` or
+`tax_identifier`. Values and private documents are never included in
+these reasons. Stop for review on a conflict.
+
+## Recurring debits and late evidence
+
+```mermaid
+flowchart TD
+    Booking[Booked debit] --> Ref{Trusted unique reference?}
+    Ref -->|Yes| Strict[Exact posted bill and full balance]
+    Ref -->|Missing| Optional{Verified mapping and approved policy?}
+    Ref -->|Conflict| Wait[Keep unresolved and report why]
+    Optional -->|No| Wait
+    Optional -->|Yes| Proof{One posted bill and independent proof?}
+    Proof -->|No| Wait
+    Proof -->|Yes| Guard[Recheck grant, versions and competing evidence]
+    Strict --> Guard
+    Guard -->|Pass| Once[One payment and allocation]
+    Guard -->|Changed| Wait
+```
+
+Read `GET bank-movements/{uid}/settlement-decision/` for the observed merchant,
+masked account, `identity`, `candidate_bills`, `mode`, `reference_status`,
+`eligible`, `reason`, `policy_version`, `evidence_version`, `payment_uid`,
+`history` and `movement_history`. Identity preserves `observed_party_uid`.
+A verified correction sets the decision's `party_uid` to the canonical party.
+Use it for candidate filtering and automatic settlement. The original
+movement keeps the observed party. A draft or an amount-only match may be
+visible despite ineligibility.
+
+1. Read `GET recurring-settlement-policy/` with `bank_account_uid` and
+   `observed_party_uid`. The company is resolved from the account.
+   PUT this scope, request and version, `enabled=true`, `reason`,
+   `canonical_party_uid`, `max_days` from 1 to 90, `proof_kind`
+   (`mandate` or `billing_account`) and an `evidence_reference`.
+   A current approved Directory mapping is mandatory. Revoke using
+   `enabled=false` and a reason. No legacy alias is automatically approved.
+2. Where Finance has actually verified independent evidence on both records,
+   PUT `bank-movements/{uid}/settlement-evidence/` with request and evidence
+   version, `expected_movement_version`, `expected_policy_version`,
+   `invoice_uid`, `expected_invoice_version`, `proof_kind`, matching
+   `bank_reference` and `bill_reference`, and `evidence_reference`.
+   Send a durable citation without credentials or raw account details.
+   Finance retains the digest and citation. To exclude the movement instead,
+   send the request and versions, citation and `excluded=true`. An exclusion
+   can be superseded only by a new authorized review.
+3. An admitted Banking workload uses POST
+   `intake/reconciliation-changes/` with `scope`, optional `cursor` and
+   `limit` (1–100). Follow `next_cursor` until null. Each pass revisits all
+   unresolved debits, including records predating an optional `after`
+   timestamp. This catches late postings, identity corrections and newly
+   available proof. No ERP background process initiates payments.
+4. POST `bank-movements/{uid}/reconciliation/eligibility/` with the authorized
+   `scope` and `expected_movement_version` for a fresh read-only decision.
+   Only `reference_match` or `recurring_match` with `eligible=true` permits
+   an attempt. A placeholder party can have a UID but still return
+   `unassigned_merchant=true` and `can_configure=false`. Respect
+   `unassigned`, `unassigned_merchant`, `supplier_unverified`, `supplier_conflict`,
+   `reference_conflict`, `reference_mismatch`, `recurring_disabled`,
+   `ambiguous_bills`, `competing_payment`, `manual_exclusion`, `stale_mapping`,
+   `outside_window`, `stale_evidence`, `split_charge`, `reversal` and all
+   other denials. Always fail closed on unknown codes.
+5. The existing automatic settlement command accepts `decision_fingerprint`
+   and `expected_policy_version`. Both are required for recurring matches.
+   Submit one full allocation with current versions and a new payment choice.
+   The server rechecks the grant, enrollment, policy, evidence, account,
+   identity, competing records and balances. Recover through the same
+   operation ID. Read the resulting payment, allocations and residual bill
+   balance. Reverse allocations before voiding any incorrect posting.
+   Revoke policies before rollback and retain journals, receipts and originals.
+
+### Advisory proposals
+
+Only an enrolled connector facing `mode=recurring`, verified identity and
+`reason=corroboration_required` may include an optional `advisory` in the
+read-only eligibility request. Send `invoice_uid`, `expected_invoice_version`,
+`decision_fingerprint` and 1–8 distinct `evidence_fields` selected from the
+candidate's `available_evidence_fields`. Supported names are `amount`,
+`currency`, `supplier`, `document_date`, `booking_date`, `structured_reference`,
+`end_to_end_reference` and `remittance_text`. Unknown fields fail validation.
+Stale decisions, foreign candidates and unavailable evidence fail with
+`409 stale_advisory`. The response echoes a validated suggestion with
+`validated=true` and `grants_authority=false`. Validation confirms only that
+the fields exist on a current candidate. It never writes evidence, changes
+eligibility or authorizes a payment.
+
+## Employee expense settlement
+
+Finance 0011 adds a local `POST employee-expenses/{uid}/settlement/` command.
+Mail capture may link one active supplier organization with an exact name
+and corroborating tax identifier when printed. Ambiguity leaves the link
+blank and blocks company-paid settlement until verified.
+A Finance poster supplies `request_uid`, `expected_version`, an
+`evidence_reference` and action. Use `personal_outlay` for verified personal
+payment, `company_paid` for the whole corporate debit, or `reimburse` for
+a debit to the linked Person. Debit commands also require `movement_uid`,
+`expected_movement_version` and `payee_uid`. The current Employee must match
+the Person and company. Corrections require `reverse` with the reason in
+the evidence reference. Reversal releases the movement and offsets each
+posting before reopening the draft. No command sends money. For atomic
+reversal within the transaction size limit, the eleventh reimbursement must
+clear the remaining balance. An unknown payer permits capture only.
+
+These contracts are for local review. Finance has yet to approve hosted
+automatic posting, recognition rules and employee-payable account mapping.
+
+## Unresolved merchant acquisition
+
+Register the authentic booking first through the existing charge operation.
+Its movement UID is the observation identity. A short name, a remittance
+descriptor, a model suggestion or an equal amount cannot create a supplier.
+The legacy connector directory creation action can recover a prior receipt.
+A new name-only creation returns `409 supplier_unverified`.
+
+POST `bank-movements/{uid}/reconciliation/supplier-resolution/` with the
+approved Banking `scope`, `expected_movement_version` and optional
+`descriptor` of 1–250 characters. The descriptor must be in the original
+counterparty name or, if absent, in the remittance. Read the resulting
+`descriptor_source`, `observed_name`, `observed_party_uid`,
+`canonical_party_uid`, `version`, `decision`, `basis`, `reason`,
+`can_assign` and `unassigned_merchant`. `can_create` is false. A null
+party preserves the booking. Revisit it through the bounded changes feed.
+A unique previously approved counterparty fingerprint within the same
+account may resolve later. For a scoped assignment submit the canonical
+party UID and `expected_resolution_version` to the vendor-assignment route.
+Finance checks the current account, grant, movement and mapping again.
+
+A direct operator with both `base.configure` and `finance.configure` can
+attribute a single otherwise anonymous debit through PUT
+`bank-movements/{uid}/supplier-assignment/`. Provide `request_uid`,
+`expected_version` from `assignment_version`, `expected_movement_version`,
+an independent `evidence_reference`, `canonical_party_uid` and
+`expected_issuer_version` from the verified invoice-side Directory
+resolution. Omit the canonical party to revoke the existing attribution.
+This preserves the original movement and never creates a blanket alias.
+Changing an existing identified merchant uses the separate Directory
+correction operation. Do not silently convert legacy names into suppliers.
+
+## Source evidence contract
+
+Mail 0.1.6 and wire v1 remain compatible. The optional observations use
+two separately authenticated endpoints. The server determines the side,
+record role, original and tenant from the admitted request.
+
+| Sender | POST operation | Required discovery fields |
+| --- | --- | --- |
+| Authorized Finance Inbox | `/api/erp/v1/integrations/google-workspace.finance.mail-import/recurring-evidence/` | `actor_uid`, `installation_uid`, `binding_generation`, `event_uid`, `operating_company_uid`, `invoice_uid`, `request_uid` |
+| Authorized Banking | `/api/finance/v1/bank-movements/{uid}/reconciliation/recurring-evidence/` | `scope`, `expected_movement_version`, `request_uid` |
+
+For discovery set `execute=false` and omit the observation. The invoice
+must be the original confirmed event and belong to that actor and company.
+A later duplicate delivery never substitutes its event ID. The bank source
+must be the approved installation, source account, generation and accepted
+evidence digest for that movement. One side may arrive before the other.
+
+The typed `InvoiceReceipt` or `BankReceipt` returns the subject UID and
+current `invoice_version` or `movement_version`, the side stream `version`,
+`side`, `status`, `reason`, `proof_kind`, `scheme`, nullable `valid_from`
+and `expires_at`, and `grants_authority=false`. Missing observations return
+`missing`. Other stored outcomes include `recorded`, `expired`, `revoked`
+and `conflict`. Do not advance on an unknown response.
+
+Preflight with `observation` and the current versions. Supply the following
+fields only when actually provided by that source.
+
+| Field | Requirement |
+| --- | --- |
+| `proof_kind` | `mandate` or `billing_account` |
+| `source_field` | `mandate_id` or `billing_account_id` matching the kind |
+| `scheme` | Case-sensitive scheme name, 1–64 ASCII letters, digits, dot, underscore or hyphen, starting with a letter or digit |
+| `reference` | Exact source identifier, 1–255 characters. Do not derive it from a descriptor |
+| `original_sha256` | Lowercase SHA-256 of the registered original invoice or the bank evidence digest |
+| `citation` | Invoice only. Exact original passage, up to 500 characters, naming the mandate or billing account and complete identifier |
+| `valid_from`, `expires_at` | Optional ISO dates. Leave absent when the source specifies no validity period |
+
+Invoice matching checks the immutable original and complete cited receipt,
+then verifies the referenced field against the stored PDF using
+`pdftotext` locally. An unavailable parser or unsupported document returns
+`unsupported_document`. Missing or contradictory text returns
+`missing_citation` or `citation_conflict`. Banking must use an authenticated
+structured provider field. Never copy a bill identifier into a bank receipt.
+
+Only `status=ready` and `reason=recorded` authorize proceeding with a source
+observation. Repeat with `execute=true`, the same request UID,
+`expected_version` and `expected_invoice_version` or the expected movement
+version. Confirm `recorded` and read the resulting version. A retry can
+recover the current receipt. Conflicting evidence blocks automatic matching.
+To revoke an observation, omit the observation, set `revoke=true` and
+supply current versions, using the same workflow and an independent
+request ID. Confirm the preflight reason `revoked` before execution.
+
+An optional independently signed `attestation` can additionally bind the
+source. Use a separately pinned Ed25519 authority with purpose
+`recurring-invoice` or `recurring-bank` and matching audience
+`erp.recurring-invoice.v1` or `erp.recurring-bank.v1`. The signed payload
+includes the Environment, company, exact `subject_uid` and
+`observation_digest` of sorted compact JSON including nullable fields,
+besides the standard issuer, activation, issuance, expiry and event claims.
+Absent keys never permit a self-signed assertion. Store comparison digests,
+source versions, provenance and validity. Do not store or return the raw
+identifier, source citation or signed token in the observation journal.
+
+### Independent corroboration and opt-out
+
+The account policy exposes `accept_source_evidence`, default false, and
+`scheme`. Enabling source-based use requires an active verified mapping,
+an enabled rule with `proof_kind`, `max_days`, a scheme and active mail
+installation. Preserve the existing direct approval and version checks.
+The rule pins the current supplier, mapping and mail generation. The
+read-only decision exposes `source_evidence.bank`, `source_evidence.invoice`
+when a unique posted candidate exists, `source_evidence.verified` and
+`source_evidence.reason`. Only `independent_match` confirms dual-source
+corroboration. `evidence_version` refers only to the separate manual
+evidence stream. Explicit exclusion wins over both sources. A human
+reviewer may supersede it with complete approved evidence. A source
+observation cannot clear it.
+
+Final payment still requires a verified legal issuer, current merchant
+mapping and enrollment, one full open balance, bounded dates, current
+original, no conflicts, and fresh server eligibility. The exact trusted
+reference path remains independent. Use the existing automatic operation
+with its request UID, fingerprint, policy and movement versions. Re-read
+the authoritative payment and residual balance. Revoke source authority
+or disable the account rule to stop further automatic matching.
+
+## Late posting and interrupted handoffs
+
+The original draft records whether the importing actor, policy, source
+generation and verified original qualified at receipt. The posting decision
+publishes `automatic_at_receipt`, `receipt_policy_version` and
+`continuation_reason`. Historical manual imports return
+`explicit_recheck_required` even after source refresh. Enabling a rule
+does not authorize those drafts. An edited, previously reviewed or
+superseded import requires review.
+
+A new relevant Directory decision or original proof triggers reconsideration
+of eligible imports only. Current authority must still match the original
+actor and policy. Unavailable authority leaves the work pending. Recovery
+uses POST `import-posting-continuations/` by the authorized posting operator
+with `operating_company_uid`, `expected_policy_version`, optional
+`cursor` and `limit` (1–50). This command can post qualifying drafts.
+Follow `next_cursor` until null. The response includes current invoice
+states, posting references and continuation reasons. Reading a page,
+retrying an ordinary receipt or refreshing a policy never posts a bill.
+
+The transition rechecks the approved period, terms, duplicate fences,
+authority, source, legal supplier and invoice version. The posting,
+balanced ledger lines and decision journal commit together. Banking detects
+the posted open balance at the next authorized changes scan. Posting
+creates no payment. Revoke the rule to disable continuation. Use ordinary
+allocation reversal and void operations for corrections. No new migration
+is required beyond Base 0006 and Finance 0012.
 
 ## Exact merchant aliases
 
@@ -222,6 +842,75 @@ Environment, company, bank account, adapter, installation and source account.
 The peer supplier-resolution operation returns the decision and version.
 The reconciliation feed recomputes the fingerprint for open debits. Identity
 alone cannot authorize settlement or verify the invoice issuer.
+
+## Reviewing a single saved debit
+
+Read `GET /api/finance/v1/bank-movements/{movement_uid}/settlement-decision/`
+after either a merchant approval or a separate posting. It requires Finance
+and Directory read access. The automatic fields `eligible`, `reason`,
+`invoice_uid` and `decision_fingerprint` remain independent. Use
+`manual_proposal` for the one-bill review. The broader `candidate_bills`
+list is for exceptions and may include other amounts.
+
+| Status | Meaning and permitted action |
+| --- | --- |
+| `draft` | `posting_required`. Display the one corresponding draft. Use the existing, separately authorized posting workflow if appropriate. |
+| `proposed` | `payment_proof_missing`. Display the booking, supplier, one posted invoice, payment choice and full allocation for a person to review. Only `can_confirm=true` permits confirmation. |
+| `automatic` | Finance found a qualified automatic decision. Its separate command and authority still apply. |
+| `blocked` | Inspect the reason and saved evidence. Never preselect a payment. |
+| `confirmed` | A posted payment is linked to a reconciled booking. Read `payment_uid` and `payment_allocations` on the decision for current details. |
+
+A draft or proposal carries `movement_uid`, `movement_version`, `booking_label`,
+`booking_date`, `party_uid`, `party_display_name`, `invoice_uid`, `invoice_version`,
+`invoice_reference`, `document_date`, `amount`, `currency_code` and, for an
+exact alias, `alias_uid` and `alias_version`. The amount is a positive decimal
+string. A confirmed account alias may match the identical supplier on a
+manually posted bill. It conveys no approval for importing or automatically
+posting another invoice. A draft can never supply a payment choice.
+
+Finance considers invoice pages across the company and currency. It requires
+an unmatched booked debit and one complete unallocated balance for the
+approved supplier, dated no later than booking. A recurring rule is optional.
+Competing debits or bills, payment history, reversals, manual exclusions,
+conflicting references, disputed ownership or a stale approval require
+separate review. One untouched, unlinked vendor payment with the full amount
+on the booking date and no conflicting reference can be offered for reuse.
+Otherwise Finance proposes creation only if there is no competing payment.
+
+### Read-only status for Banking
+
+POST `bank-movements/{movement_uid}/reconciliation/eligibility/` with the
+existing verified Banking scope and expected movement version. An admitted
+workload also needs its active registration enrollment. Its
+`manual_proposal` contains only `status`, `reason`, `invoice_uid`,
+`invoice_version` and `can_confirm=false`. A `proposed` status directs
+the person to ERP for a fresh read. It never authorizes payment or changes
+automatic eligibility. The peer does not receive a manual proposal digest,
+allocation or payment choice.
+
+### Explicit confirmation
+
+The existing direct-person POST
+`bank-movements/{movement_uid}/reconciliation/vendor-settlement/` accepts
+an optional `proposal_fingerprint`. Send this value **only after the person
+confirms the proposed payment**. Use a new `request_uid`, the proposal's
+`movement_version` as `expected_movement_version`, its `party_uid`,
+`payment_choice` and `allocations` unchanged. Include the matching
+`alias_uid` and `expected_alias_version` pair when present. Never use an
+automatic decision fingerprint for this purpose. The connector command
+does not accept this field. The independent manual picker remains available
+for explicit exceptions.
+
+Direct confirmation requires `finance.post` and a fresh review under the
+same actor and scope. The server verifies all terms and versions, guards
+the competing candidate ranges and commits payment, booking link, posting,
+allocation and operation receipt together. A 409 including `stale_proposal`
+requires a fresh decision. Cancel locally without sending any command.
+For uncertain delivery first recover via GET `intake/operations/{request_uid}/`
+as the same actor without a binding. Only repeat the identical payload and
+request ID. Check the returned payment, one active allocation and zero bill
+balance after reload. A correction requires ordinary allocation reversal
+before payment voiding. A new review never rewrites payment history.
 
 ## Supplier document delivery receipts
 

@@ -105,7 +105,7 @@ class EligibilityQuery(BankChargeCandidates):
 
 def reviewed_eligibility(bank, movement_uid, command):
     # The proposal can never select an invoice, alter scoring or add evidence.
-    decision = evaluate(bank, movement_uid, command)
+    decision = evaluate(bank, movement_uid, command, manual=True)
     proposal = command.advisory
     if not proposal:
         return decision
@@ -330,7 +330,7 @@ def reference_text(value):
 
 
 @exact
-def evaluate(bank, movement_uid, command=None, *, guards=None):
+def evaluate(bank, movement_uid, command=None, *, guards=None, manual=False):
     bank.finance.require("finance.read")
     if command:
         _, account, movement = bank.vendor_movement(movement_uid, command)
@@ -360,20 +360,23 @@ def evaluate(bank, movement_uid, command=None, *, guards=None):
     party_uids = (
         bank.finance.dependencies.party_uids(canonical or party) if canonical or party else set()
     )
-    rows = bank.store.read(
-        select(Invoice.__table__)
-        .where(
-            Invoice.kind == "vendor",
-            Invoice.operating_company_uid == uid(account["company_uid"]),
-            Invoice.currency_uid == uid(account["currency_uid"]),
-            Invoice.state.in_(["draft", "posted"]),
-            Invoice.currency_code == transaction.currency_code,
-            Invoice.allocated != Invoice.total,
-        )
-        .order_by(Invoice.document_date.desc(), Invoice.uid)
-        .limit(101),
-        max_rows=101,
+    query = select(Invoice.__table__).where(
+        Invoice.kind == "vendor",
+        Invoice.operating_company_uid == uid(account["company_uid"]),
+        Invoice.currency_uid == uid(account["currency_uid"]),
+        Invoice.state.in_(["draft", "posted"]),
+        Invoice.currency_code == transaction.currency_code,
+        Invoice.allocated != Invoice.total,
     )
+    if manual:
+        from .manual_proposals import PeerReview, guarded_pages, propose
+
+        rows = list(guarded_pages(bank, query, Invoice, guards, "bill_candidates"))
+        rows.sort(key=lambda r: str(r["document_date"]), reverse=True)
+    else:
+        rows = bank.store.read(
+            query.order_by(Invoice.document_date.desc(), Invoice.uid).limit(101), max_rows=101
+        )
     available_fields = ["amount", "currency", "document_date", "booking_date"]
     if party or (transaction.counterparty_name or "").strip():
         available_fields.append("supplier")
@@ -440,7 +443,7 @@ def evaluate(bank, movement_uid, command=None, *, guards=None):
         reason = "payment_linked"
     elif movement["state"] == "expense_settled":
         reason = "expense_settled"
-    elif movement["evidence"].get("origin") == "user_upload":
+    elif not manual and movement["evidence"].get("origin") == "user_upload":
         reason = "provider_proof_required"
     elif proof.get("excluded"):
         reason = "manual_exclusion"
@@ -536,6 +539,10 @@ def evaluate(bank, movement_uid, command=None, *, guards=None):
         )
     ):
         reason, eligible = "enrollment_required", False
+    if manual and guards is not None:
+        guards.extend(
+            [rule_log.guard(), evidence_log.guard(), deny_if_found(reversals, "charge_reversed")]
+        )
     if eligible and guards is not None:
         guards.extend(
             [
@@ -604,7 +611,7 @@ def evaluate(bank, movement_uid, command=None, *, guards=None):
     payment = (
         bank.finance.get("payments", movement["payment_uid"]) if movement["payment_uid"] else None
     )
-    return dict(
+    decision = dict(
         movement_uid=str(movement_uid),
         movement_version=movement["version"],
         state=movement["state"],
@@ -650,6 +657,19 @@ def evaluate(bank, movement_uid, command=None, *, guards=None):
             and {"finance.post", "finance.configure"} <= bank.finance.capabilities
         ),
     )
+
+    if manual:
+        review = propose(bank, decision, movement, account, rows, party_uids, total, guards)
+        if command is not None:
+            # Even a grant owner with posting rights cannot commit a proposal as a peer.
+            review = PeerReview(
+                status=review["status"],
+                reason=review["reason"],
+                invoice_uid=review["invoice_uid"],
+                invoice_version=review["invoice_version"],
+            ).model_dump(mode="json")
+        decision["manual_proposal"] = review
+    return decision
 
 
 def changes(bank, command):

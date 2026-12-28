@@ -9,14 +9,11 @@ from .test_banking_pilot_live import (
     ERP,
     FIN,
     body,
-    decision,
-    resolve,
-    submit_bookings,
 )
 
 
 def verify_provider(
-    bank, erp, fixture, seed, invoice, restart_bank, verify_schedule, load_charge_evidence, headers,
+    bank, erp, fixture, seed, invoice, restart_bank, verify_schedule, headers,
 ):
     prefix = BANK + "/banking/providers/distyra"
     manifest = body(bank.get(BANK + "/manifest/"))
@@ -69,6 +66,10 @@ def verify_provider(
     assert retired["error"]["code"] == "statement_upload_retired"
     [account] = body(erp.get(FIN + "/bank-accounts/"))["items"]
     assert account["masked_label"] == source["masked_label"]
+    mapping = body(erp.get(FIN + "/intake/", headers=headers, params={
+        "binding": BINDING, "source_account_uid": source["uid"],
+    }))
+    assert mapping["bank_account_uid"] == account["uid"]
     linked_options = body(bank.get(base + "/link-options/", params=scope))
     assert linked_options["linked_account_uid"] == account["uid"]
     assert linked_options["items"] == [{"uid": account["uid"], "display_name": account["masked_label"]}]
@@ -100,37 +101,54 @@ def verify_provider(
     assert run["diagnostics"] == {"eligible": 2, "unstable_identity": 1, "not_booked": 1}
 
     def read(sync):
-        return submit_bookings(
-            bank,
-            body(
-                bank.post(
-                    prefix + f"/sync/{sync['uid']}/preview/",
-                    json={
-                        "binding": BINDING,
-                        "connection_uid": grant["uid"],
-                    },
-                )
-            ),
-        )["items"]
+        return body(bank.post(
+            prefix + f"/sync/{sync['uid']}/preview/",
+            json={"binding": BINDING, "connection_uid": grant["uid"]},
+        ))["items"]
+
+    def register(item, expected_status=200):
+        path = BANK + f"/reconciliation/{grant['uid']}/charges/{item['bank_charge_uid']}/register/"
+        return body(bank.post(
+            path, json={"expected_version": item["bank_charge_version"]},
+        ), expected_status)
+
+    def movement_uid(detail):
+        assert detail["registration_status"] == "registered"
+        [registered] = [entry for entry in detail["history"] if entry["action"] == "register"]
+        return registered["result"]["movement_uid"]
+
+    def movements():
+        return body(erp.get(
+            FIN + "/bank-movements/", params={"bank_account_uid": account["uid"]},
+        ))["items"]
 
     booked, unstable, second_booking, pending = read(run)
     assert booked["signed_amount"] == "7.1"
-    assert not unstable["commit_claim_token"] and not pending["commit_claim_token"]
-    assert second_booking["signed_amount"] == "120" and second_booking["commit_claim_token"]
+    assert unstable["diagnostic"] and pending["diagnostic"]
+    assert not pending.get("bank_charge_uid")
+    assert second_booking["signed_amount"] == "120" and second_booking["bank_charge_uid"]
+    registered = register(booked)
+    [credit] = movements()
+    assert credit["uid"] == movement_uid(registered)
+    assert Decimal(credit["signed_amount"]) == Decimal("7.10") and credit["payment_uid"] is None
+    assert credit["party_uid"] is None
     invoice = body(erp.get(FIN + f"/invoices/{invoice['uid']}/"))
-    review = resolve(erp, booked, seed["party"])
+    credit_path = FIN + f"/bank-movements/{credit['uid']}/reconciliation/"
+    review = body(erp.post(credit_path + "reviews/", params={"party_uid": seed["party"]}))
     assert review["candidate_invoices"][0]["uid"] == invoice["uid"]
-    command_post = decision(
-        booked,
-        review,
-        "post_customer_receipt",
+    command_post = dict(
+        action="post_customer_receipt",
+        request_uid=str(uuid4()),
+        review_uid=review["review_uid"],
+        expected_movement_version=review["expected_movement_version"],
         party_uid=seed["party"],
         allocations=[
             dict(invoice_uid=invoice["uid"], expected_version=invoice["version"], amount="7.10")
         ],
     )
-    result = body(erp.post(FIN + "/intake/commit/", json=command_post))
-    assert body(erp.post(FIN + "/intake/commit/", json=command_post)) == result
+    result = body(erp.post(credit_path, json=command_post))
+    assert body(erp.post(credit_path, json=command_post)) == result
+    assert result["movement_uid"] == credit["uid"]
     receipt = body(erp.get(FIN + f"/payments/{result['payment_uid']}/"))
     assert Decimal(receipt["total"]) == Decimal("7.10")
     assert Decimal(receipt["allocated"]) == Decimal("7.10")
@@ -139,7 +157,9 @@ def verify_provider(
         "receivable": Decimal("-7.10"),
     }
     repeated = body(bank.post(url, json={**command, "request_uid": str(uuid4())}), 201)
-    assert resolve(erp, read(repeated)[0])["outcome"] == "already_recorded"
+    repeated_credit = read(repeated)[0]
+    assert repeated_credit["bank_charge_uid"] == booked["bank_charge_uid"]
+    assert movement_uid(register(repeated_credit)) == credit["uid"]
     verify_schedule(grant["uid"], upstream)
 
     debit_request = {
@@ -149,23 +169,16 @@ def verify_provider(
     [charge] = read(debit_run)
     assert "signed_amount" in charge, charge.get("diagnostic")
     assert Decimal(charge["signed_amount"]) == Decimal("-24.00")
-    evidence = load_charge_evidence(charge["claim_token"])
-    assert evidence["transaction"]["counterparty_name"] == "OPEN-AI"
-    charge_result = verify_vendor_charge(erp, seed, account, evidence, headers)
+    assert charge["counterparty_name"] == "OPEN-AI"
+    registered_debit = register(charge)
+    debit_uid = movement_uid(registered_debit)
+    debit = next(item for item in movements() if item["uid"] == debit_uid)
+    charge_result = verify_vendor_charge(erp, seed, debit)
     debit_run = body(bank.post(url, json={**debit_request, "request_uid": str(uuid4())}), 201)
     [refreshed] = read(debit_run)
-    refreshed_evidence = load_charge_evidence(refreshed["claim_token"])
-    assert refreshed_evidence["source_identity"] == evidence["source_identity"]
-    mapping = body(erp.get(FIN + "/intake/", headers=headers, params={
-        "binding": BINDING, "source_account_uid": evidence["source_account_uid"],
-    }))
-    repeated_charge = body(erp.post(FIN + "/bank-movements/register/", headers=headers, json={
-        "binding": BINDING, "request_uid": str(uuid4()),
-        "expected_mapping_version": mapping["mapping_version"], "evidence": refreshed_evidence,
-    }))
-    assert repeated_charge["outcome"] == "already_registered"
-    assert repeated_charge["movement_uid"] == charge_result["movement_uid"]
-
+    assert refreshed["bank_charge_uid"] == charge["bank_charge_uid"]
+    repeated_charge = register(refreshed)
+    assert movement_uid(repeated_charge) == charge_result["movement_uid"]
 
     body(fixture.post(f"/fixture/{upstream}/revoke-error"))
     close = BANK + f"/connections/{grant['uid']}/disconnect/"
@@ -173,16 +186,7 @@ def verify_provider(
         binding=BINDING, expected_generation=grant["generation"], request_uid=str(uuid4())
     )
     assert body(bank.post(close, json=disconnect))["upstream_revocation_pending"] is True
-    assert (
-        erp.post(
-            FIN + "/intake/resolve/",
-            json={
-                "binding": BINDING,
-                "claim_tokens": [booked["claim_token"]],
-            },
-        ).status_code
-        == 409
-    )
+    assert register(booked, 409)["error"]["code"] == "grant_closed"
     restart_bank()
     connections = body(bank.get(BANK + "/connections/", params=scope))["items"]
     assert next(row for row in connections if row["uid"] == grant["uid"])["state"] == "closing"
@@ -197,45 +201,20 @@ def verify_provider(
         == "revoked"
     )
 
-    movements = body(
-        erp.get(FIN + "/bank-movements/", params={"bank_account_uid": account["uid"]})
-    )["items"]
-    assert {row["uid"] for row in movements} == {result["movement_uid"], charge_result["movement_uid"]}
+    assert {row["uid"] for row in movements()} == {result["movement_uid"], charge_result["movement_uid"]}
 
-def verify_vendor_charge(erp, seed, account, evidence, headers):
+
+def verify_vendor_charge(erp, seed, recorded):
     root = FIN + "/bank-movements/"
     operations = FIN + "/intake/operations/"
-    discovery = body(erp.get(FIN + "/intake/", headers=headers, params={
-        "binding": BINDING, "source_account_uid": evidence["source_account_uid"],
-    }))
-    assert discovery["bank_account_uid"] == account["uid"]
-    registration = {
-        "binding": BINDING, "request_uid": str(uuid4()),
-        "expected_mapping_version": discovery["mapping_version"], "evidence": evidence,
-    }
-    registered = body(erp.post(root + "register/", headers=headers, json=registration))
-    movement = registered["movement_uid"]
-    assert registered["outcome"] == "registered"
-    assert body(erp.get(operations + registration["request_uid"] + "/", headers=headers, params={
-        "binding": BINDING,
-    })) == registered
-    assert body(erp.post(root + "register/", headers=headers, json=registration)) == registered
-    [recorded] = [
-        row for row in body(erp.get(root, params={"bank_account_uid": account["uid"]}))["items"]
-        if row["uid"] == movement
-    ]
+    movement = recorded["uid"]
     assert recorded["payment_uid"] is None
     assert Decimal(recorded["signed_amount"]) == Decimal("-24.00")
 
-    supplier = body(erp.post("/api/base/v1/parties/", json={
-        "name": "OpenAI fixture vendor", "kind": "organization",
-    }), 201)
+    supplier = body(erp.get(f"/api/base/v1/parties/{recorded['party_uid']}/"))
     path = root + movement + "/reconciliation/"
-    scope = {**{key: evidence[key] for key in (
-        "installation_uid", "connection_uid", "source_account_uid", "binding_generation",
-    )}, "binding": BINDING, "grant_generation": evidence["generation"]}
-    query = {"scope": scope, "expected_movement_version": registered["movement_version"], "party_uid": supplier["uid"]}
-    assert body(erp.post(path + "candidates/", headers=headers, json=query))["candidate_bills"] == []
+    query = {"expected_movement_version": recorded["version"], "party_uid": supplier["uid"]}
+    assert body(erp.post(path + "vendor-candidates/", json=query))["candidate_bills"] == []
     draft = body(erp.post(FIN + "/invoices/", json={
         "name": "OA-123", "kind": "vendor", "request_uid": str(uuid4()),
         "party_uid": supplier["uid"], "operating_company_uid": seed["company"], "currency_uid": seed["currency"],
@@ -243,18 +222,16 @@ def verify_vendor_charge(erp, seed, account, evidence, headers):
         "lines": [{"description": "Fixture subscription", "unit_price": "24.00"}],
     }), 201)
     body(erp.post(FIN + f"/invoices/{draft['uid']}/post/", json={"expected_version": draft["version"]}))
-    [bill] = body(erp.post(path + "candidates/", headers=headers, json=query))["candidate_bills"]
+    [bill] = body(erp.post(path + "vendor-candidates/", json=query))["candidate_bills"]
     assert bill["invoice_uid"] == draft["uid"] and bill["supplier_reference"] == "OA-123"
     settlement = {
         **query, "request_uid": str(uuid4()), "payment_choice": {"mode": "create"},
         "allocations": [{"invoice_uid": bill["invoice_uid"], "expected_version": bill["version"], "amount": "24.00"}],
     }
-    result = body(erp.post(path + "vendor-payment/", headers=headers, json=settlement))
+    result = body(erp.post(path + "vendor-settlement/", json=settlement))
     assert result["movement_uid"] == movement and Decimal(result["unallocated_amount"]) == 0
-    assert body(erp.get(operations + settlement["request_uid"] + "/", headers=headers, params={
-        "binding": BINDING,
-    })) == result
-    assert body(erp.post(path + "vendor-payment/", headers=headers, json=settlement)) == result
+    assert body(erp.get(operations + settlement["request_uid"] + "/")) == result
+    assert body(erp.post(path + "vendor-settlement/", json=settlement)) == result
     payment = body(erp.get(FIN + f"/payments/{result['payment_uid']}/"))
     assert payment["kind"] == "vendor" and Decimal(payment["remaining"]) == 0
     assert len(payment["allocations"]) == 1

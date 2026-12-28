@@ -260,7 +260,7 @@ def reason_for(finance, scope, row, proof, rule, identity, guards):
     return "approved"
 
 
-def plan_import(owner, command, values, original, descriptor, validated, *, known_supplier):
+def plan_import(owner, command, values, original, descriptor, validated, *, known_supplier, planned_lines):
     finance = owner.finance
     scope = owner.scope
     proof = capture(command, original, owner.review_origin)
@@ -269,7 +269,7 @@ def plan_import(owner, command, values, original, descriptor, validated, *, know
     row = {
         **values,
         "uid": str(command.event_uid),
-        "lines": [item.model_dump() for item in validated.lines],
+        "lines": planned_lines,
         "invoice_file": descriptor,
         "version": 2,
     }

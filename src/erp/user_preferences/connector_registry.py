@@ -22,6 +22,8 @@ from .integrations import (
     BANKING_WORKFLOW,
     LEGACY,
     WORKFLOWS,
+    WORKSPACE_USERS_BINDING,
+    WORKSPACE_USERS_WORKFLOW,
     Binding,
 )
 from .metatables import (
@@ -44,6 +46,7 @@ def invalid(message, code="invalid_connector_registry", status=422):
 class LocalTarget:
     origin: str
     token: str | None = field(repr=False)
+    revision_uid: UUID | None = None
 
 
 def local_target(release_uid):
@@ -65,7 +68,8 @@ def local_target(release_uid):
             or origin.username or origin.password or (token is not None and len(token) < 32)
         ):
             raise ValueError
-        return LocalTarget(origin.geturl().rstrip("/"), token)
+        revision = configured.get("revision_uid")
+        return LocalTarget(origin.geturl().rstrip("/"), token, UUID(revision) if revision else None)
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise invalid("The connector has no approved loopback target", "connector_unavailable", 503) from exc
 
@@ -179,6 +183,10 @@ def _replacement_bindings(connector_key, payload, installation_uid, workload_uid
         if name in resolved:
             raise invalid("Workflow conflicts with another connector binding", "binding_key_conflict")
         settings = payload.workflow_settings.get(workflow_key, WorkflowSettings())
+        if workflow_key == WORKSPACE_USERS_WORKFLOW:
+            if name != WORKSPACE_USERS_BINDING:
+                raise invalid("Workspace Users requires the Google Workspace connector", "invalid_workspace_binding")
+            settings = settings.model_copy(update={"admin_only": True})
         old = previous.get(name)
         binding = Binding(
             key=name, connector_key=connector_key, workflow_key=workflow_key,
@@ -218,6 +226,18 @@ def publish_bindings(service, connector_key, installation, payload, *, local):
         workload_uid = verified_release(
             payload.release_uid, service.scope, branch_uid=installation["repository_branch_uid"], local=local,
         )
+    deployment = ConnectorDeployment.__table__
+    pinned = service.store.one(
+        select(deployment.c.api_release_uid, deployment.c.api_workload_uid).where(
+            deployment.c.installation_uid == installation_uid,
+            deployment.c.environment_uid == service.scope,
+        )
+    )
+    if payload.workflows and pinned and pinned["api_release_uid"] and (
+        str(payload.release_uid) != str(pinned["api_release_uid"])
+        or str(workload_uid) != str(pinned["api_workload_uid"])
+    ):
+        raise invalid("Publish workflows for the registered API", "connector_api_changed", 409)
     resolved = _replacement_bindings(
         connector_key, payload, installation_uid, workload_uid, previous, revision,
     )

@@ -109,7 +109,10 @@ def resolution(directory, scope, key, *, history=True, guards=None):
         .order_by(Event.version.desc())
         .limit(100 if history else 1)
     )
-    version = rows[0]["version"] if rows else 0
+    # A fallback issuer attestation has its own stream. Never use its version
+    # to authorize concurrent changes to the (possibly empty) supplier stream.
+    supplier_version = rows[0]["version"] if rows else 0
+    version = supplier_version
     data = rows[0]["decision"] if rows else {}
     target = data.get("canonical_party_uid")
     canonical = directory.get("parties", target) if target else None
@@ -152,7 +155,7 @@ def resolution(directory, scope, key, *, history=True, guards=None):
         guards.append(
             GuardedStatement(
                 select(Event.uid)
-                .where(*stream(scope, key), Event.version > version)
+                .where(*stream(scope, key), Event.version > supplier_version)
                 .with_for_update(),
                 expect_rows=0,
                 label="supplier_version",

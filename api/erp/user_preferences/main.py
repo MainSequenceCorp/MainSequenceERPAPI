@@ -19,12 +19,24 @@ from fastapi.responses import JSONResponse
 from pydantic import TypeAdapter
 from starlette.concurrency import run_in_threadpool
 
+from api.erp.base.identity import capabilities_for_person as base_capabilities
 from api.erp.user_preferences.directory_contacts import DirectoryContact, add_person
+from api.erp.user_preferences.workspace_users import WorkspaceImportResult, sync_workspace_user
 from mainsequence.client import OrganizationEnvironment, User
 from mainsequence.server.fastapi import install_request_identity
 from src.agents.assistant_contracts import AssistantMetadata
 from src.agents.crm.discovery import resolve_assistant
 from src.erp.base.service import BaseError
+from src.erp.base.service import Service as BaseService
+from src.erp.base.store import Store as BaseStore
+from src.erp.base.workspace_directory import (
+    WorkspaceCompanies,
+    WorkspaceCompanyQuery,
+    WorkspaceDirectory,
+    WorkspaceEnrollmentCommand,
+    WorkspaceEnrollmentResult,
+    WorkspaceImportCommand,
+)
 from src.erp.catalog_bindings import load_active_catalog
 from src.erp.crm.intake.google_records import GoogleRecordCommand
 from src.erp.finance.banking_contracts import (
@@ -33,6 +45,7 @@ from src.erp.finance.banking_contracts import (
 )
 from src.erp.finance.delivery_contracts import DeliveryReceipt, DocumentAdmission, ReceiptQuery
 from src.erp.finance.errors import FinanceError
+from src.erp.finance.source_evidence import InvoiceObservation, InvoiceReceipt
 from src.erp.modules import REQUIRED_MODULES, module_closure
 from src.erp.user_preferences import connector_catalog
 from src.erp.user_preferences.admission import (
@@ -59,6 +72,8 @@ from src.erp.user_preferences.integrations import (
     BANKING_ADMISSION_KEY,
     FINANCE_DRIVE,
     LOCAL_TOKEN_HEADER,
+    WORKSPACE_USERS_BINDING,
+    WORKSPACE_USERS_WORKFLOW,
     integration_overview,
 )
 from src.erp.user_preferences.schemas import (
@@ -118,6 +133,9 @@ def _workflow_access(actor, workflow, *, local):
 
 def _connector_actor(request, actor, scope, binding, *, local, operation):
     """Admit the actor named by the exact configured provider workload."""
+    workspace_users = getattr(binding, "key", None) == WORKSPACE_USERS_BINDING
+    if workspace_users:
+        binding = binding.model_copy(update={"admin_only": True})
     if local:
         expected = local_target(binding.release_uid).token
         supplied = request.headers.get(LOCAL_TOKEN_HEADER, "")
@@ -146,11 +164,9 @@ def _connector_actor(request, actor, scope, binding, *, local, operation):
     organization = OrganizationEnvironment.get_by_uid(str(scope)).organization_owner_uid
     actor_org = getattr(person.organization, "uid", None)
     teams = {str(getattr(team, "uid", team)) for team in person.organization_teams}
-    if binding.workflow.module == "base" and binding.workflow_key == "base.people-import":
-        from api.erp.base.identity import capabilities_for_person
-
-        required = "base.write" if operation == "configure" else "base.read"
-        if str(actor_org) != str(organization) or required not in capabilities_for_person(person):
+    if binding.workflow.module == "base" and binding.workflow_key in ("base.people-import", WORKSPACE_USERS_WORKFLOW):
+        required = "base.write" if workspace_users or operation == "configure" else "base.read"
+        if str(actor_org) != str(organization) or required not in base_capabilities(person):
             raise UserPreferencesError(403, "forbidden", "Business Directory access is required")
         require_workflow_admin(binding, lambda: person)
         return person
@@ -308,8 +324,10 @@ def create_app(*, local=False, install_identity=True):
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, error):
-        if request.url.path.endswith(("/mail-import/", "/document-admission/", "/document-receipts/")):
-            # A model-level error can carry the entire submitted original in its input.
+        if request.url.path.endswith("/recurring-evidence/"):
+            return JSONResponse({"error":{"code":"invalid_evidence","message":"Verify evidence fields and versions"}},status_code=422)
+        if request.url.path.endswith(("/mail-import/", "/document-admission/", "/document-receipts/", "/workspace-directory-users/","/recurring-evidence/")):
+            # A model-level error can embed the entire submitted source in its input.
             details = [
                 {key: item[key] for key in ("type", "loc", "msg")}
                 for item in error.errors()
@@ -517,6 +535,52 @@ def create_app(*, local=False, install_identity=True):
         person = _connector_actor(request, payload.actor_uid, scope, binding, local=local, operation="configure")
         return add_person(payload, binding, person, scope, policy["version"], local=local)
 
+    workspace_directory_prefix = PREFIX + f"/integrations/{WORKSPACE_USERS_BINDING}"
+
+    def workspace_directory(request, payload):
+        if request.query_params:
+            raise UserPreferencesError(422, "invalid_query", "Workspace Users commands accept no query fields")
+        scope = scope_for_request(request, local=local)
+        policy = require_integration(scope, WORKSPACE_USERS_BINDING, local=local)
+        binding = policy["connector_binding"]
+        if binding.workflow_key != WORKSPACE_USERS_WORKFLOW:
+            raise UserPreferencesError(404, "unknown_workflow", "Workspace Users is unavailable")
+        person = _connector_actor(request, payload.actor_uid, scope, binding, local=local, operation="configure")
+        if (payload.installation_uid, payload.binding_generation) != (binding.installation_uid, binding.generation):
+            raise UserPreferencesError(409, "binding_changed", "Reload the Workspace Users configuration")
+        directory = BaseService(BaseStore(local_only=local), payload.actor_uid, base_capabilities(person, local=local))
+
+        def guards():
+            return guard_active(
+                scope, ("base",), directory.store.data_source_uid,
+                local=local, policy_version=policy["version"],
+            )
+
+        return WorkspaceDirectory(directory, scope, guards), person, policy["version"]
+
+    def workspace_result(request, payload, operation):
+        try:
+            workspace, _, _ = workspace_directory(request, payload)
+            return operation(workspace, payload)
+        except BaseError as exc:
+            raise UserPreferencesError(exc.status, exc.code, exc.message) from exc
+
+    @app.post(workspace_directory_prefix + "/workspace-directory-companies/", response_model=WorkspaceCompanies)
+    def workspace_companies(request: Request, payload: WorkspaceCompanyQuery):
+        return workspace_result(request, payload, WorkspaceDirectory.companies)
+
+    @app.post(workspace_directory_prefix + "/workspace-directory-enrollment/", response_model=WorkspaceEnrollmentResult)
+    def workspace_enrollment(request: Request, payload: WorkspaceEnrollmentCommand):
+        return workspace_result(request, payload, WorkspaceDirectory.configure)
+
+    @app.post(workspace_directory_prefix + "/workspace-directory-users/", response_model=WorkspaceImportResult)
+    def workspace_user(request: Request, payload: WorkspaceImportCommand):
+        workspace, person, version = workspace_directory(request, payload)
+        try:
+            return sync_workspace_user(workspace, payload, person, version, local=local)
+        except BaseError as exc:
+            raise UserPreferencesError(exc.status, exc.code, exc.message) from exc
+
     @app.post(PREFIX + "/integrations/{key}/record-import/")
     def google_record_import(request: Request, key: str, payload: GoogleRecordCommand):
         from api.erp.crm.service_adapter import invoke
@@ -547,6 +611,20 @@ def create_app(*, local=False, install_identity=True):
             return invoke(lambda: run(payload, binding, scope, ctx, local=local))
         finally:
             admission.reset(token)
+
+    @app.post(PREFIX + f"/integrations/{FINANCE_MAIL}/recurring-evidence/",response_model=InvoiceReceipt)
+    def source_receipt(request: Request, payload:InvoiceObservation):
+        from api.erp.user_preferences.mail_import import dispatch
+        scope=scope_for_request(request,local=local)
+        policy=require_integration(scope,FINANCE_MAIL,local=local)
+        binding=policy["connector_binding"]
+        _connector_actor(request,payload.actor_uid,scope,binding,local=local,operation="read")
+        if (binding.workflow_key,binding.installation_uid,binding.generation)!=("finance.mail-import",payload.installation_uid,payload.binding_generation):
+            raise UserPreferencesError(409,"stale_binding","The mail binding changed")
+        person=_person(local=True) if local else active_hosted_person(payload.actor_uid)
+        if not person or str(person.uid)!=str(payload.actor_uid):
+            raise UserPreferencesError(403,"forbidden","Verified actor required")
+        return dispatch(FINANCE_MAIL,payload,person,scope,policy["version"],local=local)
 
     def document_person(request, key, payload):
         if request.query_params:

@@ -47,6 +47,22 @@ imports or writes Projects models. The API works without Projects when disabled.
 Projects effort remains delivery effort, not payroll or People timesheets. Staffing
 does not promise availability scheduling or check leave against unscheduled work.
 
+## Workspace roster registration (11 December 2026)
+
+The [Workspace directory intake](../../base/README.md#google-workspace-directory-intake)
+can register active staff after Base confirms the Person and source link. People
+requires the verified actor's read and write permissions, an active company from
+the enrollment or Shared defaults, and a current observation. The employee and
+its audit commit together. The original Directory receipt and unique employment
+pair make retries safe after the connector loses a response. An existing pair
+keeps its fields and history even if employment has ended or been archived.
+Inactive accounts never create employment or change its status.
+
+People revision `0002` allows an unknown start date in this delegated path.
+Recording a start date remains mandatory on the standard Employee form and API.
+An end date, absence or delivery assignment requires a verified start date.
+The sync leaves Google account dates out of the employment period.
+
 ## Delivery and verification
 
 Apply only the own provider to the exact ready local SQLite source. No import/startup

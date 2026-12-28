@@ -7,16 +7,17 @@ integration remain unapproved. Later local extensions are recorded below.
 
 - [OpenERP functionality mapping](openerp-coverage.md)
 - [API ADR](adr/0001-finance-api.md)
+- [General accounting ADR and diagrams](adr/0014-general-accounting.md)
 - [Implementation and API documentation](../../docs/finance/index.md)
 - [Local deployment and recovery](../../docs/finance/delivery.md)
 - [Executed verification and limits](verification.md)
 - [Inactive workflow candidate](deployment/finance-api.yaml.example)
 
-Finance owns six tables, models, migration provider/version history and API.
-Base is required; Sales conversion is optional and uses its public owner command
-plan atomically. Customer invoices, vendor bills, observed payments, allocations,
-reversals and balanced fixed-role subledger postings are implemented. This is not
-full enterprise accounting parity. All omissions remain explicit in the mapping.
+Finance owns its models, migration history and API. Base is required. The
+optional Sales integration uses its public command plan atomically. Finance
+0013 links the operational records to one company journal and includes
+account configuration, reports and reconciliation. The local verification
+record below distinguishes the original release from later changes.
 
 The paired frontend repository owns Finance screens and three user guides in the
 single ERP/help artifact. Evidence: 504 backend regressions pass; real business

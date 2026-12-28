@@ -7,6 +7,18 @@ Job title, department and ordered employment dates are editable while active. Na
 are captured from owners at save; changing the shared name does not rewrite history.
 No private medical, financial, identity-document or payroll fields are collected.
 
+An approved Google Workspace roster can register active staff under its selected
+operating company. If the selection is blank, ERP uses the operating company in
+Shared defaults. An existing Employee keeps their dates and status, including
+ended and archived employment. An inactive Google account preserves the Person
+and any existing employment. It cannot establish an employment period or a
+departure date.
+
+When the start date is unknown, the Employee appears in the list with no start
+date. Verify the date in People before recording absences or staffing projects.
+Google account dates describe account activity and cannot establish the date
+employment began.
+
 Departments are flat and company scoped. Employee membership requires an active
 same-company department. Archive requires no active members. Membership changes
 fence departments, and employee commands fence the employee version. Archive/restore

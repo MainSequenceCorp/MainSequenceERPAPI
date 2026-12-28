@@ -32,7 +32,7 @@ from src.erp.people.schemas import (
     VersionInput,
 )
 from src.erp.people.service import Service
-from src.erp.people.store import Store
+from src.erp.people.store import SCHEMA_REVISION, Store
 
 from .identity import actor_and_capabilities
 
@@ -48,7 +48,12 @@ STATES = {
 def discovery(resource):
     fields = [("name", "Name"), ("state", "Status")]
     fields += (
-        [("job_title", "Job title"), ("company_name", "Company"), ("department_name", "Department")]
+        [
+            ("job_title", "Job title"),
+            ("company_name", "Company"),
+            ("start_date", "Start date"),
+            ("department_name", "Department"),
+        ]
         if resource == "employees"
         else [("company_name", "Company")]
         if resource == "departments"
@@ -151,7 +156,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 "status": "ready",
                 "module": "people",
                 "local": local,
-                "schema_revision": "0001",
+                "schema_revision": SCHEMA_REVISION,
                 "data_source_uid": svc.store.data_source_uid,
                 "dependencies": svc.dependencies.ready(),
                 "capabilities": sorted(svc.capabilities),

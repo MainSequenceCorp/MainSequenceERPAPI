@@ -64,19 +64,11 @@ def _require_hosted_person(request) -> str:
         return "delegated_requester"
     caller = User.get_logged_user()
     try:
-        caller_record = User.get_by_uid(caller.uid, as_caller=True)
-        # Human directory projections omit identity_type. Prove the type
-        # with the platform's exact filter instead of treating None as human.
-        if caller_record.identity_type is None:
-            humans = User.filter(uid=caller.uid, identity_type="human", as_caller=True)
-            if len(humans) != 1 or humans[0].uid != caller.uid:
-                _log_denial(request, identity_mode="direct_caller", reason="human_not_verified")
-                raise AccessDenied("Direct caller is not a verified person")
-            caller_record = humans[0]
-            if caller_record.is_active is not True:
-                _log_denial(request, identity_mode="direct_caller", reason="inactive_direct_caller")
-                raise AccessDenied("Direct caller is not an active person")
-            return "direct_human"
+        humans = User.filter(uid=caller.uid, identity_type="human", as_caller=True)
+        if len(humans) != 1 or humans[0].uid != caller.uid:
+            _log_denial(request, identity_mode="direct_caller", reason="human_not_verified")
+            raise AccessDenied("Direct caller is not a verified person")
+        caller_record = humans[0]
     except AccessDenied:
         raise
     except Exception as exc:
@@ -85,8 +77,10 @@ def _require_hosted_person(request) -> str:
     if caller_record.is_active is not True:
         _log_denial(request, identity_mode="direct_caller", reason="inactive_direct_caller")
         raise AccessDenied("Direct caller is not an active person")
-    if caller_record.identity_type != "human":
-        reason = "unbound_workload" if caller_record.identity_type == "workload" else "nonhuman_caller"
+    # The exact filter proves the type even when omitted from the projection.
+    identity_type = getattr(caller_record, "identity_type", None)
+    if identity_type not in (None, "human"):
+        reason = "unbound_workload" if identity_type == "workload" else "nonhuman_caller"
         _log_denial(request, identity_mode="direct_caller", reason=reason)
         raise AccessDenied("Direct caller is not a person")
     return "direct_human"

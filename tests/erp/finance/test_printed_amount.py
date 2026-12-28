@@ -109,3 +109,84 @@ def test_incomplete_or_conflicting_amounts_stay_in_review(business):
     evidence.quote = "100.00"
     with pytest.raises(ValidationError, match="cited text"):
         type(request).model_validate(request.model_dump())
+
+
+@pytest.mark.parametrize(
+    "outcome", ["manual", "approved", "authority_required", "no_capability", "period_or_limit", "tax_review"]
+)
+def test_opt_in_import_posting_is_separate_from_payment(business, monkeypatch, tmp_path, outcome):
+    from src.erp.finance import import_posting
+
+    from src.erp.finance.bank_charges import BankCharges
+
+    monkeypatch.setenv("FINANCE_LOCAL_ARTIFACT_DIR", str(tmp_path))
+    finance = business["service"]
+    scope = UUID(finance.store.data_source_uid)
+    importer = BillImport(finance, business["base"], scope, lambda: [])
+    request, _ = example(business, [AMOUNT], "10.00")
+    # Simulate the installed source and verified Directory identity, leaving
+    # the policy, evidence checks, journal and transaction on real storage.
+    monkeypatch.setattr(import_posting, "enrollment", lambda *_: dict(
+        installation_uid=str(request.installation_uid), binding_generation=request.binding_generation,
+    ))
+    monkeypatch.setattr(import_posting, "resolution", lambda *_, **kw: dict(
+        decision="verified", canonical_party_uid=business["party"]["uid"],
+        version=1, issuer_version=1, reason="verified",
+    ))
+    policy = dict(
+        request_uid=uuid4(), expected_version=0, enabled=True, reason="Fixture approval",
+        actor_uid=str(finance.actor_uid),
+        operating_company_uid=business["company"]["uid"],
+        supplier_uid=business["party"]["uid"],
+        currency_uid=business["currency"]["uid"],
+        period_start="2026-01-01",
+        period_end="2099-12-31",
+        maximum="100",
+        tax_rates=["0"],
+    )
+    if outcome == "period_or_limit":
+        policy["maximum"] = "9"
+    if outcome == "tax_review":
+        policy["tax_rates"] = ["20"]
+    def authorize():
+        return import_posting.policy_view(finance, scope, UUID(policy["operating_company_uid"]),
+                                          import_posting.PostingRule(**policy))
+    if outcome == "authority_required":
+        with monkeypatch.context() as context:
+            approver = uuid4()
+            context.setattr(finance, "actor_uid", approver)
+            policy["actor_uid"] = str(approver)
+            authorize()
+    elif outcome != "manual":
+        authorize()
+    if outcome == "no_capability":
+        monkeypatch.setattr(finance, "capabilities", finance.capabilities - {"finance.post"})
+    assert importer.run(request).status == "ready"
+    assert not finance.store.read(select(Invoice.uid).where(Invoice.uid == request.event_uid))
+    request.execute = True
+    result = importer.run(request)
+    assert result.invoice_uid == request.event_uid
+    business["documents"].append(("invoices", result.invoice_uid))
+    assert importer.run(request) == result
+    row = finance.get("invoices", result.invoice_uid)
+    reason = {"no_capability": "authority_required", "period_or_limit": "amount_limit"}.get(outcome, outcome)
+    assert row["snapshot"]["import_posting"]["reason"] == reason
+    assert row["state"] == ("posted" if outcome == "approved" else "draft")
+    assert len(row["postings"]) == (2 if outcome == "approved" else 0)
+    assert not row["allocations"] and row["payment_status"] == "unpaid"
+    account = {"company_uid": policy["operating_company_uid"], "currency_uid": policy["currency_uid"]}
+    matches = finance.store.read(
+        select(Invoice.uid).where(
+            *BankCharges.records(Invoice, account, [UUID(policy["supplier_uid"])])
+        )
+    )
+    assert bool(matches) == (outcome == "approved")
+    if outcome == "manual":
+        # A late policy change cannot auto-post an earlier draft on replay.
+        authorize()
+        assert importer.run(request) == result
+        assert finance.get("invoices", result.invoice_uid)["state"] == "draft"
+        finance.transition("invoices", row["uid"], "post", row["version"])
+        assert finance.store.read(select(Invoice.uid).where(
+            *BankCharges.records(Invoice, account, [UUID(policy["supplier_uid"])])
+        )) == [{"uid": row["uid"]}]

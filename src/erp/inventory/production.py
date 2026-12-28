@@ -200,16 +200,11 @@ class ProductionPlans:
             )
         finance = self.s.dependencies.finance()
         self.s.same_source(finance)
-        steps = []
-        for row in rows:
-            steps.extend(
-                finance.plan_inventory_valuation(
-                    row["uid"],
-                    row["snapshot"]["operating_company_uid"],
-                    row["snapshot"]["currency_uid"],
-                    row["net_value"],
-                )
-            )
+        steps = finance.plan_inventory_batch([
+            (row["uid"], row["snapshot"]["operating_company_uid"], row["snapshot"]["currency_uid"],
+             row["net_value"], None, None)
+            for row in rows
+        ])
         return [
             self.guard_many(Move, rows, {"finance_posted": True}),
             *steps,

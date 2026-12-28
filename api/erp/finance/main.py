@@ -37,6 +37,7 @@ from src.erp.finance.metatables import AuditEvent
 from src.erp.finance.schemas import (
     AllocationInput,
     ExpensePersonLink,
+    ExpenseSettlement,
     FromSalesInput,
     InvoiceCreate,
     InvoiceUpdate,
@@ -301,14 +302,18 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         return {"status": "running", "module": "finance", "enabled": enabled}
 
     if enabled:
+        from .accounting_routes import mount as mount_accounting
+        from src.erp.finance.accounting_contracts import CONTRACT as accounting_contract
         from .approval_routes import mount as mount_approvals
         from .delivery_routes import mount as mount_deliveries
 
         mount_approvals(app, PREFIX, service, local)
+        mount_accounting(app, PREFIX, service, local)
         mount_deliveries(app, PREFIX, service, local)
 
         @app.get(PREFIX + "/ready/")
         def ready():
+            from src.erp.finance.decisions import fingerprint
             current = service()
             current.require("finance.read")
             return {
@@ -316,7 +321,9 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 "module": "finance",
                 "local": local,
                 "schema_revision": SCHEMA_REVISION,
+                "accounting_session": fingerprint([current.actor_uid, current.store.data_source_uid]),
                 "contracts": [
+                    accounting_contract,
                     "finance.document-admission@v1",
                     "finance.statement-intake@v1",
                     "finance.export-intake@v1",
@@ -401,6 +408,19 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         @app.get(EMPLOYEE_EXPENSES + "/{uid}/documents/{document_uid}/", response_class=Response)
         def download_expense_original(uid: UUID, document_uid: UUID):
             return document_download(*EmployeeExpenses(service()).download(uid, document_uid))
+
+        @app.post(EMPLOYEE_EXPENSES + "/{uid}/settlement/")
+        def settle_expense(request: Request, uid: UUID, payload: ExpenseSettlement):
+            from src.erp.finance.expense_settlement import settle
+            from src.erp.user_preferences.scope import scope_for_request
+
+            current = service()
+            current.require("finance.post")
+            return settle(
+                current, scope_for_request(request, local=local), uid, payload,
+                plan_employee=expense_people_lookup(current, local=local)
+                if payload.action != "reverse" else None,
+            )
 
         @app.put(EMPLOYEE_EXPENSES + "/{uid}/person/")
         def link_expense_person(uid: UUID, payload: ExpensePersonLink):

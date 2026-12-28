@@ -79,3 +79,22 @@ checks and approval remain gates. The People workflow example is inert and unval
 on the platform. No push, release tag, workflow activation or hosted migration occurred.
 This bounded release does not claim full OpenERP HR parity; source mapping records
 private HR, payroll, accrual/calendar, self-service and expense gaps for future People.
+
+## Workspace Employee registration (11 December 2026)
+
+Applied People revision `0002` on verified local SQLite. The thirteen People
+tests on the isolated source passed, including idempotence, concurrent creation,
+preserving ended and archived employment, unknown dates, HTTP validation and
+the date requirements for absence and staffing. The companion frontend's
+`tests/erp/people/browser/workspace-employees.browser.mjs` passed against a
+scoped Employee fixture on the same isolated source at desktop and mobile
+widths. It verified the employer and unknown start date in the list, the blank
+required date in the editor and the restriction on new absences. The fixture
+was removed after the check.
+
+The same desktop and mobile checks passed against the five Employees created
+by the live Google Workspace import. All five showed the shared operating
+company and an unknown start date. A second import reused all five, and the
+inactive Person remained in Business Directory without a new Employee.
+The [Base verification record](../base/verification.md#workspace-employee-registration-11-december-2026)
+also covers the initial missing default, the saved company and the audit counts.

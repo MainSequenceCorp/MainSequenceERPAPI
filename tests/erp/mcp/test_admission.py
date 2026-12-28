@@ -22,12 +22,11 @@ def test_shared_catalogue_uses_the_verified_person(signed_caller, monkeypatch): 
     capabilities_for_actor = {"base.read", "catalog.read", "catalog.write"}
     directory_calls = []
 
-    def profile(uid, *, as_caller):
+    def profile(*, uid, identity_type, as_caller):
         assert as_caller is True
+        assert identity_type == "human"
         directory_calls.append(uid)
-        return SimpleNamespace(
-            uid=uid, is_active=True, identity_type="workload" if uid == str(AGENT) else "human"
-        )
+        return [] if uid == str(AGENT) else [SimpleNamespace(uid=uid, is_active=True)]
 
     def capabilities(*, local):
         assert not local
@@ -36,7 +35,7 @@ def test_shared_catalogue_uses_the_verified_person(signed_caller, monkeypatch): 
         return UUID(person.uid), capabilities_for_actor
 
     monkeypatch.setenv("ERP_USER_PREFERENCES_PROVISIONED_MODULES", "base,catalog,crm")
-    monkeypatch.setattr(User, "get_by_uid", profile)
+    monkeypatch.setattr(User, "filter", profile)
     for module in ("base", "catalog"):
         monkeypatch.setattr(f"api.erp.{module}.identity.actor_and_capabilities", capabilities)
     monkeypatch.setattr("api.erp.user_preferences.main.configured_store", lambda **_: object())

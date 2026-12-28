@@ -16,6 +16,9 @@ from src.erp.base.store import Store as BaseStore
 from src.erp.finance.dependencies import Dependencies
 from src.erp.finance.metatables import (
     RESOURCES,
+    Account,
+    AccountingSettings,
+    JournalEntry,
     Allocation,
     AuditEvent,
     FinanceDecision,
@@ -120,6 +123,16 @@ def business(finance_services):
         "merge_supplier": merge_supplier,
     }
     ids = [uid for _, uid in documents]
+    company_uid = UUID(company["uid"])
+    svc.store.write([
+        delete(Posting).where(Posting.operating_company_uid==company_uid),
+        delete(JournalEntry).where(JournalEntry.company_uid==company_uid,JournalEntry.original_uid.is_not(None)),
+        delete(JournalEntry).where(JournalEntry.company_uid==company_uid),
+        delete(AccountingSettings).where(AccountingSettings.uid==company_uid),
+        delete(Account).where(Account.company_uid==company_uid),
+        delete(FinanceDecision).where(FinanceDecision.kind.in_(["accounts.preview","accounts.receipt"]),
+            FinanceDecision.decision["company"].as_string()==str(company_uid)),
+    ])
     if ids:
         svc.store.write(
             [

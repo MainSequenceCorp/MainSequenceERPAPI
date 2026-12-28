@@ -89,48 +89,6 @@ def switch_banking(erp, enabled):
     )
 
 
-def submit_bookings(bank, page):
-    for item in page["items"]:
-        if not item.get("claim_token"):
-            continue
-        reference = str(uuid4())
-        command = {
-            "reference": reference,
-            "review": item["claim_token"],
-            "commit": item.get("commit_claim_token"),
-        }
-        receipts = body(bank.post(BANK + "/banking/bookings/deliver/", json=command))["receipts"]
-        item["claim_token"] = reference
-        if item.get("commit_claim_token"):
-            item["commit_claim_token"] = receipts["commit"]
-    return page
-
-
-def resolve(erp, item, party=None):
-    return body(
-        erp.post(
-            FIN + "/intake/resolve/",
-            json={
-                "binding": BINDING,
-                "claim_tokens": [item["claim_token"]],
-                "party_uid": party,
-            },
-        )
-    )["items"][0]
-
-
-def decision(item, review, action, **extra):
-    return dict(
-        binding=BINDING,
-        commit_claim=item["commit_claim_token"],
-        review_uid=review["review_uid"],
-        expected_mapping_version=review["mapping_version"],
-        request_uid=str(uuid4()),
-        action=action,
-        **extra,
-    )
-
-
 @pytest.mark.skipif(
     not BANK_PROJECT, reason="Set ERP_BANKING_CONNECTOR_PROJECT to the workbench checkout"
 )
@@ -395,30 +353,9 @@ def test_erp_banking_end_to_end(tmp_path, with_browser):
             ])
             assert "Completed scheduled windows: 1" in (tmp_path / "banking.log").read_text()
 
-        def load_charge_evidence(reference):
-            script = """
-import json, sys
-from uuid import UUID
-from metatables import configure_local_client, get_runtime_status
-from src.erp.user_preferences.admission import require_integration
-from src.erp.user_preferences.evidence import received
-configure_local_client()
-scope, actor, reference, source = sys.argv[1:]
-state = get_runtime_status()
-assert state["local_mode"] and state["dialect"] == "sqlite" and state["data_source"]["uid"] == source
-key = "banking.finance.bank-reconciliation"
-binding = require_integration(UUID(scope), key, local=True)["connector_binding"]
-print(json.dumps(received(UUID(scope), binding, UUID(actor), "resolve", UUID(reference), local=True)))
-"""
-            data = subprocess.check_output(
-                [sys.executable, "-c", script, scope, seed["actor"], reference, source],
-                cwd=ROOT, env=env, text=True, timeout=30,
-            )
-            return json.loads(data)
-
         verify_provider(
             bank, erp, fixture, seed, invoice, start_bank, verify_schedule,
-            load_charge_evidence, {LOCAL_TOKEN_HEADER: token},
+            {LOCAL_TOKEN_HEADER: token},
         )
         switch_banking(erp, False)
         assert body(bank.get(BANK + "/configuration/")) == {

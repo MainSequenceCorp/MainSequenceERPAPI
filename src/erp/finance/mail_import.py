@@ -356,9 +356,11 @@ class BillImport:
             return ImportResult(status="needs_review", issues=issues, objects=decisions)
         steps = supplier_plan.steps if new_party else []
         try:
+            planned_lines = []
             invoice_uid, invoice_steps, values = self.finance.plan_save(
                 "invoices",
-                validated.model_dump(exclude={"request_uid"}),
+                planned_lines=planned_lines,
+                payload=validated.model_dump(exclude={"request_uid"}),
                 request_uid=command.event_uid,
                 planned_party=supplier if new_party else None,
                 supplier_reference=number,
@@ -455,7 +457,7 @@ class BillImport:
 
                 invoice_steps.extend(plan_import(
                     self, command, values, original, descriptor, validated,
-                    known_supplier=not new_party,
+                    known_supplier=not new_party, planned_lines=planned_lines,
                 ))
         (purchasing or self.finance).transact([*guards, *steps, *invoice_steps])
         result = self.finance.get("invoices", invoice_uid)

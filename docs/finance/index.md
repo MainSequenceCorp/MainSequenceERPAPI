@@ -1,14 +1,15 @@
 # Finance API
 
-Finance owns an operational invoice/bill and recorded-payment subledger. Base is
-its only required business prerequisite. Optional Sales integration consumes its
-public read/link-plan contract. This first release uses company currency and fixed
-posting roles; no bank transfers or statutory accounting are implied.
+Finance owns the operating company's chart and journal. Invoices, bills, observed
+payments, expense settlements and valued stock movements contribute entries
+through Finance. Open items and allocations retain their own lifecycle. The
+journal supplies the ledger, statements and reconciliation checks. Base is the
+only required business module. Finance neither sends payments nor files returns.
 
 - [Concepts](concepts.md)
 - [HTTP API](api.md)
 - [Local delivery](delivery.md)
 
-Status: independent schema 0001 applied locally; 12 Finance tests pass alongside
-13 Sales regressions. Companion frontend and final documentation verification are
-in progress. Hosted release remains unapproved.
+The [general accounting contract](api.md#general-accounting) and migration 0013
+have been exercised locally with the companion Finance workspace. Hosted release
+remains unapproved.

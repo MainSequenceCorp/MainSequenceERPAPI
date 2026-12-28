@@ -6,6 +6,7 @@ from uuid import UUID
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -41,6 +42,7 @@ class Owned:
 
 
 class Document:
+    accounting: Mapped[dict | None] = field("Assignments", "Reviewed line accounts, tax shares and payment funding choices.", JSON(none_as_null=True))
     name: Mapped[str] = field(
         "Reference",
         "Unique operator-entered financial document reference.",
@@ -164,6 +166,7 @@ class Invoice(Document, Owned, PlatformManagedMetaTable, Base):
 
 
 class EmployeeExpense(Owned, PlatformManagedMetaTable, Base):
+    accounting: Mapped[dict | None] = field("Assignments", "Reviewed expense account choices for settlement.", JSON(none_as_null=True))
     __tablename__ = "erp_finance__employee_expense"
     __metatable_identifier__ = "erp_finance.employee_expense"
     __metatable_description__ = "Employee expense supported by an original supplier invoice, retaining printed buyer and optional verified Directory and People links."
@@ -390,19 +393,82 @@ class Allocation(Owned, PlatformManagedMetaTable, Base):
     )
 
 
-class Posting(Owned, PlatformManagedMetaTable, Base):
+class Account(Owned, PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_finance__account"
+    __metatable_identifier__ = "erp_finance.account"
+    __metatable_description__ = "One company chart account or non-posting group. Historical references outlive archival."
+    __metatable_labels__ = ["erp", "finance", "accounting"]
+    __table_args__ = (
+        UniqueConstraint("company_uid", "code", name="uq_finance_account_code"),
+        CheckConstraint("category IN ('Asset','Liability','Equity','Revenue','Expense')", name="ck_finance_category"),
+        CheckConstraint("version > 0", name="ck_finance_account_version"),
+    )
+    company_uid: Mapped[UUID] = field("Company", "Operating company owning this account.", Uuid())
+    code: Mapped[str] = field("Code", "Company code including leading zeroes.", String(40))
+    name: Mapped[str] = field("Name", "Human account name.", String(160))
+    description: Mapped[str] = field("Description", "Guidance on choosing this account.", String(1000))
+    category: Mapped[str] = field("Category", "Financial statement classification.", String(16))
+    parent_uid: Mapped[UUID | None] = field("Group", "Optional active parent in this company.", Uuid(), ForeignKey("erp_finance__account.uid"))
+    posting: Mapped[bool] = field("Posting", "Whether this account accepts lines.", Boolean())
+    archived_at: Mapped[datetime | None] = field("Archived", "Time the account was retired.", DateTime(timezone=True))
+    version: Mapped[int] = field("Version", "Optimistic concurrency fence.", BigInteger())
+
+
+class AccountingSettings(Owned, PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_finance__accounting_settings"
+    __metatable_identifier__ = "erp_finance.accounting_settings"
+    __metatable_description__ = "One currency, account mappings and inclusive lock per operating company. UID equals company UID."
+    __metatable_labels__ = ["erp", "finance", "accounting"]
+    currency_uid: Mapped[UUID] = field("Currency", "Book currency fixed at first use.", Uuid())
+    version: Mapped[int] = field("Version", "Chart and mappings revision.", BigInteger())
+    defaults: Mapped[dict] = field("Defaults", "Company posting roles mapped to account identifiers.", JSON())
+    funding: Mapped[dict] = field("Funding", "Bank account identifiers mapped to chart accounts.", JSON())
+    locked_through: Mapped[date | None] = field("Locked through", "Last protected accounting date inclusive.", Date())
+
+
+class JournalEntry(Owned, PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_finance__journal_entry"
+    __metatable_identifier__ = "erp_finance.journal_entry"
+    __metatable_description__ = "Immutable company journal header with an accounting date and trace to the originating source or reversal."
+    __metatable_labels__ = ["erp", "finance", "accounting"]
+    __table_args__ = (
+        UniqueConstraint("resource", "record_uid", "phase", name="uq_finance_journal_origin"),
+        UniqueConstraint("original_uid", name="uq_finance_journal_original"),
+        Index("ix_finance_journal_period", "company_uid", "accounting_date"),
+    )
+    company_uid: Mapped[UUID] = field("Company", "Company whose books contain this entry.", Uuid())
+    currency_uid: Mapped[UUID] = field("Currency", "Currency of every line in this entry.", Uuid())
+    accounting_date: Mapped[date] = field("Accounting date", "Effective date in an open period.", Date())
+    reference: Mapped[str] = field("Reference", "Human reference for the source or manual entry.", String(300))
+    description: Mapped[str] = field("Description", "Purpose or reversal reason.", String(2000))
+    resource: Mapped[str] = field("Resource", "Owner of the source event.", String(16))
+    record_uid: Mapped[UUID] = field("Event", "Unique record or settlement event.", Uuid())
+    source_uid: Mapped[UUID] = field("Source", "Underlying document, expense, movement or manual entry.", Uuid())
+    source_version: Mapped[int] = field("Source version", "Originating revision or zero for historical data.", BigInteger())
+    phase: Mapped[str] = field("Phase", "Original or complete reversal.", String(8))
+    original_uid: Mapped[UUID | None] = field("Original", "Entry reversed in full.", Uuid(), ForeignKey("erp_finance__journal_entry.uid"))
+    actor_uid: Mapped[UUID | None] = field("Actor", "Verified author, unknown for older postings.", Uuid())
+    operation_uid: Mapped[UUID] = field("Operation", "Correlation with the owning business operation.", Uuid())
+    occurred_at: Mapped[datetime] = field("Recorded", "UTC time of posting.", DateTime(timezone=True))
+
+
+class JournalEntryLine(Owned, PlatformManagedMetaTable, Base):
     __tablename__ = "erp_finance__posting"
     __metatable_identifier__ = "erp_finance.posting"
-    __metatable_description__ = "One immutable signed debit-positive/credit-negative subledger entry in a balanced invoice/payment or inventory valuation posting or its explicit reversal, with company/currency trace."
+    __metatable_description__ = "One ordered and attributed journal debit or credit. The existing posting identity is preserved."
+    __metatable_labels__ = ["erp", "finance", "accounting"]
     __table_args__ = (
-        UniqueConstraint(
-            "resource", "record_uid", "phase", "account_role", name="uq_finance_posting_role"
-        ),
+        UniqueConstraint("entry_uid", "ordinal", name="uq_finance_entry_ordinal"),
         CheckConstraint("phase IN ('post','void')", name="ck_finance_posting_phase"),
     )
-    resource: Mapped[str] = field(
-        "Document type", "Invoices, payments or the inventory valuation source.", String(16)
-    )
+    entry_uid: Mapped[UUID] = field("Entry", "Owning journal entry.", Uuid(), ForeignKey("erp_finance__journal_entry.uid"))
+    ordinal: Mapped[int] = field("Position", "One-based position within this journal.", Integer())
+    account_uid: Mapped[UUID] = field("Account", "Posting account in this company.", Uuid(), ForeignKey("erp_finance__account.uid"))
+    account_label: Mapped[str] = field("Account label", "Code and name at posting time.", String(220))
+    description: Mapped[str] = field("Description", "Saved line explanation.", String(4000))
+    party_uid: Mapped[UUID | None] = field("Party", "Optional party attribution.", Uuid())
+    source_line_uid: Mapped[UUID | None] = field("Source line", "Optional immutable source line reference.", Uuid())
+    resource: Mapped[str] = field("Document type", "Source of the accounting event.", String(16))
     record_uid: Mapped[UUID] = field(
         "Document", "Finance document or source stock movement identifier.", Uuid(), index=True
     )
@@ -412,7 +478,7 @@ class Posting(Owned, PlatformManagedMetaTable, Base):
     currency_uid: Mapped[UUID] = field("Currency", "Document/company currency identifier.", Uuid())
     phase: Mapped[str] = field("Phase", "Original post or reversing void entry.", String(8))
     account_role: Mapped[str] = field(
-        "Account role", "Fixed subledger role, not a configurable chart account.", String(32)
+        "Account role", "Compatibility label for source-specific reads.", String(32)
     )
     amount: Mapped[str] = field(
         "Signed amount", "Exact debit-positive or credit-negative amount.", String(64)
@@ -592,8 +658,12 @@ class FinanceDecision(PlatformManagedMetaTable, Base):
     occurred_at: Mapped[datetime] = field("UTC approval time", "UTC approval time for this decision.", DateTime(timezone=True))
 
 
+Posting = JournalEntryLine
 RESOURCES = {"invoices": Invoice, "payments": Payment}
 MODELS = (
+    Account,
+    AccountingSettings,
+    JournalEntry,
     FinanceDecision,
     Invoice,
     InvoiceLine,

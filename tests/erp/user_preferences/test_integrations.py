@@ -18,10 +18,9 @@ from metatables import MetaTableTransactionGuardError, configure_local_client
 from src.erp.module_access import admission, admission_for, require_integration
 from src.erp.modules import MODULES
 from src.erp.user_preferences.admission import POLICY_LABEL, guard_active, require_active
-from src.erp.user_preferences.errors import UserPreferencesError
 from src.erp.user_preferences.admission import require_integration as require_scope_integration
+from src.erp.user_preferences.errors import UserPreferencesError
 from src.erp.user_preferences.evidence import Delivery, accept, received
-from src.erp.user_preferences.metatables import IntakeReceipt
 from src.erp.user_preferences.integrations import LOCAL_TOKEN_HEADER, Binding
 from src.erp.user_preferences.metatables import (
     MODELS,
@@ -29,6 +28,7 @@ from src.erp.user_preferences.metatables import (
     ConnectorInstallation,
     ConnectorRegistryRevision,
     EnvironmentModuleActivation,
+    IntakeReceipt,
     ModuleAdmissionLock,
 )
 from src.erp.user_preferences.schemas import ConnectorDeploymentInput
@@ -469,3 +469,67 @@ def test_google_receipt_cutover(integration_environment, monkeypatch):
         with pytest.raises(UserPreferencesError) as expired:
             received(scope, binding, actor, "resolve", reference, local=True)
         assert expired.value.code == "review_expired"
+
+
+@pytest.mark.parametrize("connector,workflow,key,module", [
+    ("google-workspace", "crm.contacts-import", GOOGLE_CONTACTS, "crm"),
+    ("banking", "finance.bank-reconciliation", "banking.finance.bank-reconciliation", "finance"),
+])
+@pytest.mark.parametrize("integration_environment", [("crm", "finance")], indirect=True)
+def test_retired_connector_work_stays_stale(
+    integration_environment, monkeypatch, connector, workflow, key, module
+):
+    store, scope, actor, _, token, release, _ = integration_environment
+    site, revision = str(uuid4()), str(uuid4())
+    monkeypatch.setenv("ERP_CONNECTOR_LOCAL_CATALOG_SITES", json.dumps({
+        site: {"origin": "http://127.0.0.1:49411", "revision_uid": revision, "connector_key": connector}
+    }))
+    first, second = str(uuid4()), str(uuid4())
+    path = CATALOG + connector + "/"
+    with TestClient(create_app(), base_url="http://localhost", client=("127.0.0.1", 49092)) as client:
+        def deploy(active, reported):
+            monkeypatch.setenv("ERP_CONNECTOR_LOCAL_TARGETS", json.dumps({
+                str(release): {"origin": "http://127.0.0.1:49402", "token": token, "revision_uid": active}
+            }))
+            return client.put(path + "deployment/", json={
+                "site_release_uid": site, "site_revision_uid": revision, "required_module_keys": [],
+                "api_release_uid": str(release), "api_revision_uid": reported,
+            })
+
+        response = deploy(first, first)
+        assert response.status_code == 200, response.text
+        if connector != "banking":
+            publish(client, connector, release, [workflow], 0)
+
+        def switch(enabled, version):
+            body = {"enabled": enabled, "expected_version": version, "request_uid": str(uuid4())}
+            response = client.put(path + "activation/", json=body)
+            assert response.status_code == 200, response.text
+            assert client.put(path + "activation/", json=body).json() == response.json()
+
+        def policy():
+            return require_scope_integration(scope, key, local=True)
+
+        switch(True, 1)
+        initial = policy()
+        binding = initial["connector_binding"]
+        guards = guard_active(scope, [module], store.data_source_uid, local=True,
+                              policy_version=initial["version"])
+        switch(False, 2)
+        with pytest.raises(UserPreferencesError):
+            policy()
+        switch(True, 3)
+        fresh = policy()["connector_binding"]
+        assert fresh.installation_uid == binding.installation_uid
+        assert fresh.generation > binding.generation
+        with pytest.raises(MetaTableTransactionGuardError):
+            store.write(guards)
+        assert deploy(first, second).status_code >= 400
+        assert policy()["connector_binding"] == fresh
+        for active in (second, first):
+            assert deploy(active, active).status_code == 200
+            updated = policy()["connector_binding"]
+            assert updated.generation > fresh.generation
+            assert deploy(active, active).status_code == 200
+            assert policy()["connector_binding"] == updated
+            fresh = updated

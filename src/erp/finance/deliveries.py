@@ -498,8 +498,10 @@ class Deliveries:
         payload["name"] = imported_bill_name(
             self.scope, data["operating_company_uid"], data["supplier_uid"], reference
         )
+        planned_lines = []
         key, steps, values = self.finance.plan_save(
-            "invoices", payload, request_uid=receipt, supplier_reference=reference
+            "invoices", payload, request_uid=receipt, supplier_reference=reference,
+            planned_lines=planned_lines,
         )
         values["snapshot"]["document_segment"] = data["segment"]
         values["snapshot"]["document_source"] = data["source"]
@@ -530,6 +532,7 @@ class Deliveries:
                     data["descriptor"],
                     InvoiceCreate(request_uid=receipt, **payload),
                     known_supplier=True,
+                    planned_lines=planned_lines,
                 )
             )
         posted = values["snapshot"].get("import_posting", {}).get("reason") == "approved"

@@ -2,11 +2,11 @@
 
 import json
 from decimal import Decimal
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from api.erp.finance import banking_routes
 from api.erp.finance.local import create_app
@@ -223,6 +223,165 @@ def test_register_booked_credit_records_one_movement_without_a_party_or_payment(
     assert request_body(response, 422)["error"]["code"] == "invalid_bank_charge"
 
 
+def legacy_assignment(bank, movement_uid, party_uid):
+    # Recreate an already assigned historical booking. New unverified
+    # descriptors cannot create or assign a supplier through this peer.
+    bank.store.write([update(BankMovement).where(BankMovement.uid == UUID(str(movement_uid)))
+                      .values(party_uid=UUID(party_uid), version=2)])
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_erp_person_can_settle_saved_vendor_debit_and_replay(peer, business, existing):
+    erp, headers, bank, _, _, fence, charge_scope = peer
+    root = FIN + "/bank-movements/"
+    movement = request_body(erp.post(root + "register/", json=booked(peer), headers=headers))
+    path = root + movement["movement_uid"] + "/reconciliation/"
+    bill = business["new"](
+        kind="vendor",
+        lines=[{"description": "Fixture subscription", "quantity": "1", "unit_price": "24.00"}],
+    )
+    bill = bank.finance.transition("invoices", bill["uid"], "post", bill["version"])
+    choice = {"mode": "create"}
+    if existing:
+        # A reviewed vendor can correct a connector assignment before linking a payment.
+        legacy_assignment(bank, movement["movement_uid"], business["company"]["party_uid"])
+        movement = request_body(erp.post(path + "vendor-assignment/", headers=headers, json={
+            "scope": charge_scope.model_dump(mode="json"), "expected_movement_version": 2}))
+        payment = business["new"]("payments", kind="vendor", amount="24.00")
+        payment = bank.finance.transition("payments", payment["uid"], "post", payment["version"])
+        choice = {
+            "mode": "use_existing",
+            "payment_uid": payment["uid"],
+            "expected_payment_version": payment["version"],
+        }
+    query = {
+        "expected_movement_version": movement["movement_version"],
+        "party_uid": business["party"]["uid"],
+    }
+
+    # Saved Finance movements remain available after the Banking consent closes.
+    change_fence(
+        bank.store,
+        bank.scope,
+        fence.model_copy(update={"action": "close", "operation_uid": uuid4()}),
+        guards=(),
+        local=True,
+    )
+    candidates = request_body(erp.post(path + "vendor-candidates/", json=query))
+    assert candidates["candidate_bills"][0]["invoice_uid"] == bill["uid"]
+    if existing:
+        assert candidates["candidate_payments"][0]["payment_uid"] == choice["payment_uid"]
+    command = {
+        **query,
+        "request_uid": str(uuid4()),
+        "payment_choice": choice,
+        "allocations": [
+            {"invoice_uid": bill["uid"], "expected_version": bill["version"], "amount": "24.00"}
+        ],
+    }
+    settled = request_body(erp.post(path + "vendor-settlement/", json=command))
+    if existing:
+        assert settled["payment_uid"] == choice["payment_uid"]
+    else:
+        business["documents"].append(("payments", UUID(settled["payment_uid"])))
+    assert settled["unallocated_amount"] == "0.00"
+    assert request_body(erp.post(path + "vendor-settlement/", json=command)) == settled
+    history = f"{FIN}/intake/operations/{command['request_uid']}/"
+    assert request_body(erp.get(history)) == settled
+    assert bank.finance.get("invoices", bill["uid"])["remaining"] == "0.00"
+    assert bank.movement(UUID(movement["movement_uid"]))["state"] == "reconciled"
+
+
+def test_banking_vendor_bridge_preserves_legacy_replay_and_rejects_unverified_creation(peer, business):
+    from src.erp.base.service import Service as Directory
+    from src.erp.finance.banking_contracts import BankChargeVendorDirectory
+    from src.erp.finance.dependencies import Dependencies
+    from src.erp.finance.service import Service as Finance
+
+    erp, headers, bank, policy, _, fence, charge_scope = peer
+    root = FIN + "/bank-movements/"
+    movement = request_body(erp.post(root + "register/", json=booked(peer), headers=headers))
+    path = root + movement["movement_uid"] + "/reconciliation/"
+    query = {
+        "scope": charge_scope.model_dump(mode="json"),
+        "expected_movement_version": movement["movement_version"],
+    }
+    new_party = {
+        **query,
+        "action": "create",
+        "name": "Fixture vendor " + uuid4().hex,
+        "request_uid": str(uuid4()),
+    }
+    assert erp.post(path + "vendor-directory/", json=new_party).status_code == 403
+    denied = erp.post(path + "vendor-directory/", headers=headers, json=new_party)
+    assert request_body(denied, 409)["error"]["code"] == "supplier_unverified"
+    directory = business["base"]
+    historical = uuid5(bank.scope, f"banking-vendor:{new_party['request_uid']}")
+    steps, key = directory.plan_save("parties", {"kind": "organization", "name": new_party["name"]},
+                                     create_uid=historical)
+    directory.record_result("parties", key, steps)
+    party = request_body(erp.post(path + "vendor-directory/", headers=headers, json=new_party))
+    business["import_parties"].append(UUID(party["uid"]))
+    assert (
+        request_body(erp.post(path + "vendor-directory/", headers=headers, json=new_party)) == party
+    )
+    second_actor, second_connection = uuid4(), uuid4()
+    change_fence(
+        bank.store,
+        bank.scope,
+        fence.model_copy(
+            update={
+                "actor_uid": second_actor,
+                "connection_uid": second_connection,
+                "operation_uid": uuid4(),
+            }
+        ),
+        guards=(),
+        local=True,
+    )
+    directory = Directory(business["base"].store, second_actor, {"base.read", "base.write"})
+    finance = Finance(
+        bank.store, second_actor, {"finance.read", "finance.write"}, Dependencies(directory)
+    )
+    second_owner = BankCharges(finance, bank.scope, policy, local=True)
+    second_scope = charge_scope.model_copy(update={"connection_uid": second_connection})
+    replay = BankChargeVendorDirectory.model_validate({**new_party, "scope": second_scope})
+    assert (
+        second_owner.vendor_directory(UUID(movement["movement_uid"]), replay)["uid"] == party["uid"]
+    )
+    search = request_body(
+        erp.post(
+            path + "vendor-directory/",
+            headers=headers,
+            json={**query, "action": "search", "name": party["name"]},
+        )
+    )
+    assert [row["uid"] for row in search["items"]] == [party["uid"]]
+    denied = erp.post(path + "vendor-assignment/", headers=headers, json={**query, "party_uid": party["uid"]})
+    assert request_body(denied, 409)["error"]["code"] == "supplier_unverified"
+    legacy_assignment(bank, movement["movement_uid"], party["uid"])
+    assigned = request_body(
+        erp.post(
+            path + "vendor-assignment/", headers=headers, json={**query, "party_uid": party["uid"]}
+        )
+    )
+    assert assigned["party_uid"] == party["uid"] and assigned["movement_version"] == 2
+    assert (
+        request_body(
+            erp.post(
+                path + "vendor-assignment/",
+                headers=headers,
+                json={**query, "party_uid": business["party"]["uid"]},
+            )
+        )
+        == assigned
+    )
+    assert (
+        request_body(erp.post(path + "vendor-assignment/", headers=headers, json=query)) == assigned
+    )
+
+
+@pytest.mark.parametrize("merge_supplier", [False, True])
 def test_booked_charge_recovery_and_vendor_allocation(peer, business, merge_supplier):
     erp, headers, bank, policy, mapping, fence, charge_scope = peer
     scope = charge_scope.model_dump(mode="json")
@@ -281,6 +440,7 @@ def test_booked_charge_recovery_and_vendor_allocation(peer, business, merge_supp
     bill = business["new"](
         kind="vendor",
         name="OA-123",
+        due_date=None,
         lines=[
             {"description": "Fixture subscription", "quantity": "1", "unit_price": "24.00"},
         ],
@@ -293,6 +453,7 @@ def test_booked_charge_recovery_and_vendor_allocation(peer, business, merge_supp
         "candidate_bills"
     ]
     assert candidate["supplier_reference"] == "OA-123" and candidate["remaining"] == "24.00"
+    assert candidate["due_date"] is None
     settlement = {
         **query,
         "request_uid": str(uuid4()),
@@ -525,7 +686,12 @@ def test_candidates_cursor_and_reuse_posted_payment(peer, business):
 
 
 def test_scheduled_settlement_requires_enrollment_and_exact_bill(peer, business):
-    from src.erp.finance.banking_contracts import RegisterBankCharge, SettleBankCharge
+    from src.erp.finance.banking_contracts import (
+        BankChargeVendorAssignment,
+        BankChargeVendorDirectory,
+        RegisterBankCharge,
+        SettleBankCharge,
+    )
 
     erp, headers, bank, policy, _, _, charge_scope = peer
     scope = charge_scope.model_dump(mode="json")
@@ -568,11 +734,42 @@ def test_scheduled_settlement_requires_enrollment_and_exact_bill(peer, business)
     command = settlement("OA-123")
     with pytest.raises(FinanceError, match="scheduled reconciliation authority"):
         scheduled.settle(movement, command)
+    assignment = BankChargeVendorAssignment(
+        scope=charge_scope, expected_movement_version=1, party_uid=business["party"]["uid"]
+    )
+    lookup = BankChargeVendorDirectory(
+        scope=charge_scope,
+        expected_movement_version=1,
+        action="get",
+        party_uid=business["party"]["uid"],
+    )
+    with pytest.raises(FinanceError, match="scheduled reconciliation authority"):
+        scheduled.vendor_assignment(movement, assignment)
+    with pytest.raises(FinanceError, match="scheduled reconciliation authority"):
+        scheduled.vendor_directory(movement, lookup)
     request_body(erp.put(enrollment, headers=headers, json={"scope": scope, "mode": "automatic"}))
-    with pytest.raises(FinanceError, match="exact bill reference"):
-        scheduled.settle(movement, settlement("UNRELATED"))
+    assert scheduled.vendor_directory(movement, lookup)["uid"] == business["party"]["uid"]
+    with pytest.raises(FinanceError) as denied:
+        scheduled.settle(movement, command)
+    assert denied.value.code == "review_required" and denied.value.details["reason"] == "unassigned"
+    legacy_assignment(bank, movement, business["party"]["uid"])
+    interactive = BankCharges(bank.finance, bank.scope, policy, local=True)
+    for client, name in [(scheduled, "UNRELATED"), (interactive, "ALSO-UNRELATED")]:
+        with pytest.raises(FinanceError) as mismatch:
+            client.settle(movement, settlement(name).model_copy(update={
+                "automatic": True, "expected_movement_version": 2}))
+        assert mismatch.value.code == "stale_review"
     assert bank.movement(movement)["payment_uid"] is None
+    assigned = scheduled.vendor_assignment(movement, assignment)
+    command = command.model_copy(update={"expected_movement_version": assigned["movement_version"]})
     result = scheduled.settle(movement, command)
     business["documents"].append(("payments", UUID(result["payment_uid"])))
     assert result["unallocated_amount"] == "0.00"
     assert scheduled.settle(movement, command) == result
+    request_body(erp.put(enrollment, headers=headers, json={"scope": scope, "mode": "disabled"}))
+    with pytest.raises(FinanceError, match="scheduled reconciliation authority"):
+        scheduled.vendor_directory(movement, lookup)
+    with pytest.raises(FinanceError, match="scheduled reconciliation authority"):
+        scheduled.vendor_assignment(movement, assignment)
+    with pytest.raises(FinanceError, match="scheduled reconciliation authority"):
+        scheduled.settle(movement, command)

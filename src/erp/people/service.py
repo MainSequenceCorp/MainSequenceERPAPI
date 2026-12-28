@@ -29,6 +29,14 @@ def day(value):
     return date.fromisoformat(str(value))
 
 
+def employment_start(employee):
+    if employee["start_date"] is None:
+        raise PeopleError(
+            409, "employment_start_required", "Verify the employee's start date in People first"
+        )
+    return day(employee["start_date"])
+
+
 class Service:
     def __init__(self, store, actor_uid, capabilities, dependencies):
         self.store, self.actor_uid, self.capabilities, self.dependencies = (
@@ -220,6 +228,14 @@ class Service:
             ]
         return steps
 
+    def employee_names(self, person_uid, operating_company_uid):
+        person = self.dependencies.base_record("parties", person_uid)
+        if person["kind"] != "person":
+            raise PeopleError(422, "person", "Employee must reference a Base person")
+        if key(person["uid"]) != key(person_uid):
+            raise PeopleError(409, "person_changed", "Reload the canonical Base person")
+        return {"name": person["name"], "company_name": self.company(operating_company_uid)["name"]}
+
     def plan_active_employment_reference(self, *, person_uid, operating_company_uid, data_source_uid):
         """Resolve a current employment and fence it for a same-source caller's transaction."""
         self.require("people.read")
@@ -253,14 +269,85 @@ class Service:
             )
         ]
 
+    def register_workspace_employee(
+        self,
+        *,
+        person_uid,
+        operating_company_uid,
+        operation_uid,
+        guards=(),
+        start_date: date | None = None,
+    ):
+        """Register a confirmed roster member without changing any existing employment."""
+        self.require("people.write")
+        self.require("people.read")
+        if self.dependencies.ready()["base"] != self.store.data_source_uid:
+            raise PeopleError(409, "source", "Employee registration requires a shared DataSource")
+        person_uid, operating_company_uid = key(person_uid), key(operating_company_uid)
+        names = self.employee_names(person_uid, operating_company_uid)
+        if start_date is not None and type(start_date) is not date:
+            raise PeopleError(422, "employment_dates", "Use a verified employment start date")
+        pair = select(Employee.uid).where(
+            Employee.person_uid == person_uid,
+            Employee.operating_company_uid == operating_company_uid,
+        )
+
+        def existing():
+            matches = self.store.read(pair.limit(1))
+            if not matches:
+                return None
+            if guards:
+                self.transact(
+                    [
+                        *guards,
+                        GuardedStatement(
+                            pair.with_for_update(),
+                            expect_rows=1,
+                            label="workspace_existing_employee",
+                        ),
+                    ]
+                )
+            return {"employee_uid": str(matches[0]["uid"]), "employee_outcome": "reused"}
+
+        if result := existing():
+            return result
+        uid = uuid4()
+        data = {
+            **names,
+            "person_uid": person_uid,
+            "operating_company_uid": operating_company_uid,
+            "department_uid": None,
+            "department_name": "",
+            "job_title": "",
+            "start_date": start_date,
+            "end_date": None,
+        }
+        try:
+            self.transact(
+                [
+                    *guards,
+                    insert(Employee).values(uid=uid, **data, **self.created(), state="active"),
+                    self.audit(
+                        "employees",
+                        uid,
+                        "create",
+                        1,
+                        data,
+                        {"workspace_operation_uid": str(key(operation_uid))},
+                    ),
+                ]
+            )
+        except PeopleError as exc:
+            # A concurrent creation can win the unique Person/company pair.
+            if exc.code == "constraint_conflict" and (result := existing()):
+                return result
+            raise
+        return {"employee_uid": str(uid), "employee_outcome": "created"}
+
     def save_employee(self, payload, *, uid=None, expected_version=None, request_uid=None):
         self.require("people.write")
         data = EmployeeInput.model_validate(payload).model_dump()
-        person = self.dependencies.base_record("parties", data["person_uid"])
-        if person["kind"] != "person":
-            raise PeopleError(422, "person", "Employee must reference a Base person")
-        data["name"] = person["name"]
-        data["company_name"] = self.company(data["operating_company_uid"])["name"]
+        data.update(self.employee_names(data["person_uid"], data["operating_company_uid"]))
         data["department_name"] = ""
         if data["department_uid"]:
             department = self.row("departments", data["department_uid"])
@@ -363,7 +450,7 @@ class Service:
         employee = self.row("employees", employee_uid)
         self.active(employee)
         if (
-            day(start) < day(employee["start_date"])
+            day(start) < employment_start(employee)
             or employee["end_date"]
             and day(end) > day(employee["end_date"])
         ):
@@ -479,7 +566,7 @@ class Service:
         employee = self.row("employees", uid)
         self.active(employee)
         if (
-            day(employee["start_date"]) > date.today()
+            employment_start(employee) > date.today()
             or employee["end_date"]
             and day(employee["end_date"]) < date.today()
         ):

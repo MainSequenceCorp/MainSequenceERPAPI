@@ -93,8 +93,16 @@ def test_local_runtime_is_ready_and_bootstrap_is_a_governed_read(monkeypatch, lo
             return {"rows": [{"key": "default"}]}
         assert "JOIN" in sql and "mainsequence_crm__pipeline" in sql
         assert operation["dialect"] == dialect
-        assert "default" in operation["statement"]["parameters"].values()
-        assert 2 in operation["statement"]["parameters"].values()
+        parameters = operation["statement"]["parameters"]
+        if dialect == "sqlite":
+            # SQLite binds question marks by position, PostgreSQL binds by name.
+            assert isinstance(parameters, list)
+            assert sql.count("?") == len(parameters)
+            values = parameters
+        else:
+            values = parameters.values()
+        assert "default" in values
+        assert 2 in values
         assert operation["data_source_uid"] == str(DATA_SOURCE)
         assert operation["limits"]["max_rows"] == 2
         assert operation["limits"]["statement_timeout_ms"] == 5000

@@ -132,6 +132,87 @@ returned the reviewed owner, including a Unicode case variant.
   Transaction execution was verified on SQLite. Hosted migration and
   authorization remain unverified.
 
+## Google Workspace directory intake (5 December 2026)
+
+Base revision `0005` activated all 19 Base catalog bindings on disposable local
+MetaTables SQLite DataSource `81cad4f2-e131-53e0-aea3-e7c9ebcdbd95`. The three
+Workspace tables appeared in the first two results for two search phrases each.
+
+- Four focused tests covered existing and archived Person reuse, email changes,
+  a concurrent email claim, immutable operation replay, stale observations,
+  enrollment scope, and company selection.
+- The signed-in shared ERP API denied the company command without the configured
+  peer token. With the verified peer it saved and replayed an enrollment, created
+  and retrieved one Person, replayed the same import result, and inactivated the
+  source link. The test cleaned up its scoped fixture.
+- The Base and User Preferences regression passed all 74 tests across two runs.
+  The all-module catalog readiness case passed after applying the remaining
+  module migrations in dependency order on the same disposable source.
+- The documentation build and guide validation passed. Chrome checked the full
+  relationship map, both directions of the new Person link, the enrollment's
+  company relationship, and the People guide on desktop and mobile.
+
+Hosted migration, hosted workload admission, and PostgreSQL concurrency require
+separate release verification.
+
+## Workspace Employee registration (11 December 2026)
+
+The Base and connector integration suites passed 51 tests on isolated local
+SQLite, including the selected and default company paths, invalid company pins,
+inactive identity recovery, stale observations, a disabled People module and a
+lost Employee response after commit. A retry reused the original Employee with
+one audit. The [People checks](../people/verification.md#workspace-employee-registration-11-december-2026)
+cover the migration, workforce commands and employee screen. The strict API
+documentation build and the desktop and mobile relationship map checks passed.
+
+The live Google Directory import on the local ERP checked six accounts. The
+five active Person links were unchanged. The inactive link previously had no
+Person and now points to a visible, unarchived Person. The roster used the
+ERP default and Shared defaults had no company. ERP reported five blocked
+registrations and zero pending retries, with no Directory errors. The Employees
+page and API both showed zero records.
+
+After the administrator approved the shared company, we saved it in Shared
+defaults and left the Workspace company selection blank. The next live sync
+checked six accounts and registered five Employees under the shared company.
+A second sync reported five already registered and zero created. Both runs
+retained the same inactive Person and reported zero blockers and pending
+retries. We opened that Person in Business Directory and verified that the
+record remained unarchived with no Employee. The company-filtered People API
+and Employees page both showed five active records. On the verified local
+DataSource, the five Employee IDs and versions were unchanged after replay
+and there were exactly five Employee creation audits.
+
+## 13 December 2026 · Supplier decisions
+
+With the saved local DataSource verified against ready SQLite, applied
+Base 0006 after the authorized recovery snapshot. The shared local API
+reported Base 0006 and Finance 0012. Read-only checks on the two original
+October supplier bills received in November and the equal bank debit
+returned separate legal and observed parties. Both observations were
+provisional. The account-level projection showed one amount suggestion
+and no verified mapping. No alias, party, policy, document or payment
+was changed in these checks. Two of the 13 November debits held the
+same fallback party with no counterparty name, fingerprint, legal ID or
+verified Banking creation receipt. Confirmed the live Directory read
+returned unassigned_merchant=true and can_configure=false for this party
+and its Banking observation. A third unnamed debit did have a verified
+creation receipt and remained provisional. Positive corrections, competing claims and
+rollback were not executed on the live source. Hosted behavior remains
+unverified.
+
+## 13 December 2026 · Independent legal verification and registration
+
+MainSequenceCorp/MainSequenceERPAPI#18 and #19. Verified the expected local
+SQLite scope and active SDK identity. No issuer authority keys were configured.
+The published validator endpoint returned `authority_unavailable` and an empty
+supported list. Both October invoices received in November continued to show
+a provisional issuer with `independent_evidence_missing`. Their source evidence
+was complete. The equal booked debit kept its separate merchant. No identifiers
+were sent to external services. No identity was created or approved. Real
+positive issuer validation and revocation, contested claims and concurrent
+first arrivals remain unverified without an approved authority and records.
+
 ## Merchant alias verification · 13 December 2026
 
 API #22 on local main based on `011dce0` with the existing supplier-resolution
@@ -147,3 +228,17 @@ A read-only check on the reported debit returned the same exact merchant and
 scope through Directory and Finance. No live confirmation, provider replay
 or deployment. The separate approval-plan suite failed collection because its
 existing `plan_posting` import is missing.
+
+## Live scoped alias readback · 13 December 2026
+
+MainSequenceCorp/MainSequenceERPAPI#22, local main `2243e26` plus working
+changes. The earlier real process lacked the two alias resources. A guarded
+refresh on the same pinned SQLite source exposed both under Finance with
+Directory journal 0006. Before the UI action, the saved debit returned
+one unconfirmed card merchant at version zero. After operator confirmation
+through the authorized ERP UI, the movement, Directory party list and
+settlement decision agreed on one verified alias at version one and the
+same legal supplier. Neither bill was posted. No new party or payment was
+requested by the API verification. Supplier approval and identity attestation
+versions remain distinct. The checks did not submit a second debit, revoke
+the live alias, run fixtures or change any other records.

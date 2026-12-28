@@ -43,6 +43,10 @@ class OwnerPort:
         return self.service.plan_inventory_valuation(*args)
 
     @translate
+    def plan_inventory_batch(self, rows):
+        return self.service.plan_inventory_batch(rows)
+
+    @translate
     def inventory_valuation(self, *args):
         return self.service.inventory_valuation(*args)
 

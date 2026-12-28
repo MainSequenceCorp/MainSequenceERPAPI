@@ -16,7 +16,7 @@ from src.erp.module_access import require_module
 
 from .errors import PurchasingError
 from .metatables import AuditEvent, Order, OrderLine, Receipt
-from .schemas import AcceptInput, BillInput, OrderInput, ReceiptInput
+from .schemas import AcceptInput, BillInput, BillPlanInput, OrderInput, ReceiptInput
 
 
 class Service:
@@ -503,13 +503,13 @@ class Service:
         return inventory.plan_received_guard(moves)
 
     def bill(self, uid, payload):
-        _, steps = self.plan_bill(uid,payload)
+        _, steps = self.plan_bill(uid, BillInput.model_validate(payload).model_dump())
         self.transact(steps)
         return self.get(uid)
 
     def plan_bill(self, uid, payload, *, supplier_reference=None):
         self.require("purchasing.manage")
-        data = BillInput.model_validate(payload)
+        data = BillPlanInput.model_validate(payload)
         row = self.get(uid)
         if (
             row["state"] not in {"confirmed", "closed"}

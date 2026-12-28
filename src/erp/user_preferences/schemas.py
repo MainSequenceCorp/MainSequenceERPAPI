@@ -83,6 +83,7 @@ class ConnectorDeploymentInput(Input):
     site_revision_uid: UUID
     site_origin: str | None = Field(default=None, max_length=2048)
     api_release_uid: UUID | None = None
+    api_revision_uid: UUID | None = None
     api_workload_uid: UUID | None = None
     required_module_keys: list[str] | None = Field(default=None, max_length=len(MODULES))
     # Accepted from earlier connector releases.
@@ -100,7 +101,7 @@ class ConnectorDeploymentInput(Input):
             raise ValueError("Required ERP module keys must be registered and unique")
         return sorted(keys)
 
-    @field_validator("api_release_uid", "api_workload_uid")
+    @field_validator("api_release_uid", "api_workload_uid", "api_revision_uid")
     @classmethod
     def valid_api_release(cls, uid):
         if uid is None:
@@ -109,6 +110,8 @@ class ConnectorDeploymentInput(Input):
 
     @model_validator(mode="after")
     def api_workload_requires_release(self):
+        if self.api_revision_uid is not None and self.api_release_uid is None:
+            raise ValueError("The API revision requires an API release")
         if self.api_workload_uid is not None and self.api_release_uid is None:
             raise ValueError("The API workload requires an API release")
         return self

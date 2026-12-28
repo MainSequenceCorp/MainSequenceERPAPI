@@ -74,12 +74,16 @@ class ReceiptInput(VersionInput):
     destination_uid: UUID
 
 
-class BillInput(VersionInput):
+class BillPlanInput(VersionInput):
     request_uid: UUID
     name: str = Field(pattern=r"^[A-Z0-9][A-Z0-9._/-]{0,63}$")
     document_date: date
-    due_date: date
+    due_date: date | None = None
     tax_rate: DecimalText = "0"
+
+
+class BillInput(BillPlanInput):
+    due_date: date
 
 
 class RevokeInput(VersionInput):

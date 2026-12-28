@@ -180,6 +180,53 @@ the report is empty, the normal migration has completed and the new ERP API
 is ready. The migration stops on unreviewed collisions and preserves all Person
 records.
 
+## Google Workspace directory intake
+
+Workspace Users uses its own ERP integration binding, `google-workspace.base.workspace-users`.
+Register `base.workspace-users` for the Google Workspace connector with capability
+`workspace.directory.users`. The active binding verifies the connector workload, Environment,
+installation, generation, and effective Organization administrator with Base access.
+
+All three commands below use the prefix
+`/api/erp/v1/integrations/google-workspace.base.workspace-users/`. They accept `actor_uid`,
+`installation_uid`, and `binding_generation` in the body and use the registered peer transport.
+
+| POST suffix | Command |
+| --- | --- |
+| `workspace-directory-companies/` | List active Base companies with optional `search` and zero-based `page_index`. Returns `items` with `uid` and `display_name`, plus `has_next`. |
+| `workspace-directory-enrollment/` | Save `customer_id`, `enrollment_revision`, optional `expected_enrollment_revision`, `enabled`, optional `operating_company_uid`, and optional `org_unit_path`. Replay the accepted settings with both revisions set to the current revision when starting a run. ERP returns the saved selection, `resolved_operating_company_uid` and `operating_company_display_name`. |
+| `workspace-directory-users/` | Apply one Workspace observation. Supply `customer_id`, `user_id`, `enrollment_revision`, `operation_uid`, `observation_revision`, `source_state` and the run's `pinned_operating_company_uid` (nullable). Include `name` and `primary_email` for active accounts and when known for inactive accounts, plus `org_unit_path` for a scoped roster. |
+
+Base resolves each active user against its normalized Person email claim. An existing claim
+identifies the Person even when archived. A new claim, Person, link, and audit commit together.
+Changes in the observed email can move the source link to a different owner. Only a new email
+owner creates a Person. The `outcome` distinguishes `created`, `linked`, `unchanged`, `inactive`,
+and `superseded`. The response also includes `person_uid` and `source_state`. An older observation
+with a new operation UID returns the current source state. The same operation UID and input replay
+the stored result. Base revision `0005` owns enrollment, link, and operation history storage.
+
+An inactive observation preserves the linked Person and employment history. If the link
+has no Person yet, Base matches the primary email, creating a Person only with a valid
+name and address. A source-only observation returns `inactive` and a null `person_uid`.
+No employment dates or archive decisions are inferred from Google account status.
+
+For active accounts the delegated route uses the selected operating company or, if
+the selection is blank, the company from Shared defaults. A blank enrollment remains
+blank so a fresh run can resolve the current default. A different active company
+returns `409 workspace_company_changed` and requires a fresh run. The People transaction
+checks the verified actor's People write permission, active module policy, enrollment,
+current source observation, email owner, Person, company and any default used.
+The [People API](../../docs/people/api.md) owns Employee registration and its audit.
+People revision `0002` permits an unknown start date for this import.
+
+The response includes `employee_outcome` (`created`, `reused`, `skipped`, `blocked` or
+`retry_pending`), `employee_uid` on confirmation and a safe `employee_reason` when needed.
+An unavailable company or a People permission problem leaves the Directory commit
+intact and blocks only registration. Retry an uncertain operation with the same input
+and operation UID. A confirmed Person can then acquire the missing Employee, and
+an existing Person/company pair is reused without altering its dates or status.
+Superseded and inactive observations skip Employee creation.
+
 ## Verification and release discipline
 
 ```bash
@@ -215,3 +262,131 @@ kind with 422. Projects assignee lookup consumes this owner read contract withou
 foreign table access. Existing calls, identity scope and migrations are unchanged.
 The later user instruction authorizes the remaining local sequence; hosted gates
 remain open. Tests/evidence for this extension are recorded in Projects verification.
+
+## Scoped supplier decisions
+
+Base 0006 supports corrections for a particular Environment, operating
+company and source. Existing mappings and invoices keep their original
+parties. A merchant name alone remains provisional, even when the amount
+and currency match a single supplier bill.
+
+```mermaid
+flowchart TD
+    Merchant[Bank account observation] --> Scope[Company and source]
+    Supplier[Invoice supplier] --> Scope
+    Scope --> Identity{Verified evidence?}
+    Identity -->|No| Review[Retain provisional party]
+    Identity -->|Conflict| Stop[Review competing identities]
+    Identity -->|Yes| Canonical[Use active legal organization]
+    Review -->|Verified correction| Scope
+    Stop -->|Verified correction| Scope
+    Canonical --> Recheck[Recheck unresolved records]
+```
+
+With `base.read` open
+`GET /api/base/v1/parties/{uid}/supplier-resolutions/` to discover
+observations. Finance access is needed for the Finance projection.
+Each item includes the operating company, observed organization, source,
+masked bank account name where applicable, versions, basis and history.
+A similar amount may suggest a supplier. It does not verify that supplier.
+
+Legacy fallback parties can have a non-null party UID. If an account
+has anonymous bookings for that party and lacks both a verified merchant
+creation receipt and legal identifier, the read returns
+`unassigned_merchant=true`, `can_configure=false`, no canonical UID
+and `reason=unassigned_merchant`. The operator must first establish
+the individual merchant. A blanket mapping is blocked.
+
+For a specific decision, GET `/api/base/v1/supplier-resolutions/` with
+`operating_company_uid`, `observed_party_uid`, and `source`.
+For `banking` also send the observed `bank_account_uid`. Omit that field
+for `finance.mail-import`. The real November counterexample returned this
+redacted subset for the bank observation.
+
+```json
+{
+  "source": "banking",
+  "decision": "provisional",
+  "reason": "unverified_supplier",
+  "canonical_party_uid": null,
+  "basis": "unverified",
+  "version": 0
+}
+```
+
+Only an authorized person with `base.configure` can PUT the same scope,
+a unique `request_uid`, `expected_version`, `canonical_party_uid`,
+`basis` and an independent `evidence_reference`. Banking also requires
+Finance visibility and an observation in that account. Prefer the
+verified scoped mapping. Confirm a jurisdictional identifier using
+`tax_identifier` and the two-letter uppercase `jurisdiction`, or use
+`verified_alias` only with independent legal evidence. For an approved
+manual correction use `scoped_mapping`. The operation records the
+approver and evidence citation, without copying original files or
+modifying aliases. An incompatible identifier, stale version or
+conflicting party requires review. A verified decision includes the
+canonical UID and display name. Later identity changes invalidate that
+verification until reviewed.
+
+To revoke, choose `basis=revoked` and omit the canonical party. Recover
+a lost response by repeating the identical request or reading the latest
+decision and its history. Do not merge parties to correct a bank mapping.
+On rollback revoke active decisions and retain the additive journal and
+old observations. No automatic migration converts a legacy alias into
+an approval. The Finance policy, supplier identity and eligibility
+decisions remain separate.
+
+## Independent issuer verification and acquisition
+
+GET `/api/base/v1/issuer-verifications/` lists currently trusted jurisdiction
+and identifier type pairs. An empty list means no automatic legal validation.
+Do not transmit identifiers to a public service or infer a jurisdiction from
+a brand. Verified manual assignments and independently documented legal
+aliases retain their own scope. A printed identifier alone is provisional.
+
+A direct administrator with `base.configure` can submit an independently
+issued compact JWS to POST `/api/base/v1/issuer-verifications/` using
+`operating_company_uid`, `request_uid`, `expected_version`, `attestation`
+and `execute=false` for preflight. Creation of a new organization also
+requires `base.write`. Confirm the preview before submitting the same
+command with `execute=true`. No issuer keys are installed by a migration.
+An authorized deployment administrator must separately approve and pin a
+validator in `ERP_ISSUER_AUTHORITY_KEYS`. The setting maps an immutable
+`kid` to `purpose=issuer`, `issuer`, an Ed25519 PEM `public_key`,
+`identifier_type=vat` and an uppercase two-letter `jurisdiction`.
+Use keys of the independent validating authority only. Keep private keys
+outside ERP and all connectors.
+
+Require EdDSA with the pinned key, exact issuer, audience `erp.issuer.v1`,
+`iat`, `nbf`, `exp`, unique `jti`, `environment_uid`,
+`operating_company_uid`, `role=seller`, `legal_name`, `jurisdiction`,
+`identifier_type`, uppercase normalized jurisdiction-prefixed `identifier`
+and `status=active` or `revoked`. Validation of the jurisdiction-specific
+identifier belongs to that authority. Match the active Directory organization
+uniquely and require agreement with the attested legal name. An exact first
+claim uses a deterministic organization ID. Repeated signed event IDs cannot
+create another claim. Stale or conflicting claims require refresh. Retain
+only the issuer and public key identifiers, decision metadata, entity version,
+timestamps and digest of the signed response.
+
+The existing supplier decision reports `issuer_version`, `issuer_reason`,
+`issuer_expires_at` and `issuer_jurisdiction`. Revocation, expiry, a changed
+entity, conflicting normalized identifiers and unavailable trust fail closed
+for identifier-based verification. An accepted independent issuer does not
+grant a bank mapping or authority to post. Scope remains the active Environment
+and company. A weak invoice name requires Directory review before supplier
+creation. Legacy observations and previous human decisions are preserved.
+Disable intake and revoke invalid validations before rolling back. Retain the
+existing Base 0006 journal.
+
+```mermaid
+flowchart TD
+    Buyer[Buyer evidence] --> Company[Active operating company]
+    Seller[Seller evidence] --> Authority{Independent authority or approved assignment?}
+    Authority -->|Current unique proof| Party[One canonical seller]
+    Authority -->|Missing or conflicting| Wait[Retain provisional observation]
+    Company --> Scope[Company and source decision]
+    Party --> Scope
+    Scope --> Check[Reconsider eligible open records]
+    style Wait stroke:#b42318,stroke-width:2px
+```
