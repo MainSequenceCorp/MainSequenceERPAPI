@@ -22,7 +22,8 @@ def test_shared_catalogue_uses_the_verified_person(signed_caller, monkeypatch): 
     capabilities_for_actor = {"base.read", "catalog.read", "catalog.write"}
     directory_calls = []
 
-    def profile(uid):
+    def profile(uid, *, as_caller):
+        assert as_caller is True
         directory_calls.append(uid)
         return SimpleNamespace(
             uid=uid, is_active=True, identity_type="workload" if uid == str(AGENT) else "human"

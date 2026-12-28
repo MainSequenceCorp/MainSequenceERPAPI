@@ -146,12 +146,16 @@ linkify-it-py==2.2.0
     # via markdown-it-py
 loguru==0.7.3
     # via fastembed
-mainsequence==9.0.44
+mainsequence==9.0.54
     # via
     #   mainsequence-metatable
     #   mainsequencecrmapi
 mainsequence-metatable==0.1.83
     # via mainsequencecrmapi
+mainsequence-runtime==0.1.0
+    # via
+    #   mainsequence
+    #   ms-tau-sdk
 mako==1.4.1
     # via alembic
 markdown-it-py==4.2.0
@@ -180,7 +184,7 @@ more-itertools==11.1.0
     # via
     #   jaraco-classes
     #   jaraco-functools
-ms-tau-sdk @ git+https://github.com/mainsequence-sdk/ms-tau-sdk.git@23adc797ef4b8a1f402189b4eeb8204d4bff1a40
+ms-tau-sdk @ git+https://github.com/mainsequence-sdk/ms-tau-sdk.git@d5b2bdbb3150e4c5d3330b73e88184c42ccb40a1
     # via mainsequencecrmapi
 numpy==2.5.3
     # via
@@ -360,12 +364,14 @@ sse-starlette==3.4.11
 starlette==1.6.0
     # via
     #   fastapi
+    #   mainsequence-runtime
     #   mcp
     #   sse-starlette
 structlog==26.1.0
     # via
     #   mainsequence
     #   mainsequence-metatable
+    #   mainsequence-runtime
     #   ms-tau-sdk
 tau-ai==0.4.2
     # via ms-tau-sdk

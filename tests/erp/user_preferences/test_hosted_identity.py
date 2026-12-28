@@ -53,13 +53,15 @@ def test_hosted_bootstrap_requires_exact_active_human_proof(
     actor = hosted_caller.user_uid
     calls = []
 
-    def profile(uid):
+    def profile(uid, *, as_caller):
+        assert as_caller is True
         assert uid == actor
         return SimpleNamespace(
             uid=uid, is_active=True, identity_type=profile_type, is_organization_admin=True
         )
 
-    def filtered(*, uid, identity_type):
+    def filtered(*, uid, identity_type, as_caller):
+        assert as_caller is True
         assert uid == actor and identity_type == "human"
         calls.append(uid)
         return [SimpleNamespace(
@@ -115,7 +117,7 @@ def test_hosted_connector_lookup_keeps_workload_and_role_checks(
         workflow=SimpleNamespace(module=module), admin_only=False,
     )
     monkeypatch.setenv(team_variable, team)
-    monkeypatch.setattr(User, "get_by_uid", lambda uid: person)
+    monkeypatch.setattr(User, "get_by_uid", lambda uid, *, as_caller: person)
     monkeypatch.setattr(User, "filter", lambda **query: [person])
     monkeypatch.setattr(
         OrganizationEnvironment,
@@ -162,7 +164,7 @@ def test_banking_admission_requires_exact_signed_person_and_finance_access(monke
         settings_api, "require_integration",
         lambda *_args, **_kwargs: {"version": 1, "connector_binding": registration},
     )
-    monkeypatch.setattr(User, "get_by_uid", lambda *_: pytest.fail("called the directory"))
+    monkeypatch.setattr(User, "get_by_uid", lambda *_, **__: pytest.fail("called the directory"))
     monkeypatch.setattr(RequestUserIdentity, "in_teams", lambda self, teams, **kwargs: {team} & set(teams))
     monkeypatch.setenv("FINANCE_READER_TEAM_UIDS", team)
     with TestClient(create_app(), headers=ASSERTION) as client:

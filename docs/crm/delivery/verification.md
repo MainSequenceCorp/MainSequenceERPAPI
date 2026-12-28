@@ -19,6 +19,26 @@ must accompany material changes. The running FastAPI OpenAPI document can be
 compared with the [mounted route index](../api/route-index.md);
 `tests/erp/crm/documentation/test_documentation.py` enforces method/path parity.
 
+### SDK 9.0.54 and Tau SDK 3.0.11 (2026-12-28)
+
+The platform is removing the launcher that wrapped the hosted API and the
+assistant from outside. From SDK 9.0.54 `install_request_identity(app)` installs
+the deployment health answer, the CORS headers, the WebSocket check and the request
+log itself, and from Tau SDK 3.0.11 `create_app()` answers the health path itself. A
+hosted revision deployed after the launcher is gone is not ready without them.
+
+The lock moves from SDK 9.0.44 to 9.0.54 and from Tau SDK 3.0.5 to 3.0.11. SDK 9.0.47
+replaced the `reads_as_caller()` block by a keyword on each read, so the four
+caller-scoped directory reads now pass `as_caller=True`: the direct caller's type in
+MCP admission, another owner's lookup, the hosted person of User Preferences and the
+connector's publishing workload. Their tests require the keyword on every stubbed
+read.
+
+Checked on the new lock: the pre-push test set and `mkdocs build --strict` pass. The
+whole `tests/erp` suite gives the same result as before the change (387 passed, 4
+failed, 151 errors that need the local MetaTables sources); the same tests fail and
+error in both. Not checked: a deployment.
+
 ### Assistant trace propagation (2026-11-27)
 
 The updated ERP assistant dependency selects Tau SDK `3.0.5`. The SDK links
