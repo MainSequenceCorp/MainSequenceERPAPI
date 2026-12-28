@@ -284,7 +284,7 @@ def test_requester_and_unbound_workload_have_no_identity_or_permission_cache(sig
     policy, store = PerPersonPolicy(), Store()
     monkeypatch.setattr(
         "api.erp.crm.mcp_server.User.get_by_uid",
-        lambda uid: SimpleNamespace(is_active=True, identity_type="workload"),
+        lambda uid, *, as_caller: SimpleNamespace(is_active=True, identity_type="workload"),
     )
     with TestClient(app_for(policy, store)) as client:
         args = {"payload": {"first_name": "Ada"}}

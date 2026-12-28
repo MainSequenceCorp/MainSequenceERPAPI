@@ -793,7 +793,7 @@ wheels = [
 
 [[package]]
 name = "mainsequence"
-version = "9.0.44"
+version = "9.0.54"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cachetools" },
@@ -801,6 +801,7 @@ dependencies = [
     { name = "click" },
     { name = "concurrent-log-handler" },
     { name = "keyring" },
+    { name = "mainsequence-runtime" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp" },
     { name = "opentelemetry-sdk" },
@@ -816,9 +817,9 @@ dependencies = [
     { name = "typer" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0d/0e/605ba2fb8cf37e04f73856ce32b5fee5aa367a9c74b709b7ad7f9009f6b6/mainsequence-9.0.44.tar.gz", hash = "sha256:6d550514073d7b0695c1d0d24eb6cadde124c38d4ad449b008cc75289760e798", size = 446317, upload-time = "2026-11-27T12:34:25.617Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/96/ef/7ed56992b02642f55c579e6967cbdbc1f095565f6b3ec51ebc6c124dd5cd/mainsequence-9.0.54.tar.gz", hash = "sha256:47d46dc835bcc8b35834d92e54a8bb71701582a559145e35cac03a7cb4877d49", size = 466283, upload-time = "2026-12-28T10:19:10.427Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/70/80/5db6a01f1fab98ee4ee98588ff840644f1958c53753738ba7efdf8ab7f65/mainsequence-9.0.44-py3-none-any.whl", hash = "sha256:c329487d76f473a8e09626d38269bbb2c26dbd6e6b76bda9c1f359ce4d142c3a", size = 347012, upload-time = "2026-11-27T12:34:24.111Z" },
+    { url = "https://files.pythonhosted.org/packages/45/05/a84d74c698f0e94dab306b0b0d313ed1a16a0f80fd4e420befe91d5459b5/mainsequence-9.0.54-py3-none-any.whl", hash = "sha256:f58817d3a43f6d2a85a1c06327f9b7f23238a853cade55ccbc7bb81488c78a83", size = 362255, upload-time = "2026-12-28T10:19:08.966Z" },
 ]
 
 [package.optional-dependencies]
@@ -867,6 +868,19 @@ wheels = [
 ]
 
 [[package]]
+name = "mainsequence-runtime"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "starlette" },
+    { name = "structlog" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/50/47/8c939cb39ebd2bbe30acef516b8802622d62c8136931a83f4679736f24c3/mainsequence_runtime-0.1.0.tar.gz", hash = "sha256:fcf3d33d2f01c8ded2795e15d08202e7ee7f386a026543a8c075852b487ce11e", size = 21866, upload-time = "2026-12-28T10:03:42.241Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9e/e8/adebf1aa0f288002522ed8a90910581fcb9e19f610872d5dedb1b1492f9d/mainsequence_runtime-0.1.0-py3-none-any.whl", hash = "sha256:079ce29d46ffee9846c9ec75ba4e2404fc196410e71da0ee6d56c42a07fae45e", size = 26509, upload-time = "2026-12-28T10:03:41.138Z" },
+]
+
+[[package]]
 name = "mainsequencecrmapi"
 version = "0.1.17"
 source = { editable = "." }
@@ -901,10 +915,10 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "httpx2", specifier = ">=2.13,<3" },
     { name = "jinja2", specifier = ">=3.1.6,<4" },
-    { name = "mainsequence", extras = ["mcp"], specifier = ">=9.0.44,<10" },
+    { name = "mainsequence", extras = ["mcp"], specifier = ">=9.0.54,<10" },
     { name = "mainsequence-metatable", specifier = ">=0.1.83,<0.2" },
     { name = "mcp", specifier = ">=2.3,<3" },
-    { name = "ms-tau-sdk", git = "https://github.com/mainsequence-sdk/ms-tau-sdk.git?rev=v3.0.5" },
+    { name = "ms-tau-sdk", git = "https://github.com/mainsequence-sdk/ms-tau-sdk.git?rev=v3.0.11" },
     { name = "pydantic", extras = ["email"], specifier = ">=2.13,<3" },
     { name = "pyjwt", specifier = ">=2.10,<3" },
     { name = "pyyaml", specifier = ">=6,<7" },
@@ -1239,8 +1253,8 @@ wheels = [
 
 [[package]]
 name = "ms-tau-sdk"
-version = "3.0.5"
-source = { git = "https://github.com/mainsequence-sdk/ms-tau-sdk.git?rev=v3.0.5#23adc797ef4b8a1f402189b4eeb8204d4bff1a40" }
+version = "3.0.11"
+source = { git = "https://github.com/mainsequence-sdk/ms-tau-sdk.git?rev=v3.0.11#d5b2bdbb3150e4c5d3330b73e88184c42ccb40a1" }
 dependencies = [
     { name = "anyio" },
     { name = "certifi" },
@@ -1249,6 +1263,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "jsonschema" },
+    { name = "mainsequence-runtime" },
     { name = "mcp" },
     { name = "opentelemetry-api" },
     { name = "pydantic" },

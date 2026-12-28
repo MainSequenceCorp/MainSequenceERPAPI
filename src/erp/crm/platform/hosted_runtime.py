@@ -7,7 +7,6 @@ import uuid
 from dataclasses import dataclass
 
 from mainsequence.client import User
-from mainsequence.server.fastapi import reads_as_caller
 
 from .runtime import CAPABILITIES
 
@@ -97,8 +96,7 @@ class PlatformDirectory:
             return identity
         if User.get_requester() is not None:
             raise PermissionError("Delegated owner lookup is unavailable")
-        with reads_as_caller():
-            user = User.get_by_uid(str(actor_uid))
+        user = User.get_by_uid(str(actor_uid), as_caller=True)
         if user.is_active is not True or user.identity_type != "human":
             raise PermissionError("Owner is not an active platform person")
         return user

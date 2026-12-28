@@ -37,8 +37,8 @@ Command Center ─────────────> REST ────┘
 REST and MCP resolve the effective actor through `authenticated_actor()`:
 the signed `User.get_requester()` when present, otherwise the verified
 `User.get_logged_user()`. Hosted MCP admits a delegated workload only through
-its signed requester. Without delegation, it uses `reads_as_caller()` to look
-up the verified caller and admits only an active human; an unbound workload
+its signed requester. Without delegation, it reads the verified caller with
+the SDK's caller-scoped read (`as_caller=True`) and admits only an active human; an unbound workload
 cannot perform these tools. The policy checks the effective person's CRM
 capability on every invocation. Missing, malformed, expired or denied
 delegation never falls back to workload permissions. No tool accepts an actor,
@@ -59,8 +59,8 @@ Team selections. There is no application membership database or permission
 fallback to the workload.
 
 The directory resolves self from the verified identity. Direct hosted requests
-look up other active human owners inside SDK `reads_as_caller()`, so visibility
-comes from the caller. Requester-bound calls can select only that signed person;
+look up other active human owners with the SDK's caller-scoped read
+(`as_caller=True`), so visibility comes from the caller. Requester-bound calls can select only that signed person;
 other owner selection fails closed until the platform supports a requester
 directory read. No workload-scoped directory query substitutes for it. The
 bootstrap adapter uses the existing governed settings store. These adapters
@@ -197,7 +197,7 @@ contract](../../api/mcp.md).
 represents delegation, not authentication. The prior hosted admission gate
 mistook every no-requester call for an unbound workload and denied it before
 the CRM policy could run. Hosted MCP now resolves a no-requester caller through
-SDK `reads_as_caller()` and permits only an active User with
+the SDK's caller-scoped read (`as_caller=True`) and permits only an active User with
 `identity_type == "human"`. The direct person's own Team/admin facts
 remain the policy input; an unbound workload, inactive identity, non-human
 identity, or failed caller-scoped lookup fails closed.
@@ -238,8 +238,8 @@ Deployment evidence is recorded in the delivery verification page.
 
 The platform may omit `identity_type` from a human directory response. An
 omitted value does not establish human identity. In that case MCP admission
-uses `User.filter(uid=caller.uid, identity_type="human")` within
-`reads_as_caller()` and requires exactly one matching UID with `is_active`
+uses `User.filter(uid=caller.uid, identity_type="human", as_caller=True)`
+and requires exactly one matching UID with `is_active`
 true. Empty, mismatched, duplicate or inactive results are denied; lookup
 errors fail closed. Explicit workload types still require delegation. The
 effective person's capability checks remain unchanged.

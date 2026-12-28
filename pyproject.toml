@@ -13,9 +13,9 @@ dependencies = [
   "httpx>=0.28,<1",
   "httpx2>=2.13,<3",
   "jinja2>=3.1.6,<4",
-  "mainsequence[mcp]>=9.0.44,<10",
+  "mainsequence[mcp]>=9.0.54,<10",
   "mainsequence-metatable>=0.1.83,<0.2",
-  "ms-tau-sdk==3.0.5",
+  "ms-tau-sdk==3.0.11",
   "mcp>=2.3,<3",
   "pydantic[email]>=2.13,<3",
   "PyYAML>=6,<7",
@@ -95,4 +95,4 @@ dev = [
 testpaths = ["tests/erp"]
 
 [tool.uv.sources]
-ms-tau-sdk = { git = "https://github.com/mainsequence-sdk/ms-tau-sdk.git", rev = "v3.0.5" }
+ms-tau-sdk = { git = "https://github.com/mainsequence-sdk/ms-tau-sdk.git", rev = "v3.0.11" }
