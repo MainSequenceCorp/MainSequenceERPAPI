@@ -64,7 +64,7 @@ def test_default_hosted_bootstrap_reads_signed_self_and_governed_settings(signed
     app, _ = hosted_app(monkeypatch)
     memberships.people[str(ACTOR)] = {WRITERS}
     monkeypatch.setattr("api.erp.crm.main.resolve_assistant", _no_assistant)
-    monkeypatch.setattr("src.erp.crm.platform.hosted_runtime.User.get_by_uid", lambda uid: pytest.fail("Self needs no workload directory lookup"))
+    monkeypatch.setattr("src.erp.crm.platform.hosted_runtime.User.get_by_uid", lambda uid, **_: pytest.fail("Self needs no workload directory lookup"))
     with TestClient(app) as client:
         response = client.get("/api/crm/v1/bootstrap/", headers=signed_caller(ACTOR))
     assert response.status_code == 200
@@ -102,12 +102,9 @@ def test_mcp_uses_requester_teams_and_never_workload_admin(signed_caller, monkey
 def test_mcp_accepts_direct_human_and_rechecks_capability(signed_caller, monkeypatch, memberships):
     app, store = hosted_app(monkeypatch)
 
-    def lookup(uid):
-        from mainsequence._request_identity import _caller_read_headers
-        from mainsequence.client import User
-
-        headers = _caller_read_headers(User.get_object_url(), User.get_object_url())
-        assert "X-MainSequence-Caller-Assertion" in headers
+    def lookup(uid, *, as_caller):
+        # The SDK presents the caller's assertion on a read made with as_caller=True.
+        assert as_caller is True
         assert uid == str(ACTOR)
         return SimpleNamespace(is_active=True, identity_type="human")
 
@@ -137,7 +134,7 @@ def test_mcp_rejects_unbound_workload_and_logs_reason(signed_caller, monkeypatch
     memberships.people[str(AGENT)] = {WRITERS}
     monkeypatch.setattr(
         "api.erp.crm.mcp_server.User.get_by_uid",
-        lambda uid: SimpleNamespace(is_active=True, identity_type="workload"),
+        lambda uid, *, as_caller: SimpleNamespace(is_active=True, identity_type="workload"),
     )
     with TestClient(app) as client:
         denied = call(
@@ -161,7 +158,7 @@ def test_mcp_rejects_unbound_workload_and_logs_reason(signed_caller, monkeypatch
 def test_delegated_owner_lookup_does_not_use_workload_directory(signed_caller, monkeypatch, memberships):
     app, store = hosted_app(monkeypatch)
     memberships.people[str(ACTOR)] = {WRITERS}
-    monkeypatch.setattr("src.erp.crm.platform.hosted_runtime.User.get_by_uid", lambda uid: pytest.fail("Must not borrow workload visibility"))
+    monkeypatch.setattr("src.erp.crm.platform.hosted_runtime.User.get_by_uid", lambda uid, **_: pytest.fail("Must not borrow workload visibility"))
     headers = signed_caller(AGENT, requester={"sub": str(ACTOR), "is_organization_admin": False})
     with TestClient(app, headers=headers) as client:
         result = call(client, "crm_contacts_create", {"payload": {"first_name": "Ada", "owner_uid": str(OTHER)}})
@@ -215,11 +212,9 @@ def test_membership_failure_cannot_use_workload_permissions(signed_caller, monke
 def test_other_owner_is_read_through_caller_scoped_sdk_directory(signed_caller, monkeypatch, memberships):
     app, store = hosted_app(monkeypatch)
     memberships.people[str(ACTOR)] = {WRITERS}
-    def lookup(uid):
-        from mainsequence._request_identity import _caller_read_headers
-        from mainsequence.client import User
-        headers = _caller_read_headers(User.get_object_url(), User.get_object_url())
-        assert "X-MainSequence-Caller-Assertion" in headers
+    def lookup(uid, *, as_caller):
+        # The SDK presents the caller's assertion on a read made with as_caller=True.
+        assert as_caller is True
         assert uid == str(OTHER)
         return SimpleNamespace(is_active=True, identity_type="human")
 
@@ -250,15 +245,10 @@ def test_mcp_human_directory_projection_requires_exact_type_proof(
     memberships.people[str(ACTOR)] = {READERS}
     monkeypatch.setattr(
         "api.erp.crm.mcp_server.User.get_by_uid",
-        lambda uid: SimpleNamespace(uid=uid, is_active=True, identity_type=None),
+        lambda uid, *, as_caller: SimpleNamespace(uid=uid, is_active=True, identity_type=None),
     )
     def human_filter(**filters):
-        from mainsequence._request_identity import _caller_read_headers
-        from mainsequence.client import User
-        assert "X-MainSequence-Caller-Assertion" in _caller_read_headers(
-            User.get_object_url(), User.get_object_url(),
-        )
-        assert filters == {"uid": str(ACTOR), "identity_type": "human"}
+        assert filters == {"uid": str(ACTOR), "identity_type": "human", "as_caller": True}
         return [SimpleNamespace(uid=uid, is_active=active) for uid, active in matches]
     monkeypatch.setattr("api.erp.crm.mcp_server.User.filter", human_filter)
     with TestClient(app) as client:

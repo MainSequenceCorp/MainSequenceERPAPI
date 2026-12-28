@@ -1,7 +1,6 @@
 """Resolve the verified person used for ERP settings and connector admission."""
 
 from mainsequence.client import OrganizationEnvironment, User
-from mainsequence.server.fastapi import reads_as_caller
 
 from .errors import UserPreferencesError
 
@@ -17,17 +16,16 @@ def is_local_person(profile):
 
 def active_hosted_person(uid):
     uid = str(uid)
-    with reads_as_caller():
-        profile = User.get_by_uid(uid)
-        if str(profile.uid) != uid or profile.is_active is not True:
-            return None
-        if profile.identity_type == "human":
-            return profile
-        if profile.identity_type is not None:
-            return None
-        # Some human directory projections omit the type. Require an exact
-        # human-filtered match instead of treating the missing field as human.
-        matches = User.filter(uid=uid, identity_type="human")
+    profile = User.get_by_uid(uid, as_caller=True)
+    if str(profile.uid) != uid or profile.is_active is not True:
+        return None
+    if profile.identity_type == "human":
+        return profile
+    if profile.identity_type is not None:
+        return None
+    # Some human directory projections omit the type. Require an exact
+    # human-filtered match instead of treating the missing field as human.
+    matches = User.filter(uid=uid, identity_type="human", as_caller=True)
     if len(matches) != 1:
         return None
     person = matches[0]

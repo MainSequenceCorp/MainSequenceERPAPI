@@ -3,7 +3,6 @@
 import json
 import os
 from datetime import UTC, datetime, timedelta
-from contextlib import nullcontext
 from secrets import token_urlsafe
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -383,8 +382,7 @@ def test_self_registration_adopts_installation_and_survives_job_recreation(
             release_kind="static_site", public_url="https://banking.example.com",
         )
 
-    monkeypatch.setattr(connector_publisher, "reads_as_caller", nullcontext)
-    monkeypatch.setattr(connector_publisher._DirectoryUser, "get_by_uid", lambda uid: SimpleNamespace(
+    monkeypatch.setattr(connector_publisher._DirectoryUser, "get_by_uid", lambda uid, *, as_caller: SimpleNamespace(
         uid=current.actor, is_active=True, identity_type="workload", job_uid=current.job_uid,
         code_repository_branch_uid=current.branch_uid,
     ))

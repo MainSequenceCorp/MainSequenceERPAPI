@@ -11,7 +11,7 @@ from mcp.types import CallToolResult, Tool
 from api.erp.crm.mcp_tools import CRMToolRuntime, build_crm_tools, tool_result
 from api.erp.crm.service_adapter import context_for
 from mainsequence.client import User
-from mainsequence.server.fastapi import install_mcp, reads_as_caller
+from mainsequence.server.fastapi import install_mcp
 from mainsequence.server.mcp_skills import skills_extension
 from src.erp.crm.platform.diagnostics import observe_stage, request_diagnostics
 from src.erp.crm.platform.runtime import CAPABILITIES, request_port
@@ -64,20 +64,19 @@ def _require_hosted_person(request) -> str:
         return "delegated_requester"
     caller = User.get_logged_user()
     try:
-        with reads_as_caller():
-            caller_record = User.get_by_uid(caller.uid)
-            # Human directory projections omit identity_type. Prove the type
-            # with the platform's exact filter instead of treating None as human.
-            if caller_record.identity_type is None:
-                humans = User.filter(uid=caller.uid, identity_type="human")
-                if len(humans) != 1 or humans[0].uid != caller.uid:
-                    _log_denial(request, identity_mode="direct_caller", reason="human_not_verified")
-                    raise AccessDenied("Direct caller is not a verified person")
-                caller_record = humans[0]
-                if caller_record.is_active is not True:
-                    _log_denial(request, identity_mode="direct_caller", reason="inactive_direct_caller")
-                    raise AccessDenied("Direct caller is not an active person")
-                return "direct_human"
+        caller_record = User.get_by_uid(caller.uid, as_caller=True)
+        # Human directory projections omit identity_type. Prove the type
+        # with the platform's exact filter instead of treating None as human.
+        if caller_record.identity_type is None:
+            humans = User.filter(uid=caller.uid, identity_type="human", as_caller=True)
+            if len(humans) != 1 or humans[0].uid != caller.uid:
+                _log_denial(request, identity_mode="direct_caller", reason="human_not_verified")
+                raise AccessDenied("Direct caller is not a verified person")
+            caller_record = humans[0]
+            if caller_record.is_active is not True:
+                _log_denial(request, identity_mode="direct_caller", reason="inactive_direct_caller")
+                raise AccessDenied("Direct caller is not an active person")
+            return "direct_human"
     except AccessDenied:
         raise
     except Exception as exc:

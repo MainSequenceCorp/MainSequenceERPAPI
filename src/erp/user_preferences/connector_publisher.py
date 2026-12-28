@@ -4,7 +4,6 @@ from uuid import UUID
 
 from mainsequence.client import User
 from mainsequence.client.exceptions import ApiError, NotFoundError, PermissionDeniedError
-from mainsequence.server.fastapi import reads_as_caller
 
 from .errors import UserPreferencesError
 
@@ -21,8 +20,7 @@ def publisher_required():
 
 def directory_workload(uid):
     try:
-        with reads_as_caller():
-            workload = _DirectoryUser.get_by_uid(str(uid))
+        workload = _DirectoryUser.get_by_uid(str(uid), as_caller=True)
     except (NotFoundError, PermissionDeniedError) as exc:
         raise publisher_required() from exc
     except ApiError as exc:
