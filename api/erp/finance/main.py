@@ -302,14 +302,19 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         return {"status": "running", "module": "finance", "enabled": enabled}
 
     if enabled:
-        from .accounting_routes import mount as mount_accounting
         from src.erp.finance.accounting_contracts import CONTRACT as accounting_contract
+        from src.erp.finance.document_contracts import CONTRACT as document_v2
+
+        from .accounting_routes import mount as mount_accounting
         from .approval_routes import mount as mount_approvals
         from .delivery_routes import mount as mount_deliveries
+        from .delivery_routes import mount_v2
 
         mount_approvals(app, PREFIX, service, local)
         mount_accounting(app, PREFIX, service, local)
         mount_deliveries(app, PREFIX, service, local)
+        if local:
+            mount_v2(app, service, document_download, local=local)
 
         @app.get(PREFIX + "/ready/")
         def ready():
@@ -325,6 +330,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 "contracts": [
                     accounting_contract,
                     "finance.document-admission@v1",
+                    *([document_v2] if local else []),
                     "finance.statement-intake@v1",
                     "finance.export-intake@v1",
                     "finance.card-repayment@v1",

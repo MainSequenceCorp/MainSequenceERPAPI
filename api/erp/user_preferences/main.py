@@ -4,6 +4,7 @@ import asyncio
 import logging
 from hmac import compare_digest
 from importlib import import_module
+from typing import Annotated
 from uuid import UUID
 
 from erp_mail_contracts import FINANCE_MAIL, ImportCommand, ImportResult
@@ -12,11 +13,11 @@ from erp_mail_contracts.commands import (
     FinanceMailboxCompanies,
     FinanceMailboxCompanyQuery,
 )
-from fastapi import FastAPI, Header, Request
+from fastapi import Body, FastAPI, Header, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import TypeAdapter
+from pydantic import Field, TypeAdapter
 from starlette.concurrency import run_in_threadpool
 
 from api.erp.base.identity import capabilities_for_person as base_capabilities
@@ -44,6 +45,12 @@ from src.erp.finance.banking_contracts import (
     BankingConnectorAccountOptions,
 )
 from src.erp.finance.delivery_contracts import DeliveryReceipt, DocumentAdmission, ReceiptQuery
+from src.erp.finance.document_contracts import CONTRACT as DOCUMENT_V2
+from src.erp.finance.document_contracts import (
+    ConnectorReceiptV2,
+    DocumentAdmissionV2,
+    ReceiptQueryV2,
+)
 from src.erp.finance.errors import FinanceError
 from src.erp.finance.source_evidence import InvoiceObservation, InvoiceReceipt
 from src.erp.modules import REQUIRED_MODULES, module_closure
@@ -74,6 +81,7 @@ from src.erp.user_preferences.integrations import (
     LOCAL_TOKEN_HEADER,
     WORKSPACE_USERS_BINDING,
     WORKSPACE_USERS_WORKFLOW,
+    document_workflow,
     integration_overview,
 )
 from src.erp.user_preferences.schemas import (
@@ -95,6 +103,7 @@ from src.erp.user_preferences.scope import (
 from src.erp.user_preferences.service import Service
 from src.erp.user_preferences.store import configured_store
 
+DocumentResponse = Annotated[DeliveryReceipt | ConnectorReceiptV2, Field(discriminator="contract")]
 PREFIX = "/api/erp/v1"
 logger = logging.getLogger(__name__)
 assistant_metadata = TypeAdapter(AssistantMetadata)
@@ -324,9 +333,9 @@ def create_app(*, local=False, install_identity=True):
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, error):
-        if request.url.path.endswith("/recurring-evidence/"):
+        if request.url.path.endswith(("/recurring-evidence/", "/document-admission/", "/document-receipts/")):
             return JSONResponse({"error":{"code":"invalid_evidence","message":"Verify evidence fields and versions"}},status_code=422)
-        if request.url.path.endswith(("/mail-import/", "/document-admission/", "/document-receipts/", "/workspace-directory-users/","/recurring-evidence/")):
+        if request.url.path.endswith(("/mail-import/", "/workspace-directory-users/")):
             # A model-level error can embed the entire submitted source in its input.
             details = [
                 {key: item[key] for key in ("type", "loc", "msg")}
@@ -509,14 +518,30 @@ def create_app(*, local=False, install_identity=True):
         return overview(current, *runtime_integrations(current.store, current.scope, policy))
 
     @app.post(PREFIX + "/integrations/{key}/admission/")
-    def connector_admission(request: Request, key: str, payload: IntegrationAdmissionInput):
+    def connector_admission(
+        request: Request, key: str, payload: IntegrationAdmissionInput,
+        x_erp_document_contracts: str | None = Header(default=None),
+    ):
         if request.query_params:
             raise UserPreferencesError(422, "invalid_query", "Admission accepts no query fields")
         scope = scope_for_request(request, local=local)
         policy = require_integration(scope, key, local=local)
         binding = policy["connector_binding"]
         _connector_actor(request, payload.actor_uid, scope, binding, local=local, operation=payload.operation)
+        extra = {}
+        if x_erp_document_contracts == "1" and payload.operation == "read":
+            from src.erp.finance.delivery_contracts import CONTRACT as V1
+            from src.erp.finance.document_media import MEDIA
+            from src.erp.user_preferences.integrations import DOCUMENT_WORKFLOWS
+
+            if binding.workflow_key in DOCUMENT_WORKFLOWS:
+                workflow = document_workflow(binding)
+                extra["document_contracts"] = [V1]
+                if local and workflow.v2:
+                    extra["document_contracts"].append(DOCUMENT_V2)
+                    extra["document_media_types"] = list(MEDIA)
         return {
+            **extra,
             "policy_version": policy["version"],
             "binding": key,
             "binding_generation": binding.generation,
@@ -629,34 +654,38 @@ def create_app(*, local=False, install_identity=True):
     def document_person(request, key, payload):
         if request.query_params:
             raise UserPreferencesError(422, "invalid_query", "Document intake accepts no query fields")
-        sources = {FINANCE_MAIL: "inbox", FINANCE_DRIVE: "drive"}
-        if key not in sources or getattr(payload, "source", sources[key]) != sources[key]:
-            raise UserPreferencesError(404, "integration_not_found", "Unknown document source")
         scope = scope_for_request(request, local=local)
         policy = require_integration(scope, key, local=local)
         binding = policy["connector_binding"]
+        workflow = document_workflow(binding)
         _connector_actor(request, payload.actor_uid, scope, binding, local=local, operation="read")
-        if (binding.workflow_key, binding.installation_uid, binding.generation) != (
-            key.removeprefix("google-workspace."), payload.installation_uid, payload.binding_generation
+        if isinstance(payload, ReceiptQueryV2):
+            # Hosted delegation and production legacy indexing are separate rollout gates.
+            if not local or not workflow.v2 or getattr(payload, "source_channel", workflow.channel) != workflow.channel:
+                raise UserPreferencesError(403, "document_denied", "This document workflow is unavailable")
+        elif getattr(payload, "source", workflow.legacy_source) != workflow.legacy_source:
+            raise UserPreferencesError(404, "integration_not_found", "Unknown document source")
+        if (binding.key, binding.installation_uid, binding.generation) != (
+            key, payload.installation_uid, payload.binding_generation
         ):
             raise UserPreferencesError(409, "stale_binding", "The document source changed")
         person = _person(local=True) if local else active_hosted_person(payload.actor_uid)
         if not person or str(person.uid) != str(payload.actor_uid):
             raise UserPreferencesError(403, "forbidden", "Document intake requires an enrolled person")
-        return person, scope, policy["version"]
+        return person, scope, policy["version"], binding
 
     def document_command(request, key, payload):
         from api.erp.user_preferences.mail_import import dispatch
 
-        person, scope, version = document_person(request, key, payload)
-        return dispatch(key, payload, person, scope, version, local=local)
+        person, scope, version, binding = document_person(request, key, payload)
+        return dispatch(key, payload, person, scope, version, local=local, document_binding=binding)
 
-    @app.post(PREFIX + "/integrations/{key}/document-admission/", response_model=DeliveryReceipt)
-    def document_admission(request: Request, key: str, payload: DocumentAdmission):
+    @app.post(PREFIX + "/integrations/{key}/document-admission/", response_model=DocumentResponse)
+    def document_admission(request: Request, key: str, payload: DocumentAdmission | DocumentAdmissionV2 = Body(discriminator="contract")):
         return document_command(request, key, payload)
 
-    @app.post(PREFIX + "/integrations/{key}/document-receipts/", response_model=DeliveryReceipt)
-    def document_receipt(request: Request, key: str, payload: ReceiptQuery):
+    @app.post(PREFIX + "/integrations/{key}/document-receipts/", response_model=DocumentResponse)
+    def document_receipt(request: Request, key: str, payload: ReceiptQuery | ReceiptQueryV2 = Body(discriminator="contract")):
         return document_command(request, key, payload)
 
     @app.post(PREFIX + "/integrations/{key}/mail-import/", response_model=ImportResult, response_model_exclude_none=True)
@@ -705,7 +734,7 @@ def create_app(*, local=False, install_identity=True):
     def document_companies(request, key, payload):
         from api.erp.user_preferences.mail_import import companies
 
-        person, scope, version = document_person(request, key, payload)
+        person, scope, version, _ = document_person(request, key, payload)
         return companies(payload.actor_uid, person, scope, version, local=local)
 
     @app.post(PREFIX + "/integrations/{key}/operating-companies/")

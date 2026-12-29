@@ -450,7 +450,10 @@ class BillImport:
             )
         if original is not None:
             descriptor = files.stage(invoice_uid, original)
-            new_bill = {"uid": str(invoice_uid), "version": 1, "state": "draft"}
+            new_bill = {
+                "uid": str(invoice_uid), "version": 1, "state": "draft",
+                "operating_company_uid": company["uid"],
+            }
             invoice_steps.extend(files.link_steps(new_bill, descriptor))
             if not order:
                 from src.erp.finance.import_posting import plan_import

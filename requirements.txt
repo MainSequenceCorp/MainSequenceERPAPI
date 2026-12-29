@@ -219,7 +219,9 @@ packaging==26.3
 pandas==3.0.6
     # via mainsequence-metatable
 pillow==12.3.0
-    # via tau-ai
+    # via
+    #   mainsequencecrmapi
+    #   tau-ai
 platformdirs==4.11.12
     # via
     #   mainsequence-metatable
@@ -272,6 +274,8 @@ pyjwt==2.15.0
     #   ms-tau-sdk
 pyodbc==5.3.0
     # via mainsequence-metatable
+pypdf==7.4.2
+    # via mainsequencecrmapi
 python-dateutil==2.9.0.post0
     # via pandas
 python-dotenv==1.2.3

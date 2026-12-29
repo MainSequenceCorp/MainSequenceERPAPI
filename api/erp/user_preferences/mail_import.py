@@ -51,7 +51,7 @@ def companies(actor, person, scope, policy_version, *, local):
         raise UserPreferencesError(error.status, error.code, error.message) from error
 
 
-def dispatch(key, command, person, scope, policy_version, *, local, review_origin=None):
+def dispatch(key, command, person, scope, policy_version, *, local, review_origin=None, document_binding=None):
     actor = command.actor_uid
     base = Directory(
         DirectoryStore(local_only=local), actor, directory_permissions(person, local=local)
@@ -120,7 +120,23 @@ def dispatch(key, command, person, scope, policy_version, *, local, review_origi
 
         from src.erp.finance.deliveries import Deliveries
         from src.erp.finance.delivery_contracts import DocumentAdmission, ReceiptQuery
+        from src.erp.finance.document_contracts import DocumentAdmissionV2, ReceiptQueryV2
         from src.erp.user_preferences.integrations import FINANCE_DRIVE
+
+        if isinstance(command, ReceiptQueryV2):
+            from src.erp.finance.document_admission import Documents
+            from src.erp.user_preferences.integrations import document_label, document_workflow
+
+            guards("base", "finance")
+            owner = Documents(finance, scope, lambda: guards("base", "finance"))
+            if isinstance(command, DocumentAdmissionV2):
+                return owner.admit(
+                    command, binding=key, label=document_label(document_binding),
+                    legacy_source=document_workflow(document_binding).legacy_source,
+                )
+            return owner.operation(
+                command.request_uid, binding=key, installation=command.installation_uid,
+            )
 
         if isinstance(command, ReceiptQuery):
             owner = Deliveries(finance, scope, lambda: guards("base", "finance"), people_service)

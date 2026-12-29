@@ -11,7 +11,7 @@ def latest(store, scope, kind, *filters, page_index=0):
         select(Event.__table__)
         .where(
             Event.environment_uid == scope,
-            Event.kind == kind,
+            Event.kind.in_(kind) if isinstance(kind, tuple) else Event.kind == kind,
             *filters,
             ~select(newer.c.uid)
             .where(

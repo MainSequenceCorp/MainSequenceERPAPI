@@ -1137,3 +1137,86 @@ return HTTP 409 `transfer_excluded`. Consult status again after recovery
 of an earlier registration. Never advance an old review version silently.
 The existing bound operation recovery endpoint requires a signed-in
 requester. A scheduled worker cannot use it to inspect a lost response.
+
+## Drive document admission v2
+
+The local Finance API advertises `finance.document-admission@v2` in the
+`contracts` array of `GET /api/finance/v1/ready/`. Hosted negotiation stays off.
+The existing v1 contract remains available. These are ERP application routes.
+DocumentIntelligence never receives an ERP accounting command. GoogleConnector
+checks the selected source version, user access and extraction result before
+submitting evidence. Finance receives no account token, raw result, path or URL.
+
+### Connector submission
+
+Use the registered `google-workspace.finance.drive-import` binding under
+`/api/erp/v1/integrations/{key}/`. Require the verified installation, release,
+workflow, actor, current generation, active Base and Finance, `base.read`,
+`finance.read`, `finance.write` and an active company.
+
+1. POST `admission/` with `actor_uid`, `operation=read` and
+   `X-ERP-Document-Contracts: 1`. Require v2 in `document_contracts` and check
+   `document_media_types`. Without the header the legacy response is unchanged.
+   Use `operating-companies/` to select an eligible company.
+2. POST `document-admission/` with `contract`, `actor_uid`, `installation_uid`,
+   `binding_generation`, `request_uid`, `event_uid`, `default_operating_company_uid`,
+   `source_channel=cloud_storage`, `segment=1`, `original_sha256`, `evidence` and
+   `original`. Use the OpenAPI `DocumentAdmissionV2` schema. The original contains
+   `media_type` and strict `content_base64`. Submit the complete unmodified file.
+   The limit is 2,000,000 decoded bytes. PDF permits 1–100 pages up to 14,400
+   points per side. JPEG and PNG permit one image up to 25,000,000 pixels.
+   No encrypted PDF, animation, staged upload or split file is accepted.
+3. Include a classification of `supplier_invoice` or `purchase_receipt`, page
+   count, ordered one-based pages, citations, nullable confidence, header
+   fields and up to 100 line items. The segment ID is the lowercase SHA-256
+   digest of ASCII `segment-v1/{original_sha256}/1/{page_count}`. Each observed
+   value requires a citation within the segment using paired text offsets
+   or normalized left, top, right, bottom coordinates. Omit unobserved values.
+4. Preflight with `execute=false` validates without storing a file or reserving a
+   target. For a new file expect `ready`, version 0 and `original_confirmed=false`.
+   Execute explicitly with the identical evidence and `execute=true`.
+   A verified delivery becomes `created`, `existing` or `review`. Omitting the
+   original results in `pending_original`. Complete it with the same event,
+   facts and digest, a fresh request UUID and the original.
+5. On an uncertain reply POST `document-receipts/` with only the contract,
+   actor, installation, current binding generation and request UUID. The
+   response returns the current receipt after validating access and integrity.
+   An unavailable receipt does not prove a failed write. Reauthorize and replay
+   the same request before starting another operation. Changed content needs
+   a different event. Never silently retry a v2 failure as v1.
+
+### Direct Finance review
+
+An authenticated person with `base.read` and `finance.read` may read the
+queue and history. Only direct Finance writers may download an original or
+decide. Check current `actions`, `candidates` and `can_download_original`.
+All paths below are under `/api/finance/v2/document-deliveries/`.
+
+| Operation | Purpose |
+| --- | --- |
+| GET `?review=true` | Open or deferred items. Optional company filter `operating_company_uid`. |
+| GET `?target_kind=invoice&target_uid={uuid}` | Current delivery history for an invoice or, with `target_kind=expense`, an expense. Both lists use zero-based `page_index` and 25 entries per page. |
+| GET `{receipt_uid}/` | Authorized receipt and current review options. |
+| GET `{receipt_uid}/original/?expected_version=N` | Verified private attachment with a neutral filename. |
+| POST `{receipt_uid}/decision/` | Submit a UUID `request_uid`, positive `expected_version`, an available `action` and a private reason of 1–500 trimmed characters. |
+| GET `operations/{request_uid}/` | Recover the submitting reviewer's committed decision. Reload the current receipt separately. |
+
+Use `link` with `target_kind`, `target_uid` and `expected_target_version` from a
+permitted candidate. An eligible draft missing an original gains one file
+and one version. A separate scan stays with its delivery without replacing
+an earlier file. `defer` leaves the receipt open. `separate` requires fully
+reconciled, unclaimed supplier invoice terms and takes no replacement
+reference. New v2 links target vendor invoices. A legacy v1 review can
+preserve an existing authorized invoice or expense candidate.
+
+Numberless receipts stay in review with a null reference. Neither a receipt
+nor a personal buyer name creates an employee debt. Finance v2 cannot post,
+pay, allocate, reconcile or change a connector account. Unaccepted facts,
+citations and private reasons live in private files. Journal entries hold
+coordination metadata and opaque references. A validated vendor draft
+contains accepted business fields.
+
+A 403 denies authority, 404 hides unavailable records, 409 signals conflicting
+reuse or stale state, 413 rejects excess bytes, 422 rejects invalid evidence
+and 503 indicates unavailable storage. On conflict reload the receipt and
+candidate versions. Retain the user’s request UUID during recovery.

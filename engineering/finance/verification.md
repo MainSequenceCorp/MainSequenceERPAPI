@@ -1,5 +1,79 @@
 # Finance local verification
 
+## Drive admission v2 pilot
+
+29 December 2026 · [MainSequenceERPAPI#31](https://github.com/MainSequenceCorp/MainSequenceERPAPI/issues/31),
+local `main` based on `0999a924c35e9530e08bbb645bd489c7a32039f5`.
+See [ADR 0015](adr/0015-document-admission-v2.md) and
+[the API contract](../../docs/finance/api.md#drive-document-admission-v2).
+
+### Verified scope
+
+The shared database required system migrations and was left untouched.
+The API checkout used its own ignored `.local/di-finance` configuration, storage
+directory and local server. Runtime status showed local mode, active, ready SQLite
+with DataSource `b07cb47e-24a5-5568-87b9-7fb461af6e05`. The installed SDK
+verified the local identity. Existing Base, Settings, Finance and People migration
+providers ran only on this disposable database.
+
+- The six-file selection passed uninterrupted, **32 passed in 181.32 seconds**.
+  An additional focused test passed in 4.85 seconds. All 33 cases have passing
+  results. Both runs emitted one Starlette warning about AnyIO's deprecated
+  BlockingPortal import.
+- The eleven v2 cases exercised signed-in loopback admission and recovery,
+  reader and connector denial, conflicting requests, stale candidate versions,
+  a v1/v2 mixed-actor race, manual and expense collisions, scan linking,
+  separate and deferred decisions, a migrated event, PDF and image integrity,
+  a tampered private payload, lost-response recovery and journal inspection.
+  Three concurrent deliveries produced one draft and three receipts without
+  another payment, posting, allocation or expense. The additional test
+  confirmed a different operating company could not use the invoice as a link
+  target and a stale candidate could not advance the receipt.
+- The synthetic numberless PDF in `tests/erp/finance/contracts/drive-admission-v2.json`
+  is a static wire sample from the untracked GoogleConnector fixture over
+  `4b9accc4f2274fe9e39417421c406b735d2a7b79`. The Finance parser verified its
+  digest and page count. The local test substitutes the fixture actor and company
+  before admission. This exercises no provider or cross-checkout code.
+- Combined application OpenAPI includes five review paths and both v1 and v2
+  `contract` discriminator mappings for requests and receipts. Ruff checks
+  on the new modules and test, whitespace checks and strict MkDocs builds
+  for the root and Finance docs passed.
+- A separate local fixture captured authenticated Finance responses for a
+  synthetic Drive receipt without a number and a single vendor draft with
+  two Gmail deliveries and one Drive delivery. A temporary GET-only loopback
+  server exposed just those snapshots and safe readiness fields. The
+  [frontend owner](https://github.com/MainSequenceCorp/Main-Sequence-ERP/issues/17)
+  reported that desktop and phone browser read-back, original download
+  and three-entry history after reload passed. The snapshot exposed no
+  credentials, identity headers or mutation routes.
+- Hosted negotiation remains disabled. No hosted artifact, hosted authorization,
+  live Drive or extraction service verification is claimed.
+
+### Reproduction
+
+Use a verified local DataSource, matching `FINANCE_LOCAL_SOURCE_UID` and
+`ERP_USER_PREFERENCES_TEST_SOURCE_UID`, the four providers above and Base seed
+data. Fixture executions used `METATABLES_LOCAL_STORAGE_DIR` under the temporary
+API checkout directory and the real signed-in SDK session.
+
+```bash
+.venv/bin/python -m pytest -q tests/erp/finance/test_document_admission.py \
+  tests/erp/finance/test_deliveries.py tests/erp/finance/test_invoice_files.py \
+  tests/erp/finance/test_employee_expenses.py tests/erp/finance/test_employee_expense_import.py \
+  tests/erp/finance/test_mail_import.py --tb=short -o faulthandler_timeout=90
+.venv/bin/python -m pytest -q \
+  tests/erp/finance/test_document_admission.py::test_company_isolation_and_stale_candidate --tb=short
+```
+
+The first command now includes the supplemental test, which was added after
+the 32-case selection was collected. The second runs that check on its own.
+
+An earlier attempt lacked the People provider. A later combined run stalled
+after 22 cases, and a fresh SDK import independently reproduced a desktop
+keyring wait. The successful combined rerun used a freshly initialized
+isolated SQLite file and a responsive developer session. No credential or
+authentication changes were needed.
+
 ## General accounting 0013
 
 26 December 2026 · MainSequenceERPAPI `922f588` and Main-Sequence-ERP

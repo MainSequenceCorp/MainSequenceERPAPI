@@ -1,5 +1,6 @@
 """An admitted file is a delivery. A Finance target can have many deliveries."""
 
+import json
 from decimal import Decimal
 from uuid import uuid5
 
@@ -48,8 +49,25 @@ class Deliveries:
         self.files = InvoiceFiles(finance, scope=scope)
         self.bills = BillImport(finance, self.base, scope, guards)
 
+    def private_legacy_data(self, data, key):
+        from .document_media import store_private
+
+        metadata = data.copy()
+        private = {
+            field: metadata.pop(field)
+            for field in ("reference", "draft", "candidates", "reason", "distinct_reference")
+            if field in metadata
+        }
+        metadata["legacy_private_ref"] = store_private(self.files, key, json.dumps(private).encode())
+        return metadata
+
+    def legacy_data(self, data):
+        if ref := data.get("legacy_private_ref"):
+            return {**data, **json.loads(self.files.read_bytes(ref)[1])}
+        return data
+
     def project(self, row, *, connector=False):
-        data = row["decision"]
+        data = self.legacy_data(row["decision"])
         visible = {k: v for k, v in data.items() if k in DeliveryReceipt.model_fields}
         if not connector:
             visible.pop("original_sha256", None)
@@ -254,14 +272,21 @@ class Deliveries:
         ]
         if supplier:
             guards.append(active_reference(Party, supplier, "document_supplier"))
+        if original and command.execute and self.store.local_only:
+            from .document_matching import serialize_company
+
+            guards.extend(serialize_company(self, company_uid, command.request_uid, digest))
 
         def save(steps=()):
+            metadata = data
+            if self.store.local_only and data["status"] in (*OPEN, "pending_original"):
+                metadata = self.private_legacy_data(data, command.request_uid)
             return [
                 *self.guards(),
                 *guards,
                 stream.guard(),
                 *steps,
-                stream.append(command.request_uid, digest, data),
+                stream.append(command.request_uid, digest, metadata),
             ]
 
         def confirm(steps=()):
@@ -307,6 +332,16 @@ class Deliveries:
 
         inputs = record.model_dump(mode="json", exclude_none=True, exclude={"collection_method"})
         targets = self.targets(company_uid, supplier_uid, reference)
+        if not targets and self.store.local_only:
+            doc = FinanceDecision.decision
+            if self.store.read(select(FinanceDecision.uid).where(
+                FinanceDecision.environment_uid == self.scope,
+                FinanceDecision.kind == "document_delivery_v2",
+                doc["operating_company_uid"].as_string() == str(company_uid),
+                doc["original_sha256"].as_string() == original.digest,
+                doc["original_confirmed"].as_boolean().is_(True),
+            ).limit(1)):
+                differences.append("original")
         if kind == "expense":
             # The expense record itself does not contain line tax or segment metadata.
             data["terms_digest"] = fingerprint(inputs)
@@ -507,7 +542,10 @@ class Deliveries:
         values["snapshot"]["document_source"] = data["source"]
         steps.extend(
             self.files.link_steps(
-                {"uid": str(key), "version": 1, "state": "draft"}, data["descriptor"]
+                {
+                    "uid": str(key), "version": 1, "state": "draft",
+                    "operating_company_uid": data["operating_company_uid"],
+                }, data["descriptor"]
             )
         )
         if command and data["source"] == "inbox":
@@ -544,14 +582,15 @@ class Deliveries:
         )
         return steps
 
-    def decide(self, receipt, command):
+    def decide(self, receipt, command, *, via_v2=False):
         self.finance.require("finance.read")
         self.finance.require("finance.write")
         stream = Journal(self.finance, self.scope, KIND, receipt)
-        digest = fingerprint(command.model_dump(mode="json"))
+        values = command.model_dump(mode="json")
+        digest = fingerprint(["decision", receipt, values] if via_v2 else values)
         if stream.replay(command.request_uid, digest):
             return self.operation(command.request_uid)
-        data = stream.current.copy()
+        data = self.legacy_data(stream.current).copy()
         require(
             stream.version == command.expected_version and data.get("status") in OPEN,
             "stale_version",
@@ -605,6 +644,9 @@ class Deliveries:
                 data.update(status="separate", distinct_reference=reference)
             data.update(actions=[], candidates=[])
         data["reason"] = command.reason
+        if via_v2 or "legacy_private_ref" in data:
+            data = self.private_legacy_data(data, command.request_uid)
+            data["operation"] = "decision" if via_v2 else "legacy_decision"
         steps.append(stream.append(command.request_uid, digest, data))
         try:
             self.finance.transact(steps)

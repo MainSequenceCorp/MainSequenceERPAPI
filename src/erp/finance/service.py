@@ -383,6 +383,13 @@ class Service:
                 )
             steps = [insert(model).values(**values)]
             version = 1
+        if resource == "invoices" and values["kind"] == "vendor" and not planned_party:
+            from .document_guards import delivery_guards
+
+            steps[:0] = delivery_guards(
+                self, values["operating_company_uid"], supplier=values["party_uid"],
+                reference=reference or values["name"], target=target,
+            )
         if lines:
             if planned_lines is not None:
                 planned_lines.extend(lines)

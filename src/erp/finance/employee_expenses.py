@@ -286,6 +286,12 @@ class EmployeeExpenses:
             if row:
                 self._confirm(row, original, created=False)
             else:
+                from .document_guards import delivery_guards
+
+                steps.extend(delivery_guards(
+                    self.finance, company_uid, scope=self.files.scope, supplier=supplier_uid,
+                    reference=supplier_reference, digest=original.digest,
+                ))
                 artifact_name = f"expense-{expense_uid.hex}-{original.digest}"
                 artifact_uid = self.files.artifacts().store(artifact_name, original)
                 descriptor = {

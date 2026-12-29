@@ -69,6 +69,7 @@ def create_app(*, local: bool = False) -> FastAPI:
         surface.state.erp_requires_module_policy = True
         surfaces[prefix] = module_apps[key] = surface
 
+    surfaces["/api/finance/v2/document-deliveries"] = module_apps["finance"]
     application.state.erp_module_apps = module_apps
     install_erp_mcp(application, module_apps=module_apps)
 
@@ -76,7 +77,7 @@ def create_app(*, local: bool = False) -> FastAPI:
         if application.openapi_schema is None:
             module_routes = [
                 route
-                for surface in surfaces.values()
+                for surface in dict.fromkeys(surfaces.values())
                 for route in surface.routes
                 if getattr(route, "path", None) not in (*DOC_PATHS, "/healthz")
             ]

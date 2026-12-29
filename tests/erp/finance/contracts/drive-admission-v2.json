@@ -1,0 +1,85 @@
+{
+  "contract": "finance.document-admission@v2",
+  "actor_uid": "00000000-0000-4000-8000-000000000001",
+  "installation_uid": "00000000-0000-4000-8000-000000000002",
+  "request_uid": "9a50eec2-7623-5acf-92b9-3df4405ff22d",
+  "event_uid": "00000000-0000-4000-8000-000000000004",
+  "binding_generation": 4,
+  "default_operating_company_uid": "00000000-0000-4000-8000-000000000003",
+  "source_channel": "cloud_storage",
+  "segment": 1,
+  "original_sha256": "feec243bc2ef167c07368daf6dbdae2014ecd89c1c61a8df45a413b63900a07a",
+  "evidence": {
+    "classification": "purchase_receipt",
+    "segment_id": "ce303a98091d8ae7e4af1d468fab794a4e5950018141c7a0395229e55db5f6b3",
+    "confidence": null,
+    "pages": [
+      1
+    ],
+    "citations": [
+      {
+        "page": 1,
+        "start": 0,
+        "end": 7,
+        "bbox": null
+      }
+    ],
+    "fields": {
+      "supplier_name": {
+        "value": "ABC",
+        "confidence": null,
+        "citations": [
+          {
+            "page": 1,
+            "start": 8,
+            "end": 11,
+            "bbox": null
+          }
+        ]
+      },
+      "issue_date": {
+        "value": "2026-01-02",
+        "confidence": null,
+        "citations": [
+          {
+            "page": 1,
+            "start": 12,
+            "end": 22,
+            "bbox": null
+          }
+        ]
+      },
+      "currency": {
+        "value": "EUR",
+        "confidence": null,
+        "citations": [
+          {
+            "page": 1,
+            "start": 23,
+            "end": 26,
+            "bbox": null
+          }
+        ]
+      },
+      "total": {
+        "value": "5.00",
+        "confidence": null,
+        "citations": [
+          {
+            "page": 1,
+            "start": 27,
+            "end": 31,
+            "bbox": null
+          }
+        ]
+      }
+    },
+    "line_items": [],
+    "page_count": 1
+  },
+  "original": {
+    "media_type": "application/pdf",
+    "content_base64": "JVBERi0xLjMKJeLjz9MKMSAwIG9iago8PAovUHJvZHVjZXIgKHB5cGRmKQo+PgplbmRvYmoKMiAwIG9iago8PAovVHlwZSAvUGFnZXMKL0NvdW50IDEKL0tpZHMgWyA0IDAgUiBdCj4+CmVuZG9iagozIDAgb2JqCjw8Ci9UeXBlIC9DYXRhbG9nCi9QYWdlcyAyIDAgUgo+PgplbmRvYmoKNCAwIG9iago8PAovVHlwZSAvUGFnZQovUmVzb3VyY2VzIDw8Ci9Gb250IDw8Ci9GMSA8PAovVHlwZSAvRm9udAovU3VidHlwZSAvVHlwZTEKL0Jhc2VGb250IC9IZWx2ZXRpY2EKPj4KPj4KPj4KL01lZGlhQm94IFsgMC4wIDAuMCAzMDAgMzAwIF0KL1BhcmVudCAyIDAgUgovQ29udGVudHMgNSAwIFIKPj4KZW5kb2JqCjUgMCBvYmoKPDwKL0xlbmd0aCA2Mgo+PgpzdHJlYW0KQlQgL0YxIDEyIFRmIDIwIDI1MCBUZCAoUmVjZWlwdCBBQkMgMjAyNi0wMS0wMiBFVVIgNS4wMCkgVGogRVQKZW5kc3RyZWFtCmVuZG9iagp4cmVmCjAgNgowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA1NCAwMDAwMCBuIAowMDAwMDAwMTEzIDAwMDAwIG4gCjAwMDAwMDAxNjIgMDAwMDAgbiAKMDAwMDAwMDM0MyAwMDAwMCBuIAp0cmFpbGVyCjw8Ci9TaXplIDYKL1Jvb3QgMyAwIFIKL0luZm8gMSAwIFIKPj4Kc3RhcnR4cmVmCjQ1NQolJUVPRgo="
+  },
+  "execute": false
+}

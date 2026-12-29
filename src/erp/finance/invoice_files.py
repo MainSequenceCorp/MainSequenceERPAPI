@@ -260,9 +260,15 @@ class InvoiceFiles:
         return original.descriptor(self.artifacts().store(name, original))
 
     def link_steps(self, bill, descriptor):
+        from .document_guards import delivery_guards
+
         values = {"invoice_file": descriptor}
         version = bill["version"]
         return [
+            *delivery_guards(
+                self.finance, bill.get("operating_company_uid"), scope=self.scope,
+                digest=descriptor["sha256"], target=bill["uid"],
+            ),
             *(expense_guards(bill, descriptor) if bill["state"] == "posted" else []),
             self.finance.guard("invoices", bill, version, values),
             self.finance.audit("invoices", bill["uid"], "attach-invoice-file", version + 1, values),
@@ -408,9 +414,16 @@ class InvoiceFiles:
         if action != "add" and self.active_document(bill, document_uid) is None:
             raise missing_document()
         descriptor = self.stage(uid, original) if original else None
+        from .document_guards import delivery_guards
+
+        guards = delivery_guards(
+            self.finance, bill.get("operating_company_uid"), scope=self.scope,
+            digest=original.digest, target=uid,
+        ) if original and bill["kind"] == "vendor" else []
         try:
             self.finance.transact(
                 [
+                    *guards,
                     self.finance.guard("invoices", bill, expected_version, {}),
                     insert(InvoiceDocumentChange).values(
                         uid=request_uid,

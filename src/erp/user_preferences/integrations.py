@@ -77,6 +77,34 @@ WORKFLOWS = {
         ),
     )
 }
+
+@dataclass(frozen=True)
+class DocumentWorkflow:
+    channel: str
+    label: str
+    legacy_source: str
+    v2: bool = False
+
+
+DOCUMENT_WORKFLOWS = {
+    "finance.drive-import": DocumentWorkflow("cloud_storage", "Cloud storage", "drive", True),
+    "finance.mail-import": DocumentWorkflow("email", "Email", "inbox"),
+}
+
+
+def document_workflow(binding):
+    workflow = DOCUMENT_WORKFLOWS.get(binding.workflow_key)
+    if not workflow or binding.workflow.binding_key(binding.connector_key) != binding.key:
+        raise UserPreferencesError(404, "integration_not_found", "Unknown document source")
+    return workflow
+
+
+def document_label(binding):
+    workflow = document_workflow(binding)
+    # Product labels are approved by ERP, never supplied by an intake command.
+    return {FINANCE_DRIVE: "Google Drive"}.get(binding.key, workflow.label)
+
+
 def provenance_adapter(connector_key):
     return LEGACY.get(connector_key, {}).get("adapter", connector_key)
 
