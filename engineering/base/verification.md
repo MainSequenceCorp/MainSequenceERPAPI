@@ -242,3 +242,55 @@ same legal supplier. Neither bill was posted. No new party or payment was
 requested by the API verification. Supplier approval and identity attestation
 versions remain distinct. The checks did not submit a second debit, revoke
 the live alias, run fixtures or change any other records.
+
+## Direct original coordination · 30 December 2026
+
+[MainSequenceCorp/MainSequenceERPAPI#32](https://github.com/MainSequenceCorp/MainSequenceERPAPI/issues/32)
+on local main based on `baeb408`. The [decision](adr/0003-direct-document-intake.md)
+and [operator guide](../../docs/base/index.md) cover the implementation.
+The broker's published client contract links [ERP #19](https://github.com/MainSequenceCorp/Main-Sequence-ERP/issues/19).
+
+The signed-in local SDK verified active, ready SQLite and DataSource
+`998b7669-0507-53ae-8cb6-9b6924da5706` in a disposable directory before
+mutations. Applied the existing Base, Settings, People and Finance providers,
+then Base 0007. Read back the catalog on that exact source and repeated
+migration and seed checks. Fixtures used only synthetic data and private
+temporary files. The following bounded runs passed with one Starlette test
+client deprecation warning each.
+
+* 60 passed in 160.26s across `tests/erp/base/test_local_base.py`,
+  `test_party_merge.py`, `test_person_emails.py`, `test_workspace_directory.py`
+  and `tests/erp/finance/test_document_admission.py`, `test_deliveries.py`,
+  `test_invoice_files.py`.
+* 10 passed in 59.28s for `tests/erp/base/test_documents.py` and
+  `tests/erp/finance/test_document_admission.py::test_direct_intake_never_reprocesses_drive`.
+  This repeats one Finance case after final duplicate handling. The two
+  runs cover 69 unique cases. Commands used `.venv/bin/python -m pytest -q`
+  with the selections above and `--tb=short -o faulthandler_timeout=90`.
+  Checks include an eight-day receipt loss, old worker lease, switched run,
+  revision 7 completing after 8, denied object and stale digest, automatic
+  drain, conflicting retry, storage corruption, metadata privacy and a
+  confirmed Drive arrival between registration and sync.
+
+Seven synthetic request and response types validated against the independent
+[HTTP v1 schema at di-v0.1.4](https://github.com/MainSequenceCorp/DocumentIntelligence-backend/blob/7c6c713/docs/contracts/openapi-v1.json).
+These were Document, Head, Capabilities, AcceptedVersion, PageOf_History_,
+RunStatus and Result. Inspection of the newer clean service checkout at
+`c2fa302` is separate from the release. No external service code executed.
+
+A temporary guarded loopback adapter restricted the Google test peer to its
+synthetic aliases and one known PDF. Real Settings and Finance routes returned
+ready at version zero, review at version one, the same receipt on replay and
+both recovery reads, one review and unchanged Finance counts. A separate
+signed-in readback verified original bytes. The ERP owner confirmed desktop
+and phone readback of that synthetic receipt and original. A second adapter
+allowed only the synthetic company and small PNG requests through the actual
+Base routes. On both viewports the ERP owner reproduced a lost response,
+recovered one document, synced and replaced with identical bytes. Two total
+synthetic dispatches, one per viewport. Both temporary adapters shut down.
+
+Changed-file Ruff, strict root and Base MkDocs builds and Git whitespace checks
+passed. The Base build used `docs/base` as its docs directory. DocumentIntelligence
+HTTP, Artifact descriptions and signed downloads used local test peers.
+The evidence covers no live extraction, provider, hosted grants, PostgreSQL
+concurrency, production cleanup, scheduler, push or deployment.

@@ -133,8 +133,10 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         return {"status": "running", "module": "base", "enabled": bool(modules)}
 
     if modules:
+        from .documents import mount as mount_documents
         from .supplier_resolutions import mount as mount_suppliers
 
+        mount_documents(app, PREFIX, service, local)
         mount_suppliers(app, PREFIX, service, local)
 
         @app.get(PREFIX + "/ready/")

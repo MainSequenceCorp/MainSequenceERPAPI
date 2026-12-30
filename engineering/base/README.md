@@ -8,7 +8,7 @@ are in [verification](verification.md). The user has now authorized CRM extracti
 
 | Concern | Base-owned location |
 | --- | --- |
-| Thirteen storage models and independent metadata | `src/erp/base/metatables/` |
+| Storage models and independent metadata | `src/erp/base/metatables/` |
 | Migration provider and frozen revisions | `src/erp/base/migrations/` |
 | Typed inputs, commands, seeding and governed persistence | `src/erp/base/` |
 | HTTP routes and existing platform identity integration | `api/erp/base/` |
@@ -390,3 +390,12 @@ flowchart TD
     Scope --> Check[Reconsider eligible open records]
     style Wait stroke:#b42318,stroke-width:2px
 ```
+
+## Direct document intake
+
+[ADR 0003](adr/0003-direct-document-intake.md) and the
+[API and operator guide](../../docs/base/index.md) describe the opt-in local
+contract. Base revision 0007 adds document, immutable revision and outbox
+metadata. These private tables are outside the generic editable catalog.
+Finance contributes a read-only duplicate veto. The separate Finance
+delivery APIs and invoice file identifiers keep their existing meanings.

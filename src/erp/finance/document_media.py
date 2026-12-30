@@ -2,9 +2,9 @@
 
 import base64
 import subprocess
-import sys
 from hashlib import sha256
-from pathlib import Path
+
+from src.erp.document_parser import verified_pages
 
 from .errors import FinanceError
 from .invoice_files import INVOICE_FILE_MAX_BYTES, OriginalInvoice, storage_unavailable
@@ -29,16 +29,7 @@ def verified_original(command):
         digest = sha256(content).hexdigest()
         if digest != command.original_sha256:
             raise ValueError
-        result = subprocess.run(
-            [sys.executable, "-I", str(Path(__file__).with_name("document_parser.py")), media],
-            input=content,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env={},
-            timeout=8,
-            check=True,
-        )
-        if int(result.stdout) != command.evidence.page_count:
+        if verified_pages(media, content) != command.evidence.page_count:
             raise ValueError
     except (ValueError, subprocess.SubprocessError):
         raise FinanceError(

@@ -29,6 +29,23 @@ def page_count(media_type, content):
     return 1
 
 
+def verified_pages(media_type, content):
+    """Run isolated decoding for both Finance originals and direct uploads."""
+    import subprocess
+    from pathlib import Path
+
+    result = subprocess.run(
+        [sys.executable, "-I", str(Path(__file__)), media_type],
+        input=content,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env={},
+        timeout=8,
+        check=True,
+    )
+    return int(result.stdout)
+
+
 if __name__ == "__main__":
     import resource
 

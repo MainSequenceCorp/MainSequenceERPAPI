@@ -586,6 +586,199 @@ class SupplierResolution(PlatformManagedMetaTable, Base):
     occurred_at: Mapped[datetime] = field("UTC approval time", "UTC approval time for this decision.", DateTime(timezone=True))
 
 
+class Document(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_base__document"
+    __metatable_namespace__ = "erp-base"
+    __metatable_identifier__ = "erp_base.document"
+    __metatable_description__ = (
+        "Private document identity and current revision in one operating company."
+    )
+    __metatable_labels__ = ["erp", "base", "documents"]
+    __table_args__ = (
+        UniqueConstraint(
+            "environment_uid", "operating_company_uid", "number", name="uq_base_document_number"
+        ),
+        CheckConstraint("number > 0 AND head_revision > 0", name="ck_base_document_head"),
+    )
+    uid: Mapped[UUID] = field("Document identity", "Document identity.", Uuid(), primary_key=True)
+    environment_uid: Mapped[UUID] = field(
+        "Verified ERP Environment",
+        "Verified ERP Environment.",
+        Uuid(),
+    )
+    operating_company_uid: Mapped[UUID] = field(
+        "Owning operating company",
+        "Owning operating company.",
+        Uuid(),
+        ForeignKey("erp_base__operatingcompany.uid", ondelete="RESTRICT"),
+    )
+    actor_uid: Mapped[UUID] = field(
+        "Verified submitting person",
+        "Verified submitting person.",
+        Uuid(),
+    )
+    number: Mapped[int] = field(
+        "Company document number",
+        "Company document number.",
+        BigInteger(),
+    )
+    head_revision: Mapped[int] = field(
+        "Selected source revision",
+        "Selected source revision.",
+        BigInteger(),
+    )
+
+
+class DocumentRevision(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_base__document_revision"
+    __metatable_namespace__ = "erp-base"
+    __metatable_identifier__ = "erp_base.document_revision"
+    __metatable_description__ = (
+        "Immutable direct original. Private content remains outside operational storage."
+    )
+    __metatable_labels__ = ["erp", "base", "documents"]
+    __table_args__ = (
+        UniqueConstraint("document_uid", "revision", name="uq_base_document_revision"),
+        CheckConstraint(
+            "revision > 0 AND byte_length > 0 AND page_count > 0", name="ck_base_document_original"
+        ),
+        CheckConstraint("source IN ('upload','artifact')", name="ck_base_document_source"),
+    )
+    uid: Mapped[UUID] = field(
+        "Scoped operation identity", "Scoped operation identity.", Uuid(), primary_key=True
+    )
+    document_uid: Mapped[UUID] = field(
+        "Parent document",
+        "Parent document.",
+        Uuid(),
+        ForeignKey("erp_base__document.uid", ondelete="RESTRICT"),
+    )
+    revision: Mapped[int] = field(
+        "Source revision",
+        "Source revision.",
+        BigInteger(),
+    )
+    request_uid: Mapped[UUID] = field(
+        "Client operation key",
+        "Client operation key.",
+        Uuid(),
+    )
+    request_digest: Mapped[str] = field(
+        "Canonical operation fingerprint",
+        "Canonical operation fingerprint.",
+        String(64),
+    )
+    source: Mapped[str] = field(
+        "Original input kind",
+        "Original input kind.",
+        String(16),
+    )
+    original_uid: Mapped[UUID] = field(
+        "Opaque private original identity",
+        "Opaque private original identity.",
+        Uuid(),
+    )
+    content_sha256: Mapped[str] = field(
+        "Original digest",
+        "Original digest.",
+        String(64),
+    )
+    media_type: Mapped[str] = field(
+        "Validated original media",
+        "Validated original media.",
+        String(32),
+    )
+    byte_length: Mapped[int] = field(
+        "Verified byte length",
+        "Verified byte length.",
+        BigInteger(),
+    )
+    page_count: Mapped[int] = field(
+        "Verified number of pages",
+        "Verified number of pages.",
+        BigInteger(),
+    )
+    created_at: Mapped[datetime] = field(
+        "UTC admission time",
+        "UTC admission time.",
+        DateTime(timezone=True),
+    )
+
+
+class DocumentOutbox(PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_base__document_outbox"
+    __metatable_namespace__ = "erp-base"
+    __metatable_identifier__ = "erp_base.document_outbox"
+    __metatable_description__ = (
+        "One fenced extraction operation per direct original. Contains private references only."
+    )
+    __metatable_labels__ = ["erp", "base", "documents"]
+    __table_args__ = (
+        CheckConstraint("version > 0", name="ck_base_document_fence"),
+        CheckConstraint(
+            "status IN ('queued','processing','retry','succeeded','review','duplicate','failed')",
+            name="ck_base_document_status",
+        ),
+    )
+    revision_uid: Mapped[UUID] = field(
+        "Immutable original identity",
+        "Immutable original identity.",
+        Uuid(),
+        ForeignKey("erp_base__document_revision.uid", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    version: Mapped[int] = field(
+        "Execution fence",
+        "Execution fence.",
+        BigInteger(),
+    )
+    status: Mapped[str] = field(
+        "Bounded processing state",
+        "Bounded processing state.",
+        String(16),
+    )
+    installation_uid: Mapped[UUID] = field(
+        "Authorized DocumentIntelligence installation",
+        "Authorized DocumentIntelligence installation.",
+        Uuid(),
+    )
+    binding_digest: Mapped[str] = field(
+        "Pinned extraction configuration digest",
+        "Pinned extraction configuration digest.",
+        String(64),
+    )
+    retry_at: Mapped[datetime | None] = field(
+        "Earliest next attempt or lease expiry",
+        "Earliest next attempt or lease expiry.",
+        DateTime(timezone=True),
+    )
+    remote_document_uid: Mapped[UUID | None] = field(
+        "Service document reference",
+        "Service document reference.",
+        Uuid(),
+    )
+    remote_version_uid: Mapped[UUID | None] = field(
+        "Service version reference",
+        "Service version reference.",
+        Uuid(),
+    )
+    batch_uid: Mapped[UUID | None] = field(
+        "Implicit batch reference",
+        "Implicit batch reference.",
+        Uuid(),
+    )
+    run_uid: Mapped[UUID | None] = field(
+        "Selected private extraction reference",
+        "Selected private extraction reference.",
+        Uuid(),
+    )
+    result_uid: Mapped[UUID | None] = field(
+        "Validated private result addressed by run",
+        "Validated private result addressed by run.",
+        Uuid(),
+    )
+
+
 RESOURCES = {
     "countries": Country,
     "subdivisions": Subdivision,
@@ -600,6 +793,7 @@ RESOURCES = {
     "preferences": Preference,
 }
 MODELS = [
+    Document, DocumentRevision, DocumentOutbox,
     SupplierResolution,
     *RESOURCES.values(), Allocation, AuditEvent, PartyMerge, PersonEmail,
     WorkspaceDirectoryEnrollment, WorkspaceDirectoryUser, WorkspaceDirectoryOperation,

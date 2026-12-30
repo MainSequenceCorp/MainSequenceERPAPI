@@ -302,6 +302,8 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         return {"status": "running", "module": "finance", "enabled": enabled}
 
     if enabled:
+        from src.erp.base.documents.contracts import CONTRACT as intake_contract
+        from src.erp.base.documents.contracts import configured as intake_grant
         from src.erp.finance.accounting_contracts import CONTRACT as accounting_contract
         from src.erp.finance.document_contracts import CONTRACT as document_v2
 
@@ -321,6 +323,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
             from src.erp.finance.decisions import fingerprint
             current = service()
             current.require("finance.read")
+            grant = intake_grant(local=local)
             return {
                 "status": "ready",
                 "module": "finance",
@@ -331,6 +334,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                     accounting_contract,
                     "finance.document-admission@v1",
                     *([document_v2] if local else []),
+                    *([intake_contract] if grant and grant.actor_uid == current.actor_uid else []),
                     "finance.statement-intake@v1",
                     "finance.export-intake@v1",
                     "finance.card-repayment@v1",

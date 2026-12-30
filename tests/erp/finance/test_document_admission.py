@@ -530,3 +530,83 @@ def test_company_isolation_and_stale_candidate(owner, business, records):
     assert receiver.detail(rescan.receipt_uid).version == rescan.version
     assert owner.files.download(accepted.target_uid)[1] == invoice_pdf("A-104")
     assert counts(owner.store) == before
+
+
+def test_direct_intake_never_reprocesses_drive(owner, business, monkeypatch, tmp_path):
+    """Both legacy and v2 originals veto a second dispatch, including on a late delivery."""
+    from uuid import UUID
+
+    import httpx
+    from sqlalchemy import delete
+    from tests.erp.base.document_fixture import Peer
+
+    from src.erp.base.documents.contracts import Grant, Sync, Upload
+    from src.erp.base.documents.intelligence import Intelligence
+    from src.erp.base.documents.service import Intake
+    from src.erp.base.metatables import Document, DocumentOutbox, DocumentRevision
+    from src.erp.finance.direct_originals import confirmed_original
+
+    monkeypatch.setenv("ERP_BASE_ORIGINALS_DIR", str(tmp_path / "direct"))
+    company = UUID(business["company"]["uid"])
+    grant = Grant(
+        environment_uid=owner.scope,
+        actor_uid=owner.finance.actor_uid,
+        installation_uid=uuid4(),
+        companies=[company],
+        writable=True,
+        purpose="purchase-review",
+        profile="purchase-documents@v1",
+        policy="office-purchases-visual@1",
+    )
+    peer = Peer(grant)
+    intake = Intake(
+        owner.base,
+        owner.scope,
+        grant,
+        lambda key, digest: confirmed_original(owner.store, owner.scope, key, digest),
+        intelligence=Intelligence(grant, transport=httpx.MockTransport(peer)),
+    )
+
+    def upload(line):
+        return intake.register(
+            Upload(
+                request_uid=uuid4(),
+                operating_company_uid=company,
+                expected_head_revision=0,
+                media_type="application/pdf",
+                content_base64=b64encode(invoice_pdf(line)).decode(),
+            )
+        )
+
+    try:
+        # A different company and Environment must not see the original.
+        legacy = document(business, source="drive")
+        receipt = owner.admit(legacy)
+        assert receipt.original_confirmed and receipt.target_uid
+        assert not confirmed_original(owner.store, uuid4(), company, legacy.original_sha256)
+        assert not confirmed_original(owner.store, owner.scope, uuid4(), legacy.original_sha256)
+        before = counts(owner.store)
+        assert upload("A-104").status == "duplicate"
+        pending = upload("receipt")
+        assert pending.status == "queued"
+        v2 = Documents(owner.finance, owner.scope).admit(
+            command(business, reference=None), **ORIGIN
+        )
+        assert v2.status == "review" and v2.original_confirmed
+        assert upload("receipt").status == "duplicate"
+        result = intake.sync(
+            pending.document_uid, 1, Sync(operating_company_uid=company, expected_version=1)
+        )
+        assert result.status == "duplicate" and not peer.calls
+        assert owner.files.download(receipt.target_uid)[1] == invoice_pdf("A-104")
+        assert counts(owner.store) == before
+    finally:
+        docs = select(Document.uid).where(Document.operating_company_uid == company)
+        revisions = select(DocumentRevision.uid).where(DocumentRevision.document_uid.in_(docs))
+        owner.base.store.write(
+            [
+                delete(DocumentOutbox).where(DocumentOutbox.revision_uid.in_(revisions)),
+                delete(DocumentRevision).where(DocumentRevision.document_uid.in_(docs)),
+                delete(Document).where(Document.operating_company_uid == company),
+            ]
+        )

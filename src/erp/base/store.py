@@ -7,7 +7,7 @@ from metatables.compiled_sql.v1 import compile_sqlalchemy_statement, compile_sql
 from src.erp.base.metatables import MODELS
 from src.erp.catalog_bindings import active_catalog_rows
 
-SCHEMA_REVISION = "0006"
+SCHEMA_REVISION = "0007"
 
 
 def require_local_runtime():
