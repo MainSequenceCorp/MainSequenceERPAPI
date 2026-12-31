@@ -1,6 +1,7 @@
 """Shared API contract and SDK identity integration without storage or network writes."""
 
 from importlib import import_module
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -57,6 +58,9 @@ def test_shared_mcp_admits_each_module_without_weakening_crm_rest(monkeypatch):
     monkeypatch.setenv("ERP_USER_PREFERENCES_PROVISIONED_MODULES", ",".join(MODULES))
     monkeypatch.setenv("FINANCE_SALES_ENABLED", "true")
     monkeypatch.setattr(identity, "_users_me", verify)
+    # Direct Finance routes also verify the local profile against the bearer caller.
+    profile = SimpleNamespace(uid=actor.uid, is_active=True, identity_type="human")
+    monkeypatch.setattr(User, "get_authenticated_user_details", lambda: profile)
     monkeypatch.setattr(
         "src.erp.crm.platform.hosted_runtime.PlatformPolicy.capabilities", lambda *_: set()
     )
