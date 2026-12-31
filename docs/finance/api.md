@@ -1220,3 +1220,109 @@ A 403 denies authority, 404 hides unavailable records, 409 signals conflicting
 reuse or stale state, 413 rejects excess bytes, 422 rejects invalid evidence
 and 503 indicates unavailable storage. On conflict reload the receipt and
 candidate versions. Retain the user’s request UUID during recovery.
+
+## Scoped review and direct decisions
+
+These additive local contracts are advertised independently by readiness.
+Paths below extend `/api/finance/v1/accounting/{company}/`. All identity and
+Environment values come from the verified SDK session. The delegated
+operations require a currently enabled registered connector with an API
+release, workload, active revision and binding generation. The local
+launcher checks the configured loopback target and connector token. Hosted
+requests require the registered workload with a verified current person.
+No unattended authority. Ordinary document and accounting endpoints require
+a person acting directly. Finance needs Base read access to the operating
+company and currency. No separate Base connector read is required.
+
+### finance.review@v1
+
+Direct `finance.configure` can GET `grants/` for active bindings and the
+immutable grant history. POST there with a new UUID `request_uid`,
+`expected_version` (0 initially), binding key, `enabled`, future UTC
+`expires` and optional target `requester_uid` (defaults to the actor).
+Grant the smallest scope. The three workflows are separate.
+`finance.accounting-review` and `finance.asset-review` require live
+`finance.read`. `finance.adjustment-submit` requires `finance.write`.
+The grant identity includes company, binding and requester. A new
+revision retires every earlier grant in that stream. Revoke with enabled
+false even after disconnect. Change company by revoking and granting in
+the other company. A policy version change, including OFF then ON,
+requires new authorization. The history includes the actor, recording
+time, requester, purpose, revision and expiry.
+
+A delegated caller can GET `grants/current/?binding=...` for its own
+current grant in this company. POST `review/` with that `grant_uid` and
+one `kind` from this table. Never send an actor identity.
+
+| Kind | Returned facts |
+| --- | --- |
+| chart | Posting flags, account keys, codes, names, categories, parents, archive and chart versions, defaults and lock date. |
+| sources | Company invoice, payment and expense identifiers, state and current version. Document amounts, allocated amounts and date for invoices and payments. Invoice lines have stable UIDs, position, net, tax, gross and an attribution flag. Missing original versions are null. |
+| journals | Entry and source UIDs, original version (zero if unavailable), date, resource, phase and reversal link. |
+| detail | Pass the entry UUID in `entry`. Adds signed lines with their UID, ordinal, account and nullable source line. |
+| report | Pass a v1 query in `report`. The outer request controls paging. The result omits personal labels and free-text memos. |
+
+Every read rechecks the grant and the revision spanning company currency,
+chart, documents, allocations and journals. Echo the outer `snapshot` on
+all dependent reads. Supply the returned `next` as `cursor` on the same
+query for another page of up to 50. On 409 discard the whole result and
+restart. A fresh request never restores a revoked grant. No originals,
+bank credentials, funding mappings or employee remuneration are returned.
+
+### finance.adjustments@v1
+
+Direct GET `posted-lines/` returns labeled posted supplier lines with a
+complete `origin` and the original journal link. Direct GET `adjustments/`
+returns immutable decisions in reverse order. POST `adjustments/` as
+a writer with the following fields. A delegated producer also supplies
+a separate submission grant. A synthetic example is in
+`tests/erp/finance/test_review.py`.
+
+* `kind=propose`, request UUID, expected version and `origin` containing
+  invoice_uid, line_uid, current version and original source_version.
+* `obligation` is a stable ASCII reference, case insensitive within that
+  company and invoice line. Producers must agree on the reference. Review
+  possible duplicate interpretations before confirming distinct keys.
+* Include date, company currency code, reason, rule version, evidence
+  reference and optional translations keyed by locale. Lines carry an
+  account UUID, signed exact decimal string and description. For a bill
+  with zero supplier tax an independent assessment can debit 20 and credit
+  20. Both entries retain the source line. Keep control accounts out.
+* A replacement at the current pending version records a predecessor and
+  invalidates old previews. A connector can only replace its own pending
+  work. Direct `finance.post` can send `kind=reject`, uid, reason, request
+  UUID and expected version. After rejection a direct writer can use the
+  next revision. Posted and reversed keys remain reserved.
+
+Preview with `{"kind":"adjustment","uid":"<decision UUID>","version":1}`.
+Confirmation under `commands/` is the approval. It rechecks admission,
+source, chart, lock, role and expiry and commits one balanced journal,
+decision and receipt together. Retry the original operation or check
+`receipts/{operation}/`. Use a direct reversal for a posted obligation
+before voiding its source. Pending proposals on a voided source cannot
+post. History, rejection and reversal remain accessible after disconnect.
+
+### finance.assets@v1
+
+GET `assets/` for a company register, latest sequence and event history.
+Optional inclusive `through` selects effective balances. Direct history
+retains the original and corrected versions. The separately granted
+asset reader supplies its `grant_uid` and receives no actor, asset name,
+evidence or free-text useful life. Direct Finance readers can inspect
+supporting references. Writers POST an event. Corrections require
+`finance.configure`. Use a stable asset UUID, name, request UUID, register
+expected version, effective date, currency, cost string, evidence reference
+and optional useful_life. Choose purchase, opening, service (zero cost),
+improvement or disposal (positive cost removed). For purchase and
+improvement supply zero or more allocations, each an origin plus an amount.
+Together they must equal the event cost when present. The net invoice
+line less all reserved amounts is available for further purchases.
+Opening and unsupported-by-invoice purchases use explicit evidence.
+
+Partial disposal leaves residual cost. Zero retires the asset. A correction
+supplies `corrects` equal to the current event request UUID and replaces
+that event in the effective projection. Resolve allocations by correction
+before voiding an invoice. No action changes stock, computes depreciation
+or posts a journal. Retry identical request IDs after a lost response.
+Conflicts return 409, invalid facts 422 and denied access 403. The register
+uses the existing Finance decision store without a migration.

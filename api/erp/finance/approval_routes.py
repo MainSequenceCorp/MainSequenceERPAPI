@@ -39,6 +39,7 @@ def mount(app, prefix, service, local):
 
     @app.get(prefix + "/import-posting-policy/")
     def read(request: Request, operating_company_uid: UUID, source: Source = FINANCE_MAIL):
+        direct_approver(request, local=local, error=FinanceError)
         return policy(request, operating_company_uid)
 
     @app.put(prefix + "/import-posting-policy/")
@@ -63,6 +64,7 @@ def mount(app, prefix, service, local):
 
     @app.get(prefix + "/invoices/{uid}/posting-decision/")
     def decision(request: Request, uid: UUID):
+        direct_approver(request, local=local, error=FinanceError)
         return posting_decision(service(), scope_for_request(request, local=local), uid)
 
     @app.post(prefix + "/invoices/{uid}/posting-recheck/")

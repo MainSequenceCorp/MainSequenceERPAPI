@@ -16,11 +16,20 @@ def mount(app, prefix, service, local):
     root = prefix + "/accounting"
     company = root + "/{company}"
 
+    from .review_routes import grants_for
+    from .review_routes import mount as mount_review
+
+    mount_review(app, company, service, local)
+
     def books(request, company):
-        return Accounting(service(), scope_for_request(request, local=local), company)
+        direct_approver(request, local=local, error=FinanceError)
+        a = Accounting(service(), scope_for_request(request, local=local), company)
+        a.grants = grants_for(a.finance, a.scope, company, local)
+        return a
 
     @app.get(root + "/companies/")
-    def accounting_companies():
+    def accounting_companies(request: Request):
+        direct_approver(request, local=local, error=FinanceError)
         return companies(service())
 
     @app.get(company + "/configuration/")
@@ -43,12 +52,10 @@ def mount(app, prefix, service, local):
 
     @app.post(company + "/preview/")
     def accounting_preview(request: Request, company: UUID, payload: Intent):
-        direct_approver(request, local=local, error=FinanceError)
         return books(request, company).preview(payload)
 
     @app.post(company + "/commands/")
     def accounting_command(request: Request, company: UUID, payload: Submission):
-        direct_approver(request, local=local, error=FinanceError)
         return books(request, company).submit(payload)
 
     @app.get(company + "/receipts/{operation}/")

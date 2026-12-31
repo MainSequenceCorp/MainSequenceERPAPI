@@ -17,6 +17,12 @@ LOCAL_TOKEN_HEADER = "X-ERP-Connector-Local-Token"
 FINANCE_DRIVE = "google-workspace.finance.drive-import"
 BANKING_CONNECTOR = "banking"
 BANKING_WORKFLOW = "finance.bank-reconciliation"
+SCOPED_WORKFLOWS = {
+    "finance.accounting-review": ("finance", "Accounting review", "finance.read"),
+    "finance.adjustment-submit": ("finance", "Submit adjustments", "finance.write"),
+    "finance.asset-review": ("finance", "Asset history", "finance.read"),
+    "people.payroll-read": ("people", "Restricted payroll processing", "people.read"),
+}
 BANKING_ADMISSION_KEY = f"{BANKING_CONNECTOR}.{BANKING_WORKFLOW}"
 WORKSPACE_USERS_WORKFLOW = "base.workspace-users"
 WORKSPACE_USERS_BINDING = f"google-workspace.{WORKSPACE_USERS_WORKFLOW}"
@@ -39,6 +45,8 @@ class Workflow:
 
 WORKFLOWS = {
     workflow.key: workflow for workflow in (
+        *(Workflow(key, module, title, key, (key,), frozenset({permission}))
+          for key, (module, title, permission) in SCOPED_WORKFLOWS.items()),
         Workflow(
             "purchasing.mail-import", "purchasing", "Import emailed purchase documents", "gmail.purchasing-import",
             ("gmail.purchasing-import",), frozenset({"purchasing.read","purchasing.write"}),

@@ -65,3 +65,70 @@ invalid references; 403 permissions; 404 missing records; 409 stale versions, du
 request or identity and state/business conflicts; 503 unavailable dependencies.
 Do not auto-retry mutations. Read the original request UUID after uncertainty, or
 reload an existing record and its affected task before considering another command.
+
+## Restricted schedules and payroll
+
+Readiness advertises `people.agreements@v1`, `people.compensation@v1` and
+`people.payroll@v1`. All paths below use
+`/api/people/v1/employees/{uid}/terms/` and require the employing company
+UUID as the `company` query parameter. No private fields, revision counts,
+audit values or draft terms appear on Employee records. Migration 0003
+adds an empty restricted history and does not infer dates or pay.
+
+The person needs People read access plus explicit company permissions.
+Hosted configuration `PEOPLE_PRIVATE_TEAMS` maps each company UUID to
+permission names and lists of team UUIDs. Use agreement.read and
+agreement.write, compensation.read and compensation.write, payroll.read
+and payroll.write. There is no implicit hosted admin or Finance grant.
+The verified local operator can exercise every role with synthetic data.
+Direct GET `rights/` lists permissions for the session. Private writes
+require the corresponding read and write permissions and agreement.read.
+
+### Direct operations
+
+GET the root with `kind=agreement` or `kind=compensation` and an optional
+timezone-aware recorded `cutoff`. Pick the latest revision per subject at
+that instant and then the interval containing the effective day. POST the
+root with kind, immutable subject_uid, request_uid, expected_version
+(0 for new), name, reason and a complete list of segments. All identities
+are UUIDs. Each segment has inclusive start, nullable inclusive end and a
+restricted evidence reference. Keep intervals ordered, without overlaps.
+Working time has decimal string hours and unit. Pay requires a fixed
+agreement_uid, decimal string amount, three-letter currency, basis,
+recurrence (recurring or once) and optional condition. A single occurrence
+starts and ends on the same day. Cover every pay interval with the linked
+agreement. Parallel agreements and components keep different identities.
+
+To change 40 to 35 hours or 3000 to 3100 in February, submit a new version
+with the unchanged January and March segments. Prior cutoffs still return
+the earlier values. End the last interval to terminate. An unknown
+employment start requires explicit agreement dates. Close affected pay
+and agreements before shortening employment. Rehire under a new agreement
+and use a different employment for a different company. Archive preserves
+readable history and prevents further schedule writes. Conflicting edits
+return 409. Invalid intervals return 422. Retry the same request UUID and
+body or check authorized history for that request. Each accepted revision
+is its own restricted audit entry.
+
+### Delegated payroll
+
+Direct payroll.write controls GET and POST `grants/` for this employment.
+Use the [Finance grant envelope](../finance/api.md#financereviewv1) with
+the separate `people.payroll-read` binding and required start and through
+dates. An authorized target must retain payroll.read, agreement.read and
+compensation.read. The company, employee, person, period, expiry, binding,
+workload, active revision and policy generation are rechecked every time.
+Use enabled false to revoke the current version. No scheduled actor.
+Disconnection and reactivation require fresh grants.
+
+A registered processor uses GET `grants/current/?binding=...` in the
+specified employment to resolve only its own valid grant. POST `payroll/`
+with grant_uid, purpose payroll, start, through and optional recorded cutoff.
+Return clipped segments with subject and immutable revision references.
+No evidence, employee names, approval notes or actors are included.
+Reuse cutoff and snapshot when following next as cursor. Pages contain
+up to 50 segments. Restart on 409. Denial returns 403 without values or
+counts. Successful accesses record a restricted grant reference and actor.
+Rejected reads record a payload-free denial in the service log.
+See `tests/erp/people/test_terms.py` and
+`tests/erp/finance/test_scoped_http.py` for runnable local examples.

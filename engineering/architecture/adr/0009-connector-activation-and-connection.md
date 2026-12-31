@@ -181,3 +181,13 @@ Keep hosted enforcement proposed until the producer attests that behavior.
 A deployment gains one optional API revision reference. Existing installation
 and deployment cardinality is unchanged. Request frontend map review before
 release. Never downgrade by discarding a pinned revision.
+
+## 30 December 2026 amendment for scoped processing
+
+See Finance ADR 0016 and People ADR 0002 for the additive, independently
+advertised review, proposal, asset and payroll interfaces. Existing connector
+admission alone confers no company or payroll scope. Require explicit direct
+authorization, verified delegation and a live registered revision on each
+request. Pin the activation policy version so even an intervening OFF and ON
+requires a new grant. Retain the immutable history across disconnection.
+These decisions apply to local work on 6651474 pending release verification.

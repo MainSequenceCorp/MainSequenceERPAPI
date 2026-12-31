@@ -126,7 +126,8 @@ def create_app(*, enabled=True, local=False, install_identity=True):
             {"error": {"code": error.code, "message": error.message}}, status_code=error.status
         )
 
-    for error in [PeopleError, BaseError]:
+    from src.erp.user_preferences.errors import UserPreferencesError
+    for error in [PeopleError, BaseError, UserPreferencesError]:
         app.add_exception_handler(error, domain_error)
 
     @app.exception_handler(Exception)
@@ -147,6 +148,8 @@ def create_app(*, enabled=True, local=False, install_identity=True):
         return {"status": "running", "module": "people", "enabled": enabled}
 
     if enabled:
+        from .term_routes import mount
+        mount(app, PREFIX, service, local)
 
         @app.get(PREFIX + "/ready/")
         def ready():
@@ -155,6 +158,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
             return {
                 "status": "ready",
                 "module": "people",
+                "contracts": ["people.agreements@v1", "people.compensation@v1", "people.payroll@v1"],
                 "local": local,
                 "schema_revision": SCHEMA_REVISION,
                 "data_source_uid": svc.store.data_source_uid,
@@ -163,6 +167,10 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 "actor_uid": str(svc.actor_uid),
                 "projects_enabled": module_available("projects") and svc.dependencies.projects_factory is not None,
             }
+
+        from api.erp.approval_identity import direct_routes
+
+        app.router.route_class = direct_routes(local=local, error=PeopleError)
 
         @app.get(PREFIX + "/references/{resource}/")
         def references(

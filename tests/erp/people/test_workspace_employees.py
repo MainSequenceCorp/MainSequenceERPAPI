@@ -160,7 +160,7 @@ def test_workspace_employee_public_read_and_write_contract(workforce):
     with TestClient(
         create_app(), base_url="http://127.0.0.1", client=("127.0.0.1", 54003)
     ) as client:
-        assert client.get("/api/people/v1/ready/").json()["schema_revision"] == "0002"
+        assert client.get("/api/people/v1/ready/").json()["schema_revision"] == "0003"
         columns = client.get(employees + "discovery/").json()["list"]["columns"]
         assert "start_date" in {c.get("value_path") for c in columns}
         page = client.get(employees, params={"operating_company_uid": company}).json()

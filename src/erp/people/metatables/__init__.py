@@ -203,8 +203,45 @@ class AuditEvent(Owned, PlatformManagedMetaTable, Base):
     )
 
 
+class PrivateRevision(Owned, PlatformManagedMetaTable, Base):
+    __tablename__ = "erp_people__private_revision"
+    __metatable_identifier__ = "erp_people.private_revision"
+    __metatable_description__ = "Restricted, immutable agreement, compensation and payroll access decisions. Never part of the ordinary Employee projection."
+    __metatable_labels__ = ["erp", "people", "restricted"]
+    __table_args__ = (
+        UniqueConstraint(
+            "environment_uid", "kind", "subject_uid", "version", name="uq_people_private_version"
+        ),
+        CheckConstraint("version > 0", name="ck_people_private_version"),
+    )
+    environment_uid: Mapped[UUID] = field("Environment", "Verified ERP scope.", Uuid())
+    company_uid: Mapped[UUID] = field("Company", "Immutable employing company.", Uuid())
+    employee_uid: Mapped[UUID] = field(
+        "Employee",
+        "Employment in this company.",
+        Uuid(),
+        ForeignKey("erp_people__employee.uid"),
+        index=True,
+    )
+    subject_uid: Mapped[UUID] = field(
+        "Subject", "Agreement, pay component or grant identity.", Uuid()
+    )
+    kind: Mapped[str] = field("Kind", "Restricted event type.", String(32))
+    version: Mapped[int] = field("Revision", "Sequential revision of this subject.", BigInteger())
+    actor_uid: Mapped[UUID] = field("Actor", "Verified author or requester.", Uuid())
+    occurred_at: Mapped[datetime] = field(
+        "Recorded", "UTC recording time.", DateTime(timezone=True)
+    )
+    request_digest: Mapped[str] = field(
+        "Request digest", "Replay comparison for one command.", String(64)
+    )
+    decision: Mapped[dict] = field(
+        "Terms", "Effective schedule or restricted access decision.", JSON()
+    )
+
+
 RESOURCES = {"departments": Department, "employees": Employee, "absences": AbsenceRequest}
-MODELS = (Department, Employee, AbsenceRequest, AuditEvent)
+MODELS = (Department, Employee, AbsenceRequest, AuditEvent, PrivateRevision)
 
 
 def metatable_provider_models():

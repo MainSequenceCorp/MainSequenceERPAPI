@@ -74,7 +74,11 @@ class Service:
             row["active_members"] = self.count(
                 Employee, Employee.department_uid == key(uid), Employee.state == "active"
             )
-        return reference_record(row, model=RESOURCES[resource]) if resource in ('departments', 'employees') else row
+        return (
+            reference_record(row, model=RESOURCES[resource])
+            if resource in ("departments", "employees")
+            else row
+        )
 
     def count(self, model, *terms):
         return int(
@@ -125,7 +129,11 @@ class Service:
             page_size=page_size,
             parent=parent,
         )
-        return reference_page(page, model=RESOURCES[resource]) if resource in ('departments', 'employees') else page
+        return (
+            reference_page(page, model=RESOURCES[resource])
+            if resource in ("departments", "employees")
+            else page
+        )
 
     def transact(self, steps):
         try:
@@ -236,7 +244,9 @@ class Service:
             raise PeopleError(409, "person_changed", "Reload the canonical Base person")
         return {"name": person["name"], "company_name": self.company(operating_company_uid)["name"]}
 
-    def plan_active_employment_reference(self, *, person_uid, operating_company_uid, data_source_uid):
+    def plan_active_employment_reference(
+        self, *, person_uid, operating_company_uid, data_source_uid
+    ):
         """Resolve a current employment and fence it for a same-source caller's transaction."""
         self.require("people.read")
         try:
@@ -375,6 +385,10 @@ class Service:
                     "Employment dates must include submitted and approved absences",
                 )
             steps = [self.guard("employees", old, expected_version, data)]
+            if any(str(old[k]) != str(data[k]) for k in ("start_date", "end_date")):
+                from .terms import date_guard
+
+                steps.append(date_guard(self.store, key(uid), data["start_date"], data["end_date"]))
             version = expected_version + 1
         else:
             uid, version = request_uid or uuid4(), 1

@@ -259,14 +259,16 @@ def create_app(*, enabled=True, local=False, install_identity=True):
             status_code=error.status
         )
 
-    for error in [FinanceError, BaseError]:
+    from src.erp.user_preferences.errors import UserPreferencesError
+    for error in [FinanceError, BaseError, UserPreferencesError]:
         app.add_exception_handler(error, domain_error)
 
     @app.exception_handler(RequestValidationError)
     async def validation_errors(request, error):
         path = request.url.path
         if (
-            "/document-deliveries/" in path
+            "/accounting/" in path
+            or "/document-deliveries/" in path
             or "/intake/statements/" in path
             or "/intake/exports/" in path
             or "/card-repayments/" in path
@@ -332,6 +334,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 "accounting_session": fingerprint([current.actor_uid, current.store.data_source_uid]),
                 "contracts": [
                     accounting_contract,
+                    "finance.review@v1", "finance.adjustments@v1", "finance.assets@v1",
                     "finance.document-admission@v1",
                     *([document_v2] if local else []),
                     *([intake_contract] if grant and grant.actor_uid == current.actor_uid else []),
@@ -344,6 +347,12 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 "capabilities": sorted(current.capabilities),
                 "sales_enabled": module_available("sales") and current.dependencies.sales_factory is not None,
             }
+
+        # Direct document routes cannot be used to expand a scoped delegation.
+        from api.erp.approval_identity import direct_routes
+
+        previous_route = app.router.route_class
+        app.router.route_class = direct_routes(local=local, error=FinanceError)
 
         @app.get(PREFIX + "/references/{resource}/")
         def references(
@@ -600,6 +609,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
 
         mount("invoices", InvoiceCreate, InvoiceUpdate)
         mount("payments", PaymentCreate, PaymentUpdate)
+        app.router.route_class = previous_route
         banking = banking_routes(service, app.state.finance_store, local=local)
         app.state.erp_mcp_banking_routes = tuple(banking.routes)
         app.include_router(banking)

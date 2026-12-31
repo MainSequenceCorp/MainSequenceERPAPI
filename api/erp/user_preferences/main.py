@@ -142,6 +142,9 @@ def _workflow_access(actor, workflow, *, local):
 
 def _connector_actor(request, actor, scope, binding, *, local, operation):
     """Admit the actor named by the exact configured provider workload."""
+    from src.erp.user_preferences.integrations import SCOPED_WORKFLOWS
+    if getattr(binding, "workflow_key", None) in SCOPED_WORKFLOWS:
+        raise UserPreferencesError(403, "scope_required", "Use the dedicated scoped operation.")
     workspace_users = getattr(binding, "key", None) == WORKSPACE_USERS_BINDING
     if workspace_users:
         binding = binding.model_copy(update={"admin_only": True})

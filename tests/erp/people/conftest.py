@@ -12,7 +12,7 @@ from src.erp.base.metatables import AuditEvent as BaseAudit
 from src.erp.base.service import Service as BaseService
 from src.erp.base.store import Store as BaseStore
 from src.erp.people.dependencies import Dependencies
-from src.erp.people.metatables import RESOURCES, AuditEvent
+from src.erp.people.metatables import RESOURCES, AuditEvent, PrivateRevision
 from src.erp.people.service import Service
 from src.erp.people.store import Store, require_local_runtime
 
@@ -115,6 +115,8 @@ def workforce(people_services):
     for resource in ["absences", "employees", "departments"]:
         ids = [uid for kind, uid in records if kind == resource]
         if ids:
+            if resource == "employees":
+                svc.store.write([delete(PrivateRevision).where(PrivateRevision.employee_uid.in_(ids))])
             svc.store.write(
                 [
                     delete(AuditEvent).where(AuditEvent.record_uid.in_(ids)),

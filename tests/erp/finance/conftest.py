@@ -18,12 +18,12 @@ from src.erp.finance.metatables import (
     RESOURCES,
     Account,
     AccountingSettings,
-    JournalEntry,
     Allocation,
     AuditEvent,
     FinanceDecision,
     InvoiceDocumentChange,
     InvoiceLine,
+    JournalEntry,
     Posting,
 )
 from src.erp.finance.service import Service
@@ -130,7 +130,7 @@ def business(finance_services):
         delete(JournalEntry).where(JournalEntry.company_uid==company_uid),
         delete(AccountingSettings).where(AccountingSettings.uid==company_uid),
         delete(Account).where(Account.company_uid==company_uid),
-        delete(FinanceDecision).where(FinanceDecision.kind.in_(["accounts.preview","accounts.receipt"]),
+        delete(FinanceDecision).where(FinanceDecision.kind.in_(["accounts.preview","accounts.receipt","asset","adjustment","scope.grant"]),
             FinanceDecision.decision["company"].as_string()==str(company_uid)),
     ])
     if ids:

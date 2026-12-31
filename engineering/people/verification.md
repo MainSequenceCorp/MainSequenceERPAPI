@@ -98,3 +98,17 @@ company and an unknown start date. A second import reused all five, and the
 inactive Person remained in Business Directory without a new Employee.
 The [Base verification record](../base/verification.md#workspace-employee-registration-11-december-2026)
 also covers the initial missing default, the saved company and the audit counts.
+
+## 30 December 2026 · Issues 35, 37 and 38
+
+Local 6651474 plus changes. Verified People 0003 on a private SQLite
+DataSource upgraded from 0002. All 16 People tests passed with Projects
+on the same source. The direct HTTP checks and cross-module fixture
+use the SDK-authenticated local person. The payroll paging test uses
+synthetic schedules, a fixed cutoff and a grant withdrawn before retry.
+See People ADR 0002 for the local results and remaining hosted checks.
+
+With both local working trees, the opt-in shared API browser runner also
+verified direct agreement creation, a 40 to 35 hour correction and recurring
+compensation. The browser reloaded history and the store confirmed both
+agreement versions and the component before fixture cleanup.

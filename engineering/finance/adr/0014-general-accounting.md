@@ -63,3 +63,13 @@ Example: save a bill for 100.00 plus 20.00 tax. Assign 15.00 to a reviewed tax a
 The paired frontend retains the saved `posting` map ID and adds accounts, settings, journal, source and reversal relationships. Future connectors own jurisdiction rules, statutory submissions and their release cycles. The direct-person accounting commands grant no connector authority. See Main-Sequence-ERP `engineering/finance/future-accounting-localization.md`.
 
 The [verification record](../verification.md#general-accounting-0013) covers the upgrade, clean installation, example, error paths, companion browser and remaining limits.
+
+## 30 December 2026 amendment for scoped processing
+
+See Finance ADR 0016 and People ADR 0002 for the additive, independently
+advertised review, proposal, asset and payroll interfaces. Existing connector
+admission alone confers no company or payroll scope. Require explicit direct
+authorization, verified delegation and a live registered revision on each
+request. Pin the activation policy version so even an intervening OFF and ON
+requires a new grant. Retain the immutable history across disconnection.
+These decisions apply to local work on 6651474 pending release verification.

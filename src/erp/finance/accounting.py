@@ -9,6 +9,7 @@ from sqlalchemy import insert, select, update
 from metatables.compiled_sql.v1 import GuardedStatement
 
 from . import accounting_contracts as schema
+from . import adjustments
 from .decisions import fingerprint, uid
 from .errors import FinanceError
 from .ledger import FUNDING, KINDS, ROLES, Book, check, current, label, role_types, scan
@@ -79,6 +80,7 @@ class Accounting:
         self.book = Book(finance, company)
         self.company = self.book.company
         self.actor = finance.actor_uid
+        self.grants = None
 
     def banks(self):
         return scan(
@@ -262,7 +264,9 @@ class Accounting:
             select(Entry.__table__)
             .where(
                 Entry.company_uid == self.company,
-                Entry.resource == resource,
+                Entry.resource.in_(
+                    [resource, "adjustment"] if resource == "invoices" else [resource]
+                ),
                 Entry.source_uid == source.uid,
             )
             .order_by(Entry.occurred_at, Entry.uid),
@@ -430,7 +434,7 @@ class Accounting:
 
     def display_lines(self, header, lines):
         resource = header["resource"]
-        model = RESOURCES.get(resource)
+        model = RESOURCES.get("invoices" if resource == "adjustment" else resource)
         if resource == "expenses":
             model = EmployeeExpense
         party = None
@@ -445,7 +449,7 @@ class Accounting:
             )
             if labels:
                 party = labels[0]["display_name"]
-                if resource == "invoices":
+                if resource in ("invoices", "adjustment"):
                     positions = {
                         r["uid"]: r["position"]
                         for r in self.store.read(
@@ -457,6 +461,8 @@ class Accounting:
         result = []
         for line in lines:
             view = line_view(line)
+            if line["source_line_uid"]:
+                view["sourceLineUid"] = str(line["source_line_uid"])
             if line["party_uid"] and party:
                 view["party"] = party
             position = positions.get(str(line["source_line_uid"]))
@@ -486,7 +492,7 @@ class Accounting:
             if row["actor_uid"]
             else "Historical posting",
             lines=self.display_lines(row, self.book.original_lines(key)),
-            canReverse=row["resource"] in ("manual", "opening")
+            canReverse=row["resource"] in ("manual", "opening", "adjustment")
             and not reversal
             and not row["original_uid"],
         )
@@ -494,6 +500,14 @@ class Accounting:
             result["reversal"] = choice(reversal[0])
         if row["original_uid"]:
             result["original"] = choice(self.journal(row["original_uid"]))
+        if row["resource"] == "adjustment":
+            result["adjustment"] = row["record_uid"]
+            result["source"] = dict(
+                kind="invoice",
+                uid=row["source_uid"],
+                version=row["source_version"],
+                display_name=row["reference"],
+            )
         if row["resource"] in KINDS and (row["resource"] != "expenses" or row["source_version"]):
             result["source"] = dict(
                 kind=KINDS[row["resource"]],
@@ -505,6 +519,8 @@ class Accounting:
 
     def plan(self, intent, token, operation):
         b = self.book
+        if isinstance(intent, schema.Adjustment):
+            return adjustments.confirm(self, intent, operation)
         if isinstance(intent, schema.Manual):
             parts = [
                 b.part("manual", item.amount, account=item.account, memo=item.description)
@@ -522,10 +538,13 @@ class Accounting:
         elif isinstance(intent, schema.Reverse):
             origin = self.journal(intent.original)
             check(
-                origin["resource"] in ("manual", "opening"),
+                origin["resource"] in ("manual", "opening", "adjustment"),
                 "Reverse this entry from the original transaction.",
             )
-            b.reverse(origin, intent.reason, intent.date, operation)
+            header = b.reverse(origin, intent.reason, intent.date, operation)
+            if origin["resource"] == "adjustment":
+                log = adjustments.journal(self, origin["record_uid"])
+                return [*b.steps(), *adjustments.effect(self, log, operation, header, "reversed")]
         else:
             check(
                 intent.source.kind in ("invoice", "payment"),
@@ -549,6 +568,11 @@ class Accounting:
             currency=self.book.code,
             date=str(header["accounting_date"]),
             description=header["description"],
+            **(
+                {"adjustment": str(header["record_uid"])}
+                if header["resource"] == "adjustment"
+                else {}
+            ),
             lines=[
                 {**line, "uid": str(index)}
                 for index, line in enumerate(self.display_lines(header, self.book.lines), 1)

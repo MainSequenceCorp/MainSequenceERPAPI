@@ -704,3 +704,32 @@ were six immutable decisions, three source observations, two mappings and
 one grant fence. Invoice, expense, payment, allocation and posting counts
 remained zero. The fixture and its dedicated runtime were stopped. No real
 record or provider was used for these tests. No push or deployment.
+
+## 30 December 2026 · Issues 33, 34 and 36
+
+Local working tree on 6651474. Verified an isolated, ready SQLite runtime
+and pinned DataSource before creation, tests and cleanup. The Finance and
+User Preferences sweep returned 172 passes, four skips and four initial
+failures. Reruns passed after preparing Catalog, the full module readiness
+fixture and an explicit Directory policy scope, and separating an overlapping
+test that counted every invoice in the database. The live Banking and
+saved debit suites require separate environments and were skipped.
+The scoped HTTP test uses test-only registration and a loopback target.
+The synthetic release mismatch test does not connect to a hosted processor.
+The shared API route registry requires plain owner signatures. Route-level
+HTTP checks retain direct admission without adding owner dependencies.
+
+Run `tests/erp/finance/test_review.py`, `tests/erp/finance/test_scoped_http.py`
+and `tests/erp/user_preferences/test_review_access.py` on the same verified
+test DataSource. Use an isolated company, set PEOPLE_LOCAL_SOURCE_UID for
+the cross-module test, and keep count-based suites sequential. To exercise
+the extended Chrome test, enable People and Finance in the shared local
+API and set ACCOUNTING_TEST_PRIVATE=1 on the existing test runner above.
+Use the journal's UTC date in fixtures around midnight.
+
+The final extended Chrome run passed against the shared API with both local
+working trees. Independent store reads confirmed four journal entries,
+the original bill postings, remaining asset cost of 60, two agreement
+revisions and the restricted component. The runner cleaned up its fixtures.
+The authenticated route tests passed after the shared registration change.
+No external processor, hosted migration or release was exercised.

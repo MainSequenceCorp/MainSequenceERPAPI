@@ -461,6 +461,10 @@ class Service:
                 )
             if row["state"] == "posted":
                 steps = self.posting_steps(resource, row, "void", reason=reason)
+                if resource=="invoices":
+                    from . import adjustments, assets
+                    steps.extend([adjustments.void_guard(uid),
+                        assets.void_guard(self.store,row["operating_company_uid"],uid)])
             values = {"state": "void", "void_reason": reason}
         else:
             raise FinanceError(422, "invalid_action", "Unknown Finance action")
@@ -685,8 +689,9 @@ class Service:
 
     @exact
     def plan_inventory_batch(self, movements):
-        from .ledger import Book, check, current, uid
         import re
+
+        from .ledger import Book, check, current, uid
 
         self.require("finance.post")
         book = Book(self, movements[0][1], movements[0][2])

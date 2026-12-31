@@ -12,7 +12,9 @@ PEOPLE_LOCAL_SOURCE_UID=75b7fd29-3b1f-565d-be8d-a3a27d643de2 .venv/bin/python -m
 ```
 
 People owns provider `src.erp.people.migrations:migration`, namespace `erp-people`,
-version table `erp_people__alembic_version`, revision 0002 and four owned tables.
+version table `erp_people__alembic_version`, revision 0003 and five owned tables.
+Revision 0003 adds the restricted history without backfilling terms or changing
+Employee records. Downgrade refuses to discard populated history.
 Revision 0002 preserves existing employment dates and permits an unknown start
 for imported staff. Downgrade requires every start date to be verified first.
 The official scaffold's version identifier is `src.erp.people.alembic_version`.

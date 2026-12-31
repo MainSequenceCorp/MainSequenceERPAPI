@@ -102,7 +102,11 @@ class Document(Input):
     version: Version
 
 
-Intent = Annotated[Manual | Reverse | Document, Field(discriminator="kind")]
+class Adjustment(Revision):
+    kind: Literal["adjustment"]
+
+
+Intent = Annotated[Manual | Reverse | Document | Adjustment, Field(discriminator="kind")]
 parse_intent = TypeAdapter(Intent)
 
 
