@@ -41,7 +41,7 @@ class TransferJobs(TransferBase):
         result = self._operation(
             operation="select",
             sql=(
-                f'WITH q AS (SELECT * FROM "{table}" WHERE {" AND ".join(clauses) if clauses else "TRUE"}), '
+                f'WITH q AS (SELECT * FROM {table} WHERE {" AND ".join(clauses) if clauses else "TRUE"}), '
                 f"paged AS (SELECT *, row_number() OVER () AS __row FROM q ORDER BY {order} {direction}, q.uid {direction} "
                 "LIMIT %(page_size)s::integer OFFSET %(page_offset)s::integer) "
                 "SELECT COALESCE((SELECT jsonb_agg(jsonb_build_object("
@@ -84,13 +84,13 @@ class TransferJobs(TransferBase):
         result = self._operation(
             operation="insert",
             sql=(
-                f'INSERT INTO "{job}" (uid, created_at, updated_at, created_by_uid, updated_by_uid, '
+                f'INSERT INTO {job} (uid, created_at, updated_at, created_by_uid, updated_by_uid, '
                 "version, direction, adapter_id, source_connection_uid, initiator_uid, status, input_manifest, mapping, "
                 "mapping_revision, plan_hash, validation_report, cancel_requested, lease_epoch) "
                 f"SELECT %(uid)s::uuid, NOW(), NOW(), %(actor_uid)s::uuid, %(actor_uid)s::uuid, "
                 "1, 'import', %(adapter_id)s, %(source_connection_uid)s::uuid, %(actor_uid)s::uuid, 'uploading', "
                 "%(manifest)s::jsonb, '{}'::jsonb, 1, NULL, %(report)s::jsonb, false, 0 "
-                f'FROM "{connection}" c WHERE c.uid=%(source_connection_uid)s::uuid '
+                f'FROM {connection} c WHERE c.uid=%(source_connection_uid)s::uuid '
                 "AND c.adapter_id=%(adapter_id)s "
                 "RETURNING *"
             ),
@@ -164,19 +164,19 @@ class TransferJobs(TransferBase):
         result = self._operation(
             operation="update",
             sql=(
-                f'WITH gate AS (SELECT j.uid FROM "{job}" AS j WHERE '
+                f'WITH gate AS (SELECT j.uid FROM {job} AS j WHERE '
                 "j.uid=%(job_uid)s::uuid AND j.initiator_uid=%(actor_uid)s::uuid "
                 "AND j.version=%(expected_version)s::bigint "
                 "AND j.status IN ('uploading','staged','needs_mapping','validated') FOR UPDATE), "
-                f'cleared AS (DELETE FROM "{transfer_row}" AS r USING gate WHERE '
+                f'cleared AS (DELETE FROM {transfer_row} AS r USING gate WHERE '
                 "r.job_uid=gate.uid RETURNING r.uid), staged AS ("
-                f'INSERT INTO "{transfer_row}" AS r (uid, job_uid, entity_type, ordinal, external_id, raw_payload, '
+                f'INSERT INTO {transfer_row} AS r (uid, job_uid, entity_type, ordinal, external_id, raw_payload, '
                 "raw_hash, state, errors, warnings, attempts, created_at, updated_at) "
                 "SELECT x.uid::uuid, gate.uid, x.entity_type, x.ordinal, x.external_id, "
                 "x.raw_payload, x.raw_hash, 'staged', '[]'::jsonb, '[]'::jsonb, 0, NOW(), NOW() "
                 "FROM gate CROSS JOIN (SELECT count(*) FROM cleared) prior "
                 "CROSS JOIN jsonb_to_recordset(%(rows)s::jsonb) AS x(uid text, entity_type text, ordinal bigint, external_id text, raw_payload jsonb, raw_hash text) RETURNING r.uid) "
-                f"UPDATE \"{job}\" AS j SET status='staged', "
+                f"UPDATE {job} AS j SET status='staged', "
                 "input_manifest=%(manifest)s::jsonb, mapping='{}'::jsonb, "
                 "mapping_revision=mapping_revision+1, plan_hash=NULL, "
                 "validation_report=%(report)s::jsonb, updated_at=NOW(), "
@@ -212,7 +212,7 @@ class TransferJobs(TransferBase):
         result = self._operation(
             operation="update",
             sql=(
-                f'UPDATE "{job}" AS j SET mapping=%(mapping)s::jsonb, mapping_revision=mapping_revision+1, '
+                f'UPDATE {job} AS j SET mapping=%(mapping)s::jsonb, mapping_revision=mapping_revision+1, '
                 "status='needs_mapping', plan_hash=NULL, validation_report=jsonb_build_object('counts', "
                 "COALESCE(validation_report->'counts','{}'::jsonb)), updated_at=NOW(), updated_by_uid=%(actor_uid)s::uuid, "
                 "version=version+1 WHERE j.uid=%(job_uid)s::uuid "
@@ -304,7 +304,7 @@ class TransferJobs(TransferBase):
         result = self._operation(
             operation="update",
             sql=(
-                f'UPDATE "{job}" AS j SET status=%(status)s, cancel_requested=%(cancel)s::boolean, '
+                f'UPDATE {job} AS j SET status=%(status)s, cancel_requested=%(cancel)s::boolean, '
                 "lease_holder=NULL, lease_expires_at=NULL, updated_at=NOW(), updated_by_uid=%(actor_uid)s::uuid, "
                 "version=version+1 WHERE j.uid=%(job_uid)s::uuid "
                 "AND j.initiator_uid=%(actor_uid)s::uuid AND j.status = ANY(SELECT jsonb_array_elements_text(%(allowed)s::jsonb)) RETURNING j.*"

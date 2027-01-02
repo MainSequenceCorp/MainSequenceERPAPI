@@ -1,6 +1,7 @@
 import pytest
 from pydantic import BaseModel
 
+from api.erp.collections import CollectionScopeParameters
 from api.erp.crm.discovery import resource_discovery
 from api.erp.crm.query import QueryError, parse_board_query, parse_page, parse_query
 from api.erp.crm.query_models import CollectionQuery, DiscoveryQuery
@@ -90,7 +91,7 @@ def test_query_scopes_are_pydantic_and_discovery_stays_in_api():
     assert issubclass(QueryScope, BaseModel)
     assert issubclass(CollectionQuery, BaseModel)
     assert CollectionQuery.__module__ == "api.erp.crm.query_models"
-    assert DiscoveryQuery.__module__ == "api.erp.crm.query_models"
+    assert DiscoveryQuery is CollectionScopeParameters
     discovery = resource_discovery("contacts")
     assert discovery["resource"]["item_label"] == "Contact"
     assert discovery["list"]["columns"][0]["value_path"] == "display_name"

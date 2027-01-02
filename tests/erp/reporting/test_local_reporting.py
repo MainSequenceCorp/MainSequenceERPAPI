@@ -319,8 +319,8 @@ def test_http_contracts_fresh_process_and_independent_migration(reporting):
 
     f = reporting
     d = f["definition"]()
-    assert upgrade_application("src.erp.reporting.migrations:migration")["revision"] == "0001"
-    assert {m.__metatable_namespace__ for m in MODELS} == {"erp-reporting"}
+    assert upgrade_application("src.erp.reporting.migrations:migration")["revision"] == "ns0001"
+    assert {m.__metatable_namespace__ for m in MODELS} == {"erp_reporting"}
     code = """import sys
 from metatables import configure_local_client
 configure_local_client()
@@ -346,7 +346,7 @@ print(Store(local_only=True).read(select(Definition.uid).where(Definition.uid==U
     ) as client:
         response = client.get("/api/reporting/v1/ready/")
         assert response.status_code == 200, response.text
-        assert response.json()["schema_revision"] == "0001"
+        assert response.json()["schema_revision"] == "ns0001"
         for resource in ["definitions", "runs", "schedules"]:
             for suffix, name in [("", "resource-collection"), ("discovery/", "resource-discovery")]:
                 response = client.get(f"/api/reporting/v1/{resource}/{suffix}")

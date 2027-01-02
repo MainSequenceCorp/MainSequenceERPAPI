@@ -23,7 +23,7 @@ from src.erp.commerce.schemas import (
     SiteUpdate,
     VersionInput,
 )
-from src.erp.commerce.store import Store
+from src.erp.commerce.store import SCHEMA_REVISION, Store
 from src.erp.module_access import module_available
 from src.erp.module_access.http import install_module_admission
 from src.erp.modules import resolve_modules
@@ -142,7 +142,7 @@ def create_app(*, enabled_module=True, local=False, install_identity=True):
                 "status": "ready",
                 "module": "commerce",
                 "local": local,
-                "schema_revision": "0001",
+                "schema_revision": SCHEMA_REVISION,
                 "data_source_uid": s.store.data_source_uid,
                 "dependencies": s.dependencies.ready(),
                 "capabilities": sorted(s.capabilities),

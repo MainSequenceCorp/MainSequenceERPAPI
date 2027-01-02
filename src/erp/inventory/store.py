@@ -4,9 +4,11 @@ from functools import cached_property
 
 from metatables import MetaTable, get_runtime_status
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement, compile_sqlalchemy_statements
-from src.erp.catalog_bindings import active_catalog_rows
+from src.erp.catalog_bindings import active_catalog_rows, matches_model
 from src.erp.inventory.metatables import MODELS
 from src.erp.module_access import execute_write, guard_write
+
+SCHEMA_REVISION = "ns0001"
 
 
 def require_local_runtime():
@@ -36,19 +38,15 @@ class Store:
     @cached_property
     def data_source_uid(self):
         expected_source = require_local_runtime() if self.local_only else None
-        expected = {model.__metatable_identifier__: model.__tablename__ for model in MODELS}
-        rows = active_catalog_rows(expected, catalog=self.catalog)
+        expected = {model.__metatable_identifier__: model for model in MODELS}
+        rows = active_catalog_rows(expected.values(), catalog=self.catalog, source_uid=expected_source)
         if len(rows) != len(expected) or {row.identifier for row in rows} != set(expected):
             raise RuntimeError("Inventory migration bindings are incomplete")
         sources, providers, revisions = set(), set(), set()
         for row in rows:
             if (
-                row.physical_table_name != expected[row.identifier]
-                or row.physical_schema not in (None, "", "public")
-                or row.management_mode != "platform_managed"
-                or row.schema_management_mode != "alembic_managed"
-                or row.migration_namespace != "erp-inventory"
-                or not any(ns.name == "erp-inventory" for ns in row.namespaces)
+                not matches_model(row, expected[row.identifier])
+                or row.migration_namespace != "erp_inventory"
             ):
                 raise RuntimeError(
                     "Inventory table inventory ownership does not match its provider"
@@ -58,8 +56,8 @@ class Store:
             revisions.add(row.alembic_revision)
         if (
             len(sources) != 1
-            or providers != {"src.erp.inventory:erp-inventory"}
-            or revisions != {"0002"}
+            or providers != {"src.erp.inventory:erp_inventory"}
+            or revisions != {SCHEMA_REVISION}
             or None in providers
         ):
             raise RuntimeError(

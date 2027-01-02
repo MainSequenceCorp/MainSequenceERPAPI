@@ -18,13 +18,13 @@ from sqlalchemy import (
     Uuid,
     text,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable
 
-OWNER_NAMESPACE = "erp-user-preferences"
-POLICY_NAMESPACE = "erp-module-policy"
-ADMISSION_NAMESPACE = "erp-module-admission"
+OWNER_NAMESPACE = "erp_user_preferences"
+POLICY_NAMESPACE = "erp_module_policy"
+ADMISSION_NAMESPACE = "erp_module_admission"
 
 
 def field(label, description, column_type, **kwargs):
@@ -38,14 +38,6 @@ class Base(DeclarativeBase):
 class Owned:
     __metatable_namespace__ = OWNER_NAMESPACE
     __metatable_labels__ = ["erp", "user-preferences"]
-
-    @declared_attr
-    def __tablename__(cls):
-        return "erp_user_preferences__" + cls.__name__.lower()
-
-    @declared_attr
-    def __metatable_identifier__(cls):
-        return "erp_user_preferences." + cls.__name__.lower()
 
 
 class ScopeFields:
@@ -64,9 +56,12 @@ class UpdatedFields:
 
 
 class UserPreference(Owned, ScopeFields, UpdatedFields, PlatformManagedMetaTable, Base):
-    __metatable_description__ = (
-        "Private ERP sidebar preferences owned by one person in one Organization Environment."
-    )
+    __tablename__ = "user_preference"
+    __metatable_namespace__ = OWNER_NAMESPACE
+    __metatable_identifier__ = "erp_user_preferences.userpreference"
+    __metatable_description__ = "One row per person's saved navigation choices in an ERP environment. The application uses these private choices to display the sidebar."
+    __metatable_concept_name__ = "ERP Navigation Preference"
+    __metatable_labels__ = ["navigation", "settings"]
     __table_args__ = (
         UniqueConstraint("environment_uid", "person_uid", name="uq_erp_preferences_scope_person"),
         CheckConstraint("version > 0", name="ck_erp_preferences_version"),
@@ -83,8 +78,12 @@ class UserPreference(Owned, ScopeFields, UpdatedFields, PlatformManagedMetaTable
 
 
 class EnvironmentModuleActivation(Owned, UpdatedFields, PlatformManagedMetaTable, Base):
-    __metatable_namespaces__ = (POLICY_NAMESPACE,)
-    __metatable_description__ = "Administrator policy selecting the optional ERP modules active in one Organization Environment."
+    __tablename__ = "environment_module_activation"
+    __metatable_namespace__ = POLICY_NAMESPACE
+    __metatable_identifier__ = "erp_user_preferences.environmentmoduleactivation"
+    __metatable_description__ = "One row per environment's selection of optional ERP modules. Administrators control which modules are available."
+    __metatable_concept_name__ = "ERP Module Selection"
+    __metatable_labels__ = ["modules", "settings"]
     __table_args__ = (CheckConstraint("version > 0", name="ck_erp_activation_version"),)
     environment_uid: Mapped[UUID] = field(
         "Environment",
@@ -113,7 +112,12 @@ class EnvironmentModuleActivation(Owned, UpdatedFields, PlatformManagedMetaTable
 
 
 class ModuleActivationChange(Owned, ScopeFields, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "Append-only audit with previous and new optional ERP module settings for administrator changes."
+    __tablename__ = "module_activation_change"
+    __metatable_namespace__ = OWNER_NAMESPACE
+    __metatable_identifier__ = "erp_user_preferences.moduleactivationchange"
+    __metatable_description__ = "One row per change to the optional modules available in an environment. The administration history records both the previous and new selection."
+    __metatable_concept_name__ = "ERP Module Selection Change"
+    __metatable_labels__ = ["modules", "audit"]
     __table_args__ = (
         UniqueConstraint("environment_uid", "request_uid", name="uq_erp_activation_scope_request"),
         CheckConstraint("version > 0", name="ck_erp_activation_change_version"),
@@ -142,9 +146,12 @@ class ModuleActivationChange(Owned, ScopeFields, PlatformManagedMetaTable, Base)
 
 
 class IntegrationActivationChange(Owned, ScopeFields, PlatformManagedMetaTable, Base):
-    __metatable_description__ = (
-        "Append-only audit of administrator changes to one optional ERP integration."
-    )
+    __tablename__ = "integration_activation_change"
+    __metatable_namespace__ = OWNER_NAMESPACE
+    __metatable_identifier__ = "erp_user_preferences.integrationactivationchange"
+    __metatable_description__ = "One row per change to an optional integration made by an administrator. The history identifies the affected ERP environment and integration."
+    __metatable_concept_name__ = "ERP Integration Change"
+    __metatable_labels__ = ["integrations", "audit"]
     __table_args__ = (
         UniqueConstraint(
             "environment_uid", "request_uid", name="uq_erp_integration_activation_scope_request"
@@ -178,10 +185,12 @@ class IntegrationActivationChange(Owned, ScopeFields, PlatformManagedMetaTable, 
 
 
 class ModuleAdmissionLock(Owned, PlatformManagedMetaTable, Base):
-    __metatable_namespaces__ = (ADMISSION_NAMESPACE,)
-    __metatable_description__ = (
-        "Environment lock for ordering activation changes and same-source business transactions."
-    )
+    __tablename__ = "module_admission_lock"
+    __metatable_namespace__ = ADMISSION_NAMESPACE
+    __metatable_identifier__ = "erp_user_preferences.moduleadmissionlock"
+    __metatable_description__ = "One row per environment controlling changes to available modules. ERP coordinates activation changes with work already in progress."
+    __metatable_concept_name__ = "ERP Module Admission Lock"
+    __metatable_labels__ = ["modules", "processing"]
     environment_uid: Mapped[UUID] = field(
         "Environment",
         "Organization Environment that shares this transaction lock.",
@@ -194,10 +203,12 @@ class ModuleAdmissionLock(Owned, PlatformManagedMetaTable, Base):
 
 
 class ConnectorRegistryRevision(Owned, PlatformManagedMetaTable, Base):
-    __metatable_namespaces__ = (POLICY_NAMESPACE,)
-    __metatable_description__ = (
-        "An immutable ERP connector registry publication, including its approved runtime bindings."
-    )
+    __tablename__ = "connector_registry_revision"
+    __metatable_namespace__ = POLICY_NAMESPACE
+    __metatable_identifier__ = "erp_user_preferences.connectorregistryrevision"
+    __metatable_description__ = "One row per published version of the connector registry. ERP preserves the approved service locations for that release."
+    __metatable_concept_name__ = "ERP Connector Registry Publication"
+    __metatable_labels__ = ["integrations", "history"]
     __table_args__ = (CheckConstraint("revision > 0", name="ck_erp_registry_revision"),)
     environment_uid: Mapped[UUID] = field(
         "Environment", "Verified Environment that owns this publication.", Uuid(), primary_key=True
@@ -221,7 +232,12 @@ class ConnectorRegistryRevision(Owned, PlatformManagedMetaTable, Base):
 
 
 class IntakeReceipt(Owned, ScopeFields, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "Short-lived upstream evidence accepted for one ERP workflow, person and installation."
+    __tablename__ = "intake_receipt"
+    __metatable_namespace__ = OWNER_NAMESPACE
+    __metatable_identifier__ = "erp_user_preferences.intakereceipt"
+    __metatable_description__ = "One row per item of source evidence accepted for an ERP workflow. The receipt is valid for a limited time for one person and installation."
+    __metatable_concept_name__ = "Workflow Intake Receipt"
+    __metatable_labels__ = ["imports", "access"]
     uid: Mapped[str] = field("Receipt", "Scoped content reference.", String(64), primary_key=True)
     installation_uid: Mapped[UUID] = field("Installation", "Approved connector installation.", Uuid())
     binding_key: Mapped[str] = field("Binding", "Authorized ERP workflow binding.", String(128))
@@ -234,10 +250,12 @@ class IntakeReceipt(Owned, ScopeFields, PlatformManagedMetaTable, Base):
 
 
 class ConnectorInstallation(Owned, ScopeFields, UpdatedFields, PlatformManagedMetaTable, Base):
-    __metatable_description__ = (
-        "One row per ERP connector installation. Records its publishing branch and whether "
-        "ERP allows connector configuration and business operations."
-    )
+    __tablename__ = "connector_installation"
+    __metatable_namespace__ = OWNER_NAMESPACE
+    __metatable_identifier__ = "erp_user_preferences.connectorinstallation"
+    __metatable_description__ = "One row per connector installed in ERP. Administrators control whether staff can configure it and use its business functions."
+    __metatable_concept_name__ = "ERP Connector Installation"
+    __metatable_labels__ = ["integrations", "settings"]
     __table_args__ = (
         UniqueConstraint("environment_uid", "connector_key", name="uq_erp_connector_installation"),
         CheckConstraint("version > 0", name="ck_erp_connector_installation_version"),
@@ -269,13 +287,15 @@ class ConnectorInstallation(Owned, ScopeFields, UpdatedFields, PlatformManagedMe
 
 
 class ConnectorDeployment(Owned, ScopeFields, PlatformManagedMetaTable, Base):
-    __metatable_description__ = (
-        "One row per registered ERP connector installation. Records its verified configuration "
-        "site, optional API identity, required ERP modules, and optional MCP server and Main Sequence Agent."
-    )
+    __tablename__ = "connector_deployment"
+    __metatable_namespace__ = OWNER_NAMESPACE
+    __metatable_identifier__ = "erp_user_preferences.connectordeployment"
+    __metatable_description__ = "One row per registered connector installation with verified deployment details. ERP records the configuration site, required modules and available services."
+    __metatable_concept_name__ = "ERP Connector Deployment"
+    __metatable_labels__ = ["integrations", "deployment"]
     __table_args__ = (CheckConstraint("version > 0", name="ck_erp_connector_deployment_version"),)
     installation_uid: Mapped[UUID] = mapped_column(
-        Uuid(), ForeignKey("erp_user_preferences__connectorinstallation.uid"),
+        Uuid(), ForeignKey("erp_user_preferences.connector_installation.uid"),
         primary_key=True,
         info={"label": "Installation", "description": "ERP installation this deployment updates."},
     )
@@ -323,10 +343,12 @@ class ConnectorDeployment(Owned, ScopeFields, PlatformManagedMetaTable, Base):
 
 
 class ConnectorCatalogChange(Owned, ScopeFields, PlatformManagedMetaTable, Base):
-    __metatable_description__ = (
-        "One row per committed ERP connector deployment or catalog settings change. "
-        "Records the verified actor and affected catalog state."
-    )
+    __tablename__ = "connector_catalog_change"
+    __metatable_namespace__ = OWNER_NAMESPACE
+    __metatable_identifier__ = "erp_user_preferences.connectorcatalogchange"
+    __metatable_description__ = "One row per approved change to a connector deployment or its catalog settings. The administration history preserves which catalog state was affected."
+    __metatable_concept_name__ = "ERP Connector Catalog Change"
+    __metatable_labels__ = ["integrations", "audit"]
     __table_args__ = (
         UniqueConstraint("installation_uid", "version", name="uq_erp_connector_change_version"),
         Index("uq_erp_connector_activation_request", "environment_uid", "request_uid", unique=True),
@@ -334,7 +356,7 @@ class ConnectorCatalogChange(Owned, ScopeFields, PlatformManagedMetaTable, Base)
     )
     uid: Mapped[UUID] = field("Change", "Unique identity of this catalog audit change.", Uuid(), primary_key=True)
     installation_uid: Mapped[UUID] = mapped_column(
-        Uuid(), ForeignKey("erp_user_preferences__connectorinstallation.uid"),
+        Uuid(), ForeignKey("erp_user_preferences.connector_installation.uid"),
         info={"label": "Installation", "description": "ERP installation affected by this audit change."},
     )
     actor_uid: Mapped[UUID] = field(

@@ -21,21 +21,22 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base
 
 
 class Contact(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "contact")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "contact"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__contact"
-    __metatable_description__ = "One tracked person, with typed email/phone arrays."
-    __metatable_labels__ = ["crm", "contact"]
+    __metatable_description__ = "One row per person tracked by a sales team. CRM records contact methods and the current relationship with the team."
+    __metatable_concept_name__ = "CRM Contact"
+    __metatable_labels__ = ["sales", "contacts"]
     __table_args__ = (
         ForeignKeyConstraint(
             ["company_uid"],
-            ["mainsequence_crm__company.uid"],
+            ["mainsequence_crm.company.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__contact_company_uid",
         ),

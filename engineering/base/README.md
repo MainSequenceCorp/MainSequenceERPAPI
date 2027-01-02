@@ -18,8 +18,11 @@ are in [verification](verification.md). The user has now authorized CRM extracti
 | Technical module registration only | `src/erp/modules.py` |
 
 Base owns eleven editable resources plus immutable number allocations and audit
-events. Its provider is `src.erp.base.migrations:migration`, namespace `erp-base`,
-table prefix `erp_base__`, and version table `erp_base__alembic_version`.
+events. Its provider is `src.erp.base.migrations:migration`, namespace `erp_base`,
+active baseline `ns0001` and version table `erp_base.alembic_version`.
+The SQLite dialect adds the physical prefix. Keep short model names.
+Apply Base before Finance and seed reference data independently.
+See [ADR 0010](../architecture/adr/0010-metatables-namespace-baselines.md).
 Do not import CRM, add Base tables to another module's metadata, modify an applied
 revision, or create tables at startup. Subsequent schema changes require a new
 Base revision and an updated readiness expectation.

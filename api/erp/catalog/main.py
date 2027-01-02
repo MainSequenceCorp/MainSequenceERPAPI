@@ -14,7 +14,7 @@ from mainsequence.server.fastapi import install_request_identity
 from src.erp.catalog.metatables import RESOURCES, AuditEvent
 from src.erp.catalog.schemas import INPUTS, ConvertInput, VersionInput
 from src.erp.catalog.service import CatalogError, Service
-from src.erp.catalog.store import Store
+from src.erp.catalog.store import SCHEMA_REVISION, Store
 from src.erp.module_access.http import collection_route, install_module_admission
 from src.erp.modules import resolve_modules
 
@@ -118,7 +118,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
             return {
                 "status": "ready",
                 "module": "catalog",
-                "schema_revision": "0002",
+                "schema_revision": SCHEMA_REVISION,
                 "local": local,
                 "data_source_uid": current.store.data_source_uid,
                 "capabilities": sorted(current.capabilities),

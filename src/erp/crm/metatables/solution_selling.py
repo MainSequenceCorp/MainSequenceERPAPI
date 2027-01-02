@@ -18,7 +18,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 from src.erp.display_names import display_label
 
 from .base import Base, VersionedRecord
@@ -26,28 +26,29 @@ from .base import column_info as _info
 
 
 class SolutionSelling(VersionedRecord, PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "solution_selling")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "solution_selling"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__solution_selling"
-    __metatable_description__ = "Maintained Solution Selling assessment of one Deal."
-    __metatable_labels__ = ["crm", "solution-selling"]
+    __metatable_description__ = "One row per assessment of a potential sale using Solution Selling. CRM records the sales team's current evaluation."
+    __metatable_concept_name__ = "Opportunity Assessment"
+    __metatable_labels__ = ["sales", "solution-selling"]
     __table_args__ = (
         ForeignKeyConstraint(
             ["deal_uid", "company_uid"],
-            ["mainsequence_crm__deal.uid", "mainsequence_crm__deal.company_uid"],
+            ["mainsequence_crm.deal.uid", "mainsequence_crm.deal.company_uid"],
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
-            ["company_uid"], ["mainsequence_crm__company.uid"], ondelete="RESTRICT"
+            ["company_uid"], ["mainsequence_crm.company.uid"], ondelete="RESTRICT"
         ),
         ForeignKeyConstraint(
-            ["pain_contact_uid"], ["mainsequence_crm__contact.uid"], ondelete="RESTRICT"
+            ["pain_contact_uid"], ["mainsequence_crm.contact.uid"], ondelete="RESTRICT"
         ),
         ForeignKeyConstraint(
-            ["power_contact_uid"], ["mainsequence_crm__contact.uid"], ondelete="RESTRICT"
+            ["power_contact_uid"], ["mainsequence_crm.contact.uid"], ondelete="RESTRICT"
         ),
         ForeignKeyConstraint(
-            ["sponsor_contact_uid"], ["mainsequence_crm__contact.uid"], ondelete="RESTRICT"
+            ["sponsor_contact_uid"], ["mainsequence_crm.contact.uid"], ondelete="RESTRICT"
         ),
         UniqueConstraint("deal_uid"),
         CheckConstraint("version > 0"),
@@ -104,11 +105,12 @@ class SolutionSelling(VersionedRecord, PlatformManagedMetaTable, Base):
 
 
 class SolutionSellingProspectingProfile(VersionedRecord, PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "solution_selling_prospecting_profile")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "solution_selling_prospecting_profile"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__solution_selling_prospecting_profile"
-    __metatable_description__ = "Reusable role and potential-pain hypothesis, not a Contact."
-    __metatable_labels__ = ["crm", "solution-selling", "prospecting"]
+    __metatable_description__ = "One row per reusable hypothesis about a potential buyer's role and needs. The sales team uses these profiles to guide prospecting."
+    __metatable_concept_name__ = "Prospecting Profile"
+    __metatable_labels__ = ["sales", "prospecting"]
     __table_args__ = (
         CheckConstraint("version > 0"),
         CheckConstraint("length(trim(name)) > 0"),
@@ -165,22 +167,23 @@ class SolutionSellingProspectingProfile(VersionedRecord, PlatformManagedMetaTabl
 
 
 class SolutionSellingLead(VersionedRecord, PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "solution_selling_lead")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "solution_selling_lead"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__solution_selling_lead"
-    __metatable_description__ = "Prospecting effort for an existing Contact."
-    __metatable_labels__ = ["crm", "solution-selling", "lead"]
+    __metatable_description__ = "One row per prospecting effort for an existing contact. CRM tracks each effort separately from the person's profile."
+    __metatable_concept_name__ = "Sales Lead"
+    __metatable_labels__ = ["sales", "prospecting"]
     __table_args__ = (
         ForeignKeyConstraint(
-            ["contact_uid"], ["mainsequence_crm__contact.uid"], ondelete="RESTRICT"
+            ["contact_uid"], ["mainsequence_crm.contact.uid"], ondelete="RESTRICT"
         ),
         ForeignKeyConstraint(
             ["profile_uid"],
-            ["mainsequence_crm__solution_selling_prospecting_profile.uid"],
+            ["mainsequence_crm.solution_selling_prospecting_profile.uid"],
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
-            ["next_task_uid"], ["mainsequence_crm__task.uid"], ondelete="RESTRICT"
+            ["next_task_uid"], ["mainsequence_crm.task.uid"], ondelete="RESTRICT"
         ),
         UniqueConstraint("contact_uid"),
         CheckConstraint("version > 0"),
@@ -217,21 +220,22 @@ class SolutionSellingLead(VersionedRecord, PlatformManagedMetaTable, Base):
 
 
 class SolutionSellingDiagnosis(VersionedRecord, PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "solution_selling_diagnosis")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "solution_selling_diagnosis"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__solution_selling_diagnosis"
-    __metatable_description__ = "Nine-cell diagnosis tied to an Interaction and Contact."
-    __metatable_labels__ = ["crm", "solution-selling", "diagnosis"]
+    __metatable_description__ = "One row per nine-part assessment of a conversation with a contact. CRM records the diagnosis made using Solution Selling."
+    __metatable_concept_name__ = "Sales Diagnosis"
+    __metatable_labels__ = ["sales", "solution-selling"]
     __table_args__ = (
         ForeignKeyConstraint(
-            ["interaction_uid"], ["mainsequence_crm__interaction.uid"], ondelete="RESTRICT"
+            ["interaction_uid"], ["mainsequence_crm.interaction.uid"], ondelete="RESTRICT"
         ),
         ForeignKeyConstraint(
-            ["contact_uid"], ["mainsequence_crm__contact.uid"], ondelete="RESTRICT"
+            ["contact_uid"], ["mainsequence_crm.contact.uid"], ondelete="RESTRICT"
         ),
         ForeignKeyConstraint(
             ["solution_selling_uid"],
-            ["mainsequence_crm__solution_selling.uid"],
+            ["mainsequence_crm.solution_selling.uid"],
             ondelete="RESTRICT",
         ),
         CheckConstraint("version > 0"),
@@ -262,11 +266,12 @@ class SolutionSellingDiagnosis(VersionedRecord, PlatformManagedMetaTable, Base):
 
 
 class SolutionSellingPrompter(VersionedRecord, PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "solution_selling_prompter")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "solution_selling_prompter"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__solution_selling_prompter"
-    __metatable_description__ = "Reusable content template rendered only on demand."
-    __metatable_labels__ = ["crm", "solution-selling", "prompter"]
+    __metatable_description__ = "One row per reusable Solution Selling content template. CRM prepares the text when a sales team member requests it."
+    __metatable_concept_name__ = "Solution Selling Template"
+    __metatable_labels__ = ["solution-selling", "templates"]
     __table_args__ = (
         CheckConstraint("version > 0"),
         CheckConstraint("length(trim(name)) > 0"),

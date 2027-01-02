@@ -50,10 +50,10 @@ class ContactAffiliations(GovernedGateway):
             raise ValueError("Select a different company or end the previous period")
         command_uid = uuid.uuid4()
         new_uid = uuid.uuid4()
-        contact = MODELS["contact"].__tablename__
-        company = MODELS["company"].__tablename__
-        affiliation = MODELS["contact_company_affiliation"].__tablename__
-        activity = MODELS["activity_event"].__tablename__
+        contact = MODELS["contact"].sql_name(dialect="postgresql")
+        company = MODELS["company"].sql_name(dialect="postgresql")
+        affiliation = MODELS["contact_company_affiliation"].sql_name(dialect="postgresql")
+        activity = MODELS["activity_event"].sql_name(dialect="postgresql")
         params = {
             **data,
             "actor_uid": str(actor_uid),
@@ -66,23 +66,23 @@ class ContactAffiliations(GovernedGateway):
             "event_uid": str(uuid.uuid5(command_uid, "activity")),
         }
         sql = (
-            f'WITH gate AS (UPDATE "{contact}" c SET '
+            f'WITH gate AS (UPDATE {contact} c SET '
             "company_uid=%(new_company_uid)s::uuid,version=c.version+1,"
             "updated_at=NOW(),updated_by_uid=%(actor_uid)s::uuid "
             "WHERE c.uid=%(contact_uid)s::uuid AND c.archived_at IS NULL "
             "AND c.version=%(expected_contact_version)s::bigint AND ("
             "%(old_uid)s::uuid IS NULL AND NOT EXISTS ("
-            f'SELECT 1 FROM "{affiliation}" existing WHERE '
+            f'SELECT 1 FROM {affiliation} existing WHERE '
             "existing.contact_uid=%(contact_uid)s::uuid AND existing.is_primary "
             "AND existing.archived_at IS NULL) OR EXISTS ("
-            f'SELECT 1 FROM "{affiliation}" existing WHERE '
+            f'SELECT 1 FROM {affiliation} existing WHERE '
             "existing.uid=%(old_uid)s::uuid AND existing.contact_uid=%(contact_uid)s::uuid "
             "AND existing.version=%(old_version)s::bigint AND existing.is_primary "
             "AND existing.archived_at IS NULL)) AND (%(new_company_uid)s::uuid IS NULL OR EXISTS ("
-            f'SELECT 1 FROM "{company}" target WHERE '
+            f'SELECT 1 FROM {company} target WHERE '
             "target.uid=%(new_company_uid)s::uuid AND target.archived_at IS NULL)) "
             "RETURNING c.uid), "
-            f'old_demoted AS (UPDATE "{affiliation}" a SET is_primary=FALSE, '
+            f'old_demoted AS (UPDATE {affiliation} a SET is_primary=FALSE, '
             "status=%(previous_status)s,ended_period=%(previous_ended_period)s,"
             "version=a.version+1,updated_at=NOW(),updated_by_uid=%(actor_uid)s::uuid "
             "FROM gate WHERE a.uid=%(old_uid)s::uuid "
@@ -90,7 +90,7 @@ class ContactAffiliations(GovernedGateway):
             "contact_changed AS (SELECT gate.uid FROM gate WHERE "
             "(%(old_uid)s::uuid IS NULL OR (SELECT count(*) FROM old_demoted)=1) "
             "), "
-            f'new_affiliation AS (INSERT INTO "{affiliation}" '
+            f'new_affiliation AS (INSERT INTO {affiliation} '
             "(uid,contact_uid,company_uid,created_at,updated_at,created_by_uid,"
             "updated_by_uid,version,archived_at,status,is_primary,started_period,ended_period,job_title) "
             "SELECT %(new_uid)s::uuid,contact_changed.uid,"
@@ -98,7 +98,7 @@ class ContactAffiliations(GovernedGateway):
             "1,NULL,'current',TRUE,%(new_started_period)s,NULL,%(new_job_title)s "
             "FROM contact_changed CROSS JOIN (SELECT count(*) FROM old_demoted) prior "
             "WHERE %(new_company_uid)s::uuid IS NOT NULL RETURNING uid) "
-            f'INSERT INTO "{activity}" '
+            f'INSERT INTO {activity} '
             "(uid,entity_type,entity_uid,kind,occurred_at,recorded_at,actor_uid,"
             "origin,command_uid,summary,changes,source_attribution) "
             "SELECT %(event_uid)s::uuid,'contact',contact_changed.uid,"
@@ -126,10 +126,10 @@ class ContactAffiliations(GovernedGateway):
         data = validate_payload("AffiliationCreate", payload)
         command_uid = uuid.uuid4()
         affiliation_uid = uuid.uuid4()
-        contact = MODELS["contact"].__tablename__
-        company = MODELS["company"].__tablename__
-        affiliation = MODELS["contact_company_affiliation"].__tablename__
-        activity = MODELS["activity_event"].__tablename__
+        contact = MODELS["contact"].sql_name(dialect="postgresql")
+        company = MODELS["company"].sql_name(dialect="postgresql")
+        affiliation = MODELS["contact_company_affiliation"].sql_name(dialect="postgresql")
+        activity = MODELS["activity_event"].sql_name(dialect="postgresql")
         params = {
             **data,
             "actor_uid": str(actor_uid),
@@ -140,23 +140,23 @@ class ContactAffiliations(GovernedGateway):
         }
         params["company_uid"] = str(data["company_uid"])
         sql = (
-            f'WITH contact_changed AS (UPDATE "{contact}" c SET '
+            f'WITH contact_changed AS (UPDATE {contact} c SET '
             "company_uid=CASE WHEN %(is_primary)s THEN %(company_uid)s::uuid ELSE c.company_uid END, "
             "version=c.version+1, updated_at=NOW(), updated_by_uid=%(actor_uid)s::uuid "
             "WHERE c.uid=%(contact_uid)s::uuid AND c.archived_at IS NULL "
             "AND c.version=%(expected_contact_version)s::bigint "
             "AND (NOT %(is_primary)s OR c.company_uid IS NULL) AND EXISTS ("
-            f'SELECT 1 FROM "{company}" company WHERE '
+            f'SELECT 1 FROM {company} company WHERE '
             "company.uid=%(company_uid)s::uuid AND company.archived_at IS NULL) "
             "RETURNING c.uid), "
-            f'changed AS (INSERT INTO "{affiliation}" '
+            f'changed AS (INSERT INTO {affiliation} '
             "(uid,contact_uid,company_uid,created_at,updated_at,created_by_uid,"
             "updated_by_uid,version,archived_at,status,is_primary,started_period,ended_period,job_title) "
             "SELECT %(affiliation_uid)s::uuid,contact_changed.uid,"
             "%(company_uid)s::uuid,NOW(),NOW(),%(actor_uid)s::uuid,%(actor_uid)s::uuid,1,NULL,"
             "%(status)s,%(is_primary)s,%(started_period)s,%(ended_period)s,%(job_title)s "
             "FROM contact_changed RETURNING uid,contact_uid) "
-            f'INSERT INTO "{activity}" '
+            f'INSERT INTO {activity} '
             "(uid,entity_type,entity_uid,kind,occurred_at,recorded_at,actor_uid,"
             "origin,command_uid,summary,changes,source_attribution) "
             "SELECT %(event_uid)s::uuid,'contact',changed.contact_uid,"
@@ -188,9 +188,9 @@ class ContactAffiliations(GovernedGateway):
         candidate.update(data["changes"])
         validated = AffiliationFields.model_validate(candidate).model_dump(mode="json")
         command_uid = uuid.uuid4()
-        contact = MODELS["contact"].__tablename__
-        affiliation = MODELS["contact_company_affiliation"].__tablename__
-        activity = MODELS["activity_event"].__tablename__
+        contact = MODELS["contact"].sql_name(dialect="postgresql")
+        affiliation = MODELS["contact_company_affiliation"].sql_name(dialect="postgresql")
+        activity = MODELS["activity_event"].sql_name(dialect="postgresql")
         params = {
             **{
                 key: validated[key]
@@ -205,20 +205,20 @@ class ContactAffiliations(GovernedGateway):
             "event_uid": str(uuid.uuid5(command_uid, "activity")),
         }
         sql = (
-            f'WITH contact_changed AS (UPDATE "{contact}" c SET version=c.version+1, '
+            f'WITH contact_changed AS (UPDATE {contact} c SET version=c.version+1, '
             "updated_at=NOW(),updated_by_uid=%(actor_uid)s::uuid "
             "WHERE c.uid=%(contact_uid)s::uuid AND c.archived_at IS NULL "
             "AND c.version=%(expected_contact_version)s::bigint AND EXISTS ("
-            f'SELECT 1 FROM "{affiliation}" a WHERE '
+            f'SELECT 1 FROM {affiliation} a WHERE '
             "a.uid=%(affiliation_uid)s::uuid AND a.contact_uid=%(contact_uid)s::uuid "
             "AND a.archived_at IS NULL AND a.version=%(expected_version)s::bigint) RETURNING c.uid), "
-            f'changed AS (UPDATE "{affiliation}" a SET status=%(status)s, '
+            f'changed AS (UPDATE {affiliation} a SET status=%(status)s, '
             "started_period=%(started_period)s,ended_period=%(ended_period)s,"
             "job_title=%(job_title)s,version=a.version+1,updated_at=NOW(),"
             "updated_by_uid=%(actor_uid)s::uuid FROM contact_changed "
             "WHERE a.uid=%(affiliation_uid)s::uuid "
             "AND a.version=%(expected_version)s::bigint RETURNING a.uid,a.contact_uid) "
-            f'INSERT INTO "{activity}" '
+            f'INSERT INTO {activity} '
             "(uid,entity_type,entity_uid,kind,occurred_at,recorded_at,actor_uid,"
             "origin,command_uid,summary,changes,source_attribution) "
             "SELECT %(event_uid)s::uuid,'contact',changed.contact_uid,"
@@ -245,9 +245,9 @@ class ContactAffiliations(GovernedGateway):
     ) -> dict[str, Any]:
         if page_index < 0 or not 1 <= page_size <= 100:
             raise ValueError("Invalid affiliation page")
-        contact = MODELS["contact"].__tablename__
-        relation = MODELS["contact_company_affiliation"].__tablename__
-        company = MODELS["company"].__tablename__
+        contact = MODELS["contact"].sql_name(dialect="postgresql")
+        relation = MODELS["contact_company_affiliation"].sql_name(dialect="postgresql")
+        company = MODELS["company"].sql_name(dialect="postgresql")
         result = self._operation(
             operation="select",
             sql=(
@@ -255,11 +255,11 @@ class ContactAffiliations(GovernedGateway):
                 "'contact_uid',a.contact_uid,'company_uid',a.company_uid,'company_name',c.name, "
                 "'version',a.version,'status',a.status,'is_primary',a.is_primary, "
                 "'started_period',a.started_period,'ended_period',a.ended_period, "
-                f"'job_title',a.job_title) AS item FROM \"{relation}\" a "
-                f'JOIN "{company}" c ON c.uid=a.company_uid '
+                f"'job_title',a.job_title) AS item FROM {relation} a "
+                f'JOIN {company} c ON c.uid=a.company_uid '
                 "WHERE a.contact_uid=%(contact_uid)s::uuid "
                 "AND a.archived_at IS NULL "
-                f'AND EXISTS (SELECT 1 FROM "{contact}" person WHERE person.uid=a.contact_uid) '
+                f'AND EXISTS (SELECT 1 FROM {contact} person WHERE person.uid=a.contact_uid) '
                 "ORDER BY a.is_primary DESC, a.started_period DESC NULLS LAST, a.uid "
                 "LIMIT %(limit)s::integer OFFSET %(offset)s::integer"
             ),
@@ -286,8 +286,8 @@ class ContactAffiliations(GovernedGateway):
     def affiliation_detail(
         self, contact_uid: uuid.UUID, affiliation_uid: uuid.UUID
     ) -> dict[str, Any]:
-        relation = MODELS["contact_company_affiliation"].__tablename__
-        company = MODELS["company"].__tablename__
+        relation = MODELS["contact_company_affiliation"].sql_name(dialect="postgresql")
+        company = MODELS["company"].sql_name(dialect="postgresql")
         result = self._operation(
             operation="select",
             sql=(
@@ -295,8 +295,8 @@ class ContactAffiliations(GovernedGateway):
                 "'contact_uid',a.contact_uid,'company_uid',a.company_uid,'company_name',c.name, "
                 "'version',a.version,'status',a.status,'is_primary',a.is_primary, "
                 "'started_period',a.started_period,'ended_period',a.ended_period, "
-                f"'job_title',a.job_title) AS item FROM \"{relation}\" a "
-                f'JOIN "{company}" c ON c.uid=a.company_uid '
+                f"'job_title',a.job_title) AS item FROM {relation} a "
+                f'JOIN {company} c ON c.uid=a.company_uid '
                 "WHERE a.contact_uid=%(contact_uid)s::uuid "
                 "AND a.uid=%(affiliation_uid)s::uuid AND a.archived_at IS NULL"
             ),

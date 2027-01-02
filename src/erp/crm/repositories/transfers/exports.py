@@ -29,7 +29,7 @@ class TransferExports(TransferBase):
             )
             result = self._operation(
                 operation="select",
-                sql=f'SELECT to_jsonb(t) AS item FROM "{table}" t WHERE TRUE{archived} ORDER BY uid',
+                sql=f'SELECT to_jsonb(t) AS item FROM {table} t WHERE TRUE{archived} ORDER BY uid',
                 parameters={},
                 parameter_types={},
                 max_rows=20000,
@@ -44,7 +44,7 @@ class TransferExports(TransferBase):
             result = self._operation(
                 operation="select",
                 sql=(
-                    f'SELECT to_jsonb(a) AS item FROM "{table}" a '
+                    f'SELECT to_jsonb(a) AS item FROM {table} a '
                     f"WHERE TRUE{archived} ORDER BY a.uid"
                 ),
                 parameters={},
@@ -72,7 +72,7 @@ class TransferExports(TransferBase):
         result = self._operation(
             operation="insert",
             sql=(
-                f"INSERT INTO \"{job}\" (uid, created_at, updated_at, created_by_uid, updated_by_uid, version, direction, adapter_id, source_connection_uid, initiator_uid, status, input_manifest, mapping, mapping_revision, plan_hash, validation_report, cancel_requested, lease_epoch, output_manifest) VALUES (%(uid)s::uuid,NOW(),NOW(),%(actor_uid)s::uuid,%(actor_uid)s::uuid,1,'export','mainsequence-portable-v1',NULL,%(actor_uid)s::uuid,'succeeded',%(input)s::jsonb,'{{}}'::jsonb,1,NULL,%(report)s::jsonb,false,0,%(output)s::jsonb) RETURNING *"
+                f"INSERT INTO {job} (uid, created_at, updated_at, created_by_uid, updated_by_uid, version, direction, adapter_id, source_connection_uid, initiator_uid, status, input_manifest, mapping, mapping_revision, plan_hash, validation_report, cancel_requested, lease_epoch, output_manifest) VALUES (%(uid)s::uuid,NOW(),NOW(),%(actor_uid)s::uuid,%(actor_uid)s::uuid,1,'export','mainsequence-portable-v1',NULL,%(actor_uid)s::uuid,'succeeded',%(input)s::jsonb,'{{}}'::jsonb,1,NULL,%(report)s::jsonb,false,0,%(output)s::jsonb) RETURNING *"
             ),
             parameters={
                 "uid": str(job_uid),

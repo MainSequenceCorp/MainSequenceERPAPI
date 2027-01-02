@@ -19,26 +19,27 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base, VersionedRecord
 from .base import column_info as info
 
 
 class EmailThread(VersionedRecord, PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "email_thread")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "email_thread"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__email_thread"
-    __metatable_description__ = "One row per reviewed email conversation linked to a CRM Contact. Gmail conversations can be explicitly enrolled for new-reply synchronization by the mailbox owner."
-    __metatable_labels__ = ["crm", "email", "conversation"]
+    __metatable_description__ = "One row per email conversation linked to a sales contact after review. The mailbox owner may enable collection of later Gmail replies."
+    __metatable_concept_name__ = "Sales Email Thread"
+    __metatable_labels__ = ["sales", "email"]
     __table_args__ = (
         UniqueConstraint("source_key", "provider_thread_id", name="uq_crm_email_thread_source"),
         CheckConstraint("version > 0", name="ck_crm_email_thread_version"),
         CheckConstraint("NOT sync_enabled OR (provider_thread_id IS NOT NULL AND sync_after_ms IS NOT NULL)", name="ck_crm_email_thread_selection"),
         Index("ix_crm_email_thread_sync", "actor_uid", "sync_enabled", "last_synced_at"),
     )
-    contact_uid: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("mainsequence_crm__contact.uid"), nullable=False, info=info("Contact", "Reviewed Contact for this conversation."))
-    interaction_uid: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("mainsequence_crm__interaction.uid"), nullable=False, info=info("Interaction", "CRM conversation holding optional Company and Deal context."))
+    contact_uid: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("mainsequence_crm.contact.uid"), nullable=False, info=info("Contact", "Reviewed Contact for this conversation."))
+    interaction_uid: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("mainsequence_crm.interaction.uid"), nullable=False, info=info("Interaction", "CRM conversation holding optional Company and Deal context."))
     actor_uid: Mapped[uuid.UUID] = mapped_column(Uuid(), nullable=False, info=info("Mailbox owner", "Verified platform actor who selected the source conversation."))
     source_key: Mapped[str] = mapped_column(String(64), nullable=False, info=info("Source identity", "Opaque stable source-account key; contains no credential."))
     provider_thread_id: Mapped[str | None] = mapped_column(String(256), info=info("Gmail thread ID", "Mailbox-scoped Gmail conversation identifier; null for manually recorded email."))
@@ -48,11 +49,12 @@ class EmailThread(VersionedRecord, PlatformManagedMetaTable, Base):
 
 
 class EmailMessage(VersionedRecord, PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "email_message")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "email_message"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__email_message"
-    __metatable_description__ = "One row per explicitly captured email message or eligible reply in an enrolled conversation. Stores searchable sender, recipients, subject and plain-text body with manual or Gmail provenance."
-    __metatable_labels__ = ["crm", "email", "message"]
+    __metatable_description__ = "One row per email captured manually or from a conversation selected for synchronization. CRM retains the correspondence with its source and participants."
+    __metatable_concept_name__ = "Sales Email Message"
+    __metatable_labels__ = ["sales", "email"]
     __table_args__ = (
         UniqueConstraint("source_key", "provider_message_id", name="uq_crm_email_message_source"),
         CheckConstraint("version > 0", name="ck_crm_email_message_version"),
@@ -61,7 +63,7 @@ class EmailMessage(VersionedRecord, PlatformManagedMetaTable, Base):
         Index("ix_crm_email_message_thread", "thread_uid", "internal_date_ms", "uid"),
         Index("ix_crm_email_message_date", "sent_at", "uid"),
     )
-    thread_uid: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("mainsequence_crm__email_thread.uid"), nullable=False, info=info("Conversation", "Reviewed conversation this message belongs to."))
+    thread_uid: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("mainsequence_crm.email_thread.uid"), nullable=False, info=info("Conversation", "Reviewed conversation this message belongs to."))
     source_key: Mapped[str] = mapped_column(String(64), nullable=False, info=info("Source identity", "Opaque source-account identity used for duplicate prevention."))
     source: Mapped[str] = mapped_column(String(10), nullable=False, info=info("Provenance", "Manual entry or retrieval from the connected Gmail account."))
     provider_message_id: Mapped[str | None] = mapped_column(String(256), info=info("Gmail message ID", "Immutable Gmail message identifier in the source mailbox."))
@@ -78,15 +80,16 @@ class EmailMessage(VersionedRecord, PlatformManagedMetaTable, Base):
 
 
 class EmailLeadLink(VersionedRecord, PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "email_lead_link")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "email_lead_link"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__email_lead_link"
-    __metatable_description__ = "One explicit association between a shared email Interaction and a Lead for the same Contact. Message bodies remain stored once in their source conversation."
-    __metatable_labels__ = ["crm", "email", "lead", "association"]
+    __metatable_description__ = "One row per email conversation activity linked to a prospecting effort for the same contact. CRM records the link without making another copy of the message."
+    __metatable_concept_name__ = "Sales Lead Email Link"
+    __metatable_labels__ = ["email", "prospecting"]
     __table_args__ = (
         UniqueConstraint("interaction_uid", "lead_uid", name="uq_crm_email_lead_link"),
         CheckConstraint("version > 0", name="ck_crm_email_lead_link_version"),
         Index("ix_crm_email_lead_link_lead", "lead_uid", "interaction_uid"),
     )
-    interaction_uid: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("mainsequence_crm__interaction.uid"), nullable=False, info=info("Conversation", "Shared email Interaction explicitly published to this Lead."))
-    lead_uid: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("mainsequence_crm__solution_selling_lead.uid"), nullable=False, info=info("Lead", "Reviewed Lead whose Contact matches the email conversation."))
+    interaction_uid: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("mainsequence_crm.interaction.uid"), nullable=False, info=info("Conversation", "Shared email Interaction explicitly published to this Lead."))
+    lead_uid: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("mainsequence_crm.solution_selling_lead.uid"), nullable=False, info=info("Lead", "Reviewed Lead whose Contact matches the email conversation."))

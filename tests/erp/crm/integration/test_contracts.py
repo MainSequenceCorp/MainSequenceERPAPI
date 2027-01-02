@@ -15,15 +15,15 @@ ACTOR = uuid.UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 def test_dictionary_has_thirty_six_runtime_tables_without_application_tenant():
     assert len(MODELS) == len(Base.metadata.tables) == 36
     for name, model in MODELS.items():
-        assert model.__tablename__ == f"mainsequence_crm__{name}"
-        assert model.__metatable_namespace__ == "mainsequence-crm"
+        assert model.__tablename__ == name
+        assert model.__metatable_namespace__ == "mainsequence_crm"
         assert all(
             "label" in column.info and "description" in column.info
             for column in model.__table__.columns
         )
         assert "workspace_uid" not in model.__table__.columns
         assert all(
-            fk.referred_table.name != "mainsequence_crm__workspace"
+            fk.referred_table.name != "workspace"
             for fk in model.__table__.foreign_key_constraints
         )
     assert "settings" in MODELS and "workspace" not in MODELS

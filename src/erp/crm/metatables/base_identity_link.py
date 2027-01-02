@@ -16,11 +16,12 @@ def field(type_, label, description, **kwargs):
 
 
 class BaseIdentityLink(PlatformManagedMetaTable, Base):
-    __tablename__ = "mainsequence_crm__base_identity_link"
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "base_identity_link"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence-crm.base_identity_link"
-    __metatable_description__ = "One CRM profile or employment relationship linked to its shared directory identity, with extraction evidence retained for reconciliation and restart recovery."
-    __metatable_labels__ = ["contacts", "organizations", "data-migration"]
+    __metatable_description__ = "One row per link between a sales profile or employment relationship and a business directory identity. CRM retains the matching evidence for reconciliation."
+    __metatable_concept_name__ = "CRM Directory Match"
+    __metatable_labels__ = ["contacts", "identity-resolution"]
     __table_args__ = (
         UniqueConstraint("resource", "record_uid", name="uq_crm_base_identity_record"),
     )

@@ -19,18 +19,19 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 from src.erp.display_names import display_label
 
 from .base import Base
 
 
 class Company(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "company")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "company"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__company"
-    __metatable_description__ = "One organization being tracked."
-    __metatable_labels__ = ["crm", "company"]
+    __metatable_description__ = "One row per organization tracked by a sales team. CRM maintains its sales profile, industry and contact details."
+    __metatable_concept_name__ = "CRM Company"
+    __metatable_labels__ = ["sales", "organizations"]
     __table_args__ = (
         CheckConstraint("length(trim(name)) > 0", name="ck_mainsequence_crm__company_1"),
         CheckConstraint(

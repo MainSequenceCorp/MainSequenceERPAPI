@@ -29,7 +29,7 @@ class Base(DeclarativeBase):
 
 
 class Owned:
-    __metatable_namespace__ = "erp-commerce"
+    __metatable_namespace__ = "erp_commerce"
     __metatable_labels__ = ["erp", "commerce", "website"]
     uid: Mapped[UUID] = field(
         "UID", "Permanent Commerce record identifier.", Uuid(), primary_key=True
@@ -47,9 +47,12 @@ class Tracked:
 
 
 class Site(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_commerce__site"
+    __tablename__ = "site"
+    __metatable_namespace__ = "erp_commerce"
     __metatable_identifier__ = "erp_commerce.site"
-    __metatable_description__ = "One merchant website landing page with stable public slug, plain text content, company/currency and explicit draft or published visibility."
+    __metatable_description__ = "One row per merchant landing page maintained in ERP. The merchant controls the displayed content, currency and publication status."
+    __metatable_concept_name__ = "Merchant Site"
+    __metatable_labels__ = ["commerce", "websites"]
     __table_args__ = (
         CheckConstraint("state IN ('draft','published')", name="ck_commerce_site_state"),
     )
@@ -77,9 +80,12 @@ class Site(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class Offer(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_commerce__offer"
+    __tablename__ = "offer"
+    __metatable_namespace__ = "erp_commerce"
     __metatable_identifier__ = "erp_commerce.offer"
-    __metatable_description__ = "One website service offer with authoritative unit price, description, Catalog service/default-unit snapshot and publication state; unique service per site."
+    __metatable_description__ = "One row per service offered on a merchant site. The merchant sets its price per unit and whether customers can see it."
+    __metatable_concept_name__ = "Service Offer"
+    __metatable_labels__ = ["commerce", "services", "prices"]
     __table_args__ = (
         UniqueConstraint("site_uid", "item_uid", name="uq_commerce_site_service"),
         CheckConstraint("state IN ('draft','published')", name="ck_commerce_offer_state"),
@@ -88,7 +94,7 @@ class Offer(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Website",
         "Owning Commerce website.",
         Uuid(),
-        ForeignKey("erp_commerce__site.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_commerce.site.uid", ondelete="RESTRICT"),
         index=True,
     )
     item_uid: Mapped[UUID] = field("Service", "Immutable Catalog service identifier.", Uuid())
@@ -108,9 +114,12 @@ class Offer(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class PortalGrant(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_commerce__portal_grant"
+    __tablename__ = "portal_grant"
+    __metatable_namespace__ = "erp_commerce"
     __metatable_identifier__ = "erp_commerce.portal_grant"
-    __metatable_description__ = "One short-lived customer portal access grant scoped to a website and Base party, with hashed secret, expiry, revocation and version for checkout authorization."
+    __metatable_description__ = "One row per temporary authorization to use a merchant portal. The portal limits access to a specific customer and site until expiry or revocation."
+    __metatable_concept_name__ = "Customer Portal Authorization"
+    __metatable_labels__ = ["access", "commerce"]
     __table_args__ = (
         CheckConstraint("state IN ('active','revoked')", name="ck_commerce_grant_state"),
     )
@@ -118,7 +127,7 @@ class PortalGrant(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Website",
         "Owning Commerce website scope.",
         Uuid(),
-        ForeignKey("erp_commerce__site.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_commerce.site.uid", ondelete="RESTRICT"),
         index=True,
     )
     customer_uid: Mapped[UUID] = field("Customer", "Authorized existing Base party.", Uuid())
@@ -139,21 +148,24 @@ class PortalGrant(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class Checkout(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_commerce__checkout"
+    __tablename__ = "checkout"
+    __metatable_namespace__ = "erp_commerce"
     __metatable_identifier__ = "erp_commerce.checkout"
-    __metatable_description__ = "One immutable customer service checkout and frozen offer/quantity/price snapshot linked to exactly one confirmed Sales order and optional Finance invoice; original request identity supports safe recovery."
+    __metatable_description__ = "One row per completed service purchase through a merchant site. The checkout preserves the agreed quantity and price and identifies the resulting order and any invoice."
+    __metatable_concept_name__ = "Customer Checkout"
+    __metatable_labels__ = ["commerce", "transactions"]
     site_uid: Mapped[UUID] = field(
         "Website",
         "Source Commerce website.",
         Uuid(),
-        ForeignKey("erp_commerce__site.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_commerce.site.uid", ondelete="RESTRICT"),
         index=True,
     )
     grant_uid: Mapped[UUID] = field(
         "Portal grant",
         "Exact portal grant permitted to read this checkout.",
         Uuid(),
-        ForeignKey("erp_commerce__portal_grant.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_commerce.portal_grant.uid", ondelete="RESTRICT"),
         index=True,
     )
     name: Mapped[str] = field(
@@ -182,9 +194,12 @@ class Checkout(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class AuditEvent(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_commerce__audit_event"
+    __tablename__ = "audit_event"
+    __metatable_namespace__ = "erp_commerce"
     __metatable_identifier__ = "erp_commerce.audit_event"
-    __metatable_description__ = "One atomic Website and commerce audit event with resource, record, actor, action, version and changed field names; no secret values or portal tokens."
+    __metatable_description__ = "One row per recorded change to a merchant site or checkout. The commerce history records the action and the affected fields."
+    __metatable_concept_name__ = "Commerce Record Change"
+    __metatable_labels__ = ["commerce", "audit"]
     resource: Mapped[str] = field(
         "Resource", "Commerce resource collection.", String(32), index=True
     )

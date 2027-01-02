@@ -18,17 +18,18 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base
 
 
 class SourceIdentity(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "source_identity")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "source_identity"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__source_identity"
-    __metatable_description__ = "One permanent source key mapped to one current target record."
-    __metatable_labels__ = ["crm", "source-identity"]
+    __metatable_description__ = "One row per external record key recognized by CRM. The import process maps it to the current sales record."
+    __metatable_concept_name__ = "CRM Source Record Match"
+    __metatable_labels__ = ["imports", "identity-resolution"]
     __table_args__ = (
         UniqueConstraint(
             "source_connection_uid",
@@ -38,7 +39,7 @@ class SourceIdentity(PlatformManagedMetaTable, Base):
         ),
         ForeignKeyConstraint(
             ["source_connection_uid"],
-            ["mainsequence_crm__source_connection.uid"],
+            ["mainsequence_crm.source_connection.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__source_identity_source_conne",
         ),

@@ -29,14 +29,15 @@ def _catalog_rows():
                 data_source_uid=DATA_SOURCE,
                 identifier=model.__metatable_identifier__,
                 physical_table_name=model.__tablename__,
-                physical_schema=None,
+                physical_schema="mainsequence_crm",
+                relation=("mainsequence_crm", model.__tablename__),
                 provisioning_status="active",
-                namespaces=[SimpleNamespace(name="mainsequence-crm")],
-                migration_namespace="mainsequence-crm",
+                namespace="mainsequence_crm",
+                migration_namespace="mainsequence_crm",
                 management_mode="platform_managed",
                 schema_management_mode="alembic_managed",
-                migration_provider_key="crm-provider",
-                alembic_revision="0003",
+                migration_provider_key="src.crm:mainsequence_crm",
+                alembic_revision="ns0001",
             )
         )
     return rows
@@ -85,13 +86,16 @@ def test_local_runtime_is_ready_and_bootstrap_is_a_governed_read(monkeypatch, lo
         lambda statement, **kwargs: compile_sqlalchemy_statement(statement, dialect=dialect, **kwargs),
     )
 
+    settings = MODELS["settings"].sql_name(dialect=dialect)
+    pipeline = MODELS["pipeline"].sql_name(dialect=dialect)
+
     def execute(operation):
         operation = operation.model_dump(mode="json")
         operations.append(operation)
         sql = operation["statement"]["sql"]
-        if "mainsequence_crm__settings.key" in sql and "JOIN" not in sql:
+        if f"{settings}.key" in sql and "JOIN" not in sql:
             return {"rows": [{"key": "default"}]}
-        assert "JOIN" in sql and "mainsequence_crm__pipeline" in sql
+        assert "JOIN" in sql and pipeline in sql
         assert operation["dialect"] == dialect
         parameters = operation["statement"]["parameters"]
         if dialect == "sqlite":
@@ -130,7 +134,7 @@ def test_local_runtime_is_ready_and_bootstrap_is_a_governed_read(monkeypatch, lo
     }
     assert payload["default_pipeline_uid"] == str(PIPELINE)
     assert "crm.read" in payload["capabilities"]
-    assert any("mainsequence_crm__settings" in item["statement"]["sql"] for item in operations)
+    assert any(settings in item["statement"]["sql"] for item in operations)
     assert all("LIMIT" in item["statement"]["sql"] for item in operations)
     assert len(operations) == 2  # One governed settings read per request.
     assert payload["assistant"] == {

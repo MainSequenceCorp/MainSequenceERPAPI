@@ -33,7 +33,7 @@ def test_repeat_migrations_seed_and_provider_isolation(base_service):
     assert result["revision"] == SCHEMA_REVISION
     assert seed(base_service) == {"countries": 0, "languages": 0, "currencies": 0}
     assert all(
-        table.name.startswith("erp_base__") for table in migration.target_metadata.tables.values()
+        table.schema == "erp_base" and not table.name.startswith("erp_base__") for table in migration.target_metadata.tables.values()
     )
     assert all("crm" not in model.__module__ for model in RESOURCES.values())
     assert resolve_modules([]) == ()

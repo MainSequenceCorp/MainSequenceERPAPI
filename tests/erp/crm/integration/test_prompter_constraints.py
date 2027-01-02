@@ -7,15 +7,22 @@ import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from tests.erp.crm.agent.test_mcp_tools import ACTOR, Policy, WorkflowReads, app_for, call, delegated
-from tests.erp.crm.integration.test_resource_collections import SOURCE
-from tests.erp.crm.integration.test_resource_collections import collection_postgres as _postgres
 
 from api.erp.crm.main import create_app
 from metatables import MetaTableCompiledSQLOperation
 from src.erp.crm.repositories.records import VersionedRecordStore
 from src.erp.crm.solution_selling.models import PrompterConstraints, PrompterCreate
 from src.erp.crm.solution_selling.prompters import validate_draft
+from tests.erp.crm.agent.test_mcp_tools import (
+    ACTOR,
+    Policy,
+    WorkflowReads,
+    app_for,
+    call,
+    delegated,
+)
+from tests.erp.crm.integration.test_resource_collections import SOURCE
+from tests.erp.crm.integration.test_resource_collections import collection_postgres as _postgres
 
 collection_postgres = _postgres
 BASE = "/extensions/solution-selling/prompters/"
@@ -198,7 +205,7 @@ def test_real_atomic_create_update_readback_and_cleanup(
                     == 409
                 )
                 db.exec_driver_sql(
-                    "ALTER TABLE mainsequence_crm__activity_event ADD CONSTRAINT test_prompter_audit CHECK (kind <> 'updated') NOT VALID"
+                    "ALTER TABLE mainsequence_crm.activity_event ADD CONSTRAINT test_prompter_audit CHECK (kind <> 'updated') NOT VALID"
                 )
                 with pytest.raises(sa.exc.IntegrityError), db.begin_nested():
                     store.update(
@@ -213,7 +220,7 @@ def test_real_atomic_create_update_readback_and_cleanup(
                     )
                 assert client.get(path).json() == updated.json()
                 db.exec_driver_sql(
-                    "ALTER TABLE mainsequence_crm__activity_event DROP CONSTRAINT test_prompter_audit"
+                    "ALTER TABLE mainsequence_crm.activity_event DROP CONSTRAINT test_prompter_audit"
                 )
                 cleared = client.patch(
                     path,
@@ -239,7 +246,7 @@ def test_real_atomic_create_update_readback_and_cleanup(
             transaction.rollback()
         assert (
             db.exec_driver_sql(
-                "SELECT count(*) FROM mainsequence_crm__solution_selling_prompter"
+                "SELECT count(*) FROM mainsequence_crm.solution_selling_prompter"
             ).scalar_one()
             == 0
         )

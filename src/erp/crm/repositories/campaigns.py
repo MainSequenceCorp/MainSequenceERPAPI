@@ -33,7 +33,7 @@ PROGRESS_COLUMNS = (
 
 
 def _table(logical: str) -> str:
-    return f'"{MODELS[logical].__tablename__}"'
+    return MODELS[logical].sql_name(dialect="postgresql")
 
 
 def _uuids(values: list[uuid.UUID] | list[str]) -> str:

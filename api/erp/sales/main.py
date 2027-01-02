@@ -25,7 +25,7 @@ from src.erp.sales.errors import SalesError
 from src.erp.sales.metatables import AuditEvent
 from src.erp.sales.schemas import CreateInput, UpdateInput, VersionInput
 from src.erp.sales.service import Service
-from src.erp.sales.store import Store
+from src.erp.sales.store import SCHEMA_REVISION, Store
 
 from .identity import actor_and_capabilities
 
@@ -134,7 +134,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 "status": "ready",
                 "module": "sales",
                 "local": local,
-                "schema_revision": "0001",
+                "schema_revision": SCHEMA_REVISION,
                 "data_source_uid": current.store.data_source_uid,
                 "dependencies": dependencies,
                 "capabilities": sorted(current.capabilities),

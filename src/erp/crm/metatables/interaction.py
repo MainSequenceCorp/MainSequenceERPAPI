@@ -18,7 +18,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 from src.erp.display_names import display_label
 
 from .base import Base, VersionedRecord
@@ -26,20 +26,19 @@ from .base import column_info as _info
 
 
 class Interaction(VersionedRecord, PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "interaction")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "interaction"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__interaction"
-    __metatable_description__ = (
-        "A planned or completed CRM conversation, independent of methodology."
-    )
-    __metatable_labels__ = ["crm", "interaction"]
+    __metatable_description__ = "One row per planned or completed sales conversation. CRM records interactions across sales methods."
+    __metatable_concept_name__ = "Customer Interaction"
+    __metatable_labels__ = ["sales", "conversations"]
     __table_args__ = (
         ForeignKeyConstraint(
-            ["company_uid"], ["mainsequence_crm__company.uid"], ondelete="RESTRICT"
+            ["company_uid"], ["mainsequence_crm.company.uid"], ondelete="RESTRICT"
         ),
         ForeignKeyConstraint(
             ["deal_uid", "company_uid"],
-            ["mainsequence_crm__deal.uid", "mainsequence_crm__deal.company_uid"],
+            ["mainsequence_crm.deal.uid", "mainsequence_crm.deal.company_uid"],
             ondelete="RESTRICT",
         ),
         CheckConstraint("version > 0"),

@@ -8,6 +8,7 @@ import json
 import subprocess
 import sys
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -15,14 +16,38 @@ import pytest
 import sqlalchemy as sa
 from alembic import command
 
-from metatables.migrations import alembic_config_for_provider
+from metatables.migrations import alembic_config_for_provider, build_alembic_version_metatable
 from metatables.migrations.connection import migration_engine
 from src.erp.crm.migrations import migration
 
 
+def historical_config(provider, **options):
+    """Exercise the frozen pre-schema chain independently of the active head."""
+    # The old migrations inspect flat names containing double underscores.
+    # A namespace-aware inspector would hide those tables from the default schema.
+    tracker = build_alembic_version_metatable(
+        class_name="HistoricalCRMVersion",
+        namespace="crm_history",
+        identifier="historical_crm.alembic_version",
+        table_name="alembic_version",
+        schema=None,
+    )
+    versions = "src.erp.crm.migrations:versions/mainsequence_crm"
+    legacy = replace(
+        provider,
+        migration_namespace="crm_history",
+        target_metadata=sa.MetaData(),
+        metatable_models=(),
+        alembic_registry=tracker,
+        version_path=versions,
+        version_locations=(versions,),
+    )
+    return alembic_config_for_provider(legacy, **options)
+
+
 def test_prompter_revision_preserves_legacy_checks_and_reopens_in_fresh_process(tmp_path):
     database = tmp_path / "prompter-revision.sqlite"
-    config = alembic_config_for_provider(migration, sqlalchemy_url=f"sqlite:///{database}")
+    config = historical_config(migration, sqlalchemy_url=f"sqlite:///{database}")
     with migration_engine(config) as engine, engine.connect() as connection:
         config.attributes["connection"] = connection
         command.upgrade(config, "0010")
@@ -50,7 +75,8 @@ def test_prompter_revision_preserves_legacy_checks_and_reopens_in_fresh_process(
 import json, sys, sqlalchemy as sa
 from src.erp.crm.metatables import MODELS
 model = MODELS['solution_selling_prompter']
-with sa.create_engine('sqlite:///' + sys.argv[1]).connect() as db:
+from metatables.compiled_sql.sqlite import DRIVER
+with sa.create_engine(DRIVER + ':///' + sys.argv[1]).connect() as db:
     row = db.execute(sa.select(model.__table__.c.subject_template, model.__table__.c.constraints)).one()
     print(json.dumps(list(row)))
 """, str(database)], check=True, capture_output=True, text=True)
@@ -65,14 +91,14 @@ with sa.create_engine('sqlite:///' + sys.argv[1]).connect() as db:
 
 def test_prompt_revision_enforces_utf8_bytes_and_preserves_source_on_local_sqlite(tmp_path):
     database = tmp_path / "prompt-revision.sqlite"
-    config = alembic_config_for_provider(migration, sqlalchemy_url=f"sqlite:///{database}")
+    config = historical_config(migration, sqlalchemy_url=f"sqlite:///{database}")
     with migration_engine(config) as engine, engine.connect() as connection:
         config.attributes["connection"] = connection
         command.upgrade(config, "head")
         connection.commit()
         assert (
             connection.exec_driver_sql(
-                "SELECT version_num FROM mainsequence_crm__alembic_version"
+                "SELECT version_num FROM crm_history__alembic_version"
             ).scalar_one()
             == "0017"
         )
@@ -215,7 +241,7 @@ def test_revisions_upgrade_and_downgrade_on_the_local_sqlite_runtime(tmp_path):
     """
     when = datetime(2026, 9, 1, 12, tzinfo=timezone.utc)
     U, T, J, S, I = sa.Uuid(), sa.DateTime(timezone=True), sa.JSON(), sa.String(), sa.BigInteger()
-    config = alembic_config_for_provider(
+    config = historical_config(
         migration, sqlalchemy_url=f"sqlite:///{tmp_path / 'crm.sqlite'}"
     )
     with migration_engine(config) as engine, engine.connect() as connection:
@@ -339,7 +365,7 @@ def test_revisions_upgrade_and_downgrade_on_the_local_sqlite_runtime(tmp_path):
         connection.commit()
         migrate("upgrade", "head")
 
-        version = sa.text("SELECT version_num FROM mainsequence_crm__alembic_version")
+        version = sa.text("SELECT version_num FROM crm_history__alembic_version")
         assert one(version).version_num == "0017"
         settings = _table("mainsequence_crm__settings", name=S, default_currency=S)
         assert tuple(one(sa.select(settings))) == ("Legacy", "EUR")
@@ -374,7 +400,7 @@ def test_revisions_upgrade_and_downgrade_on_the_local_sqlite_runtime(tmp_path):
 
 def test_note_title_revision_preserves_legacy_data_and_reopens_in_fresh_process(tmp_path):
     database = tmp_path / "note-title.sqlite"
-    config = alembic_config_for_provider(migration, sqlalchemy_url=f"sqlite:///{database}")
+    config = historical_config(migration, sqlalchemy_url=f"sqlite:///{database}")
     table_name = "mainsequence_crm__note"
     with migration_engine(config) as engine, engine.connect() as connection:
         config.attributes["connection"] = connection
@@ -416,7 +442,8 @@ def test_note_title_revision_preserves_legacy_data_and_reopens_in_fresh_process(
 import json, sys, sqlalchemy as sa
 from src.erp.crm.metatables import MODELS
 model = MODELS['note']
-with sa.create_engine('sqlite:///' + sys.argv[1]).connect() as db:
+from metatables.compiled_sql.sqlite import DRIVER
+with sa.create_engine(DRIVER + ':///' + sys.argv[1]).connect() as db:
     row = db.execute(sa.select(model.__table__.c.title, model.__table__.c.text, model.__table__.c.version)).one()
     print(json.dumps(list(row)))
 """, str(database)], check=True, capture_output=True, text=True)

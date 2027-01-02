@@ -31,7 +31,7 @@ class Base(DeclarativeBase):
 
 
 class Owned:
-    __metatable_namespace__ = "erp-projects"
+    __metatable_namespace__ = "erp_projects"
     __metatable_labels__ = ["erp", "service-delivery", "work-records"]
     uid: Mapped[UUID] = field(
         "UID", "Permanent delivery record identifier.", Uuid(), primary_key=True
@@ -51,9 +51,12 @@ class Tracked:
 
 
 class Project(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_projects__project"
+    __tablename__ = "project"
+    __metatable_namespace__ = "erp_projects"
     __metatable_identifier__ = "erp_projects.project"
-    __metatable_description__ = "One customer service-delivery project with operating company, lifecycle, dates and optional commercial order and invoice trace, independent of CRM follow-ups."
+    __metatable_description__ = "One row per customer project undertaken by an operating company. The delivery team records dates, status and any related order or invoice."
+    __metatable_concept_name__ = "Delivery Project"
+    __metatable_labels__ = ["service-delivery", "projects"]
     __table_args__ = (
         CheckConstraint(
             "state IN ('planned','active','delivered','closed','cancelled')",
@@ -118,9 +121,12 @@ class Project(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class DeliveryTask(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_projects__task"
+    __tablename__ = "task"
+    __metatable_namespace__ = "erp_projects"
     __metatable_identifier__ = "erp_projects.delivery_task"
-    __metatable_description__ = "One delivery work item within a project, with state, planned effort in minutes, deadline and optional Base person assignment; not a CRM follow-up."
+    __metatable_description__ = "One row per work item in a customer delivery project. The project team tracks its deadline, planned minutes, status and any assigned person."
+    __metatable_concept_name__ = "Project Task"
+    __metatable_labels__ = ["service-delivery", "tasks"]
     __table_args__ = (
         CheckConstraint(
             "state IN ('todo','in_progress','blocked','done','cancelled')",
@@ -136,7 +142,7 @@ class DeliveryTask(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Project",
         "Owning delivery project identifier.",
         Uuid(),
-        ForeignKey("erp_projects__project.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_projects.project.uid", ondelete="RESTRICT"),
         index=True,
     )
     name: Mapped[str] = field("Title", "Delivery work item title.", String(200))
@@ -176,9 +182,12 @@ class DeliveryTask(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class TimeEntry(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_projects__time_entry"
+    __tablename__ = "time_entry"
+    __metatable_namespace__ = "erp_projects"
     __metatable_identifier__ = "erp_projects.time_entry"
-    __metatable_description__ = "One dated whole-minute effort entry on a delivery task, with verified actor and recorded or voided history; does not calculate employee pay or invoice amounts."
+    __metatable_description__ = "One row per record of time spent on a project task on a given date. The delivery team records whole minutes and retains voided entries."
+    __metatable_concept_name__ = "Time Entry"
+    __metatable_labels__ = ["service-delivery", "time-tracking"]
     __table_args__ = (
         CheckConstraint("state IN ('recorded','voided')", name="ck_projects_time_state"),
         CheckConstraint("minutes >= 1 AND minutes <= 1440", name="ck_projects_time_minutes"),
@@ -188,7 +197,7 @@ class TimeEntry(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Task",
         "Owning delivery work item identifier.",
         Uuid(),
-        ForeignKey("erp_projects__task.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_projects.task.uid", ondelete="RESTRICT"),
         index=True,
     )
     work_date: Mapped[date] = field(
@@ -205,9 +214,12 @@ class TimeEntry(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class AuditEvent(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_projects__audit_event"
+    __tablename__ = "audit_event"
+    __metatable_namespace__ = "erp_projects"
     __metatable_identifier__ = "erp_projects.audit_event"
-    __metatable_description__ = "One immutable actor-attributed delivery mutation with resource, version and changed fields, produced with the business operation."
+    __metatable_description__ = "One row per recorded change to project delivery records. The history identifies the action and the affected fields."
+    __metatable_concept_name__ = "Project Delivery Change"
+    __metatable_labels__ = ["service-delivery", "audit"]
     resource: Mapped[str] = field("Resource", "Projects, tasks or time entries.", String(24))
     record_uid: Mapped[UUID] = field(
         "Record", "Affected delivery record identifier.", Uuid(), index=True

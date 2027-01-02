@@ -5,17 +5,13 @@ from uuid import UUID
 
 from metatables import MetaTable
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement, compile_sqlalchemy_statements
+from src.erp.catalog_bindings import active_catalog_rows, matches_model
 
 from .errors import UserPreferencesError
 from .metatables import (
     ADMISSION_MODELS,
-    CATALOG_MODELS,
     MODELS,
     OWNER_NAMESPACE,
-    ConnectorDeployment,
-    ConnectorRegistryRevision,
-    IntakeReceipt,
-    IntegrationActivationChange,
 )
 from .scope import configured_source, require_local_runtime
 
@@ -29,7 +25,7 @@ class Store:
     @cached_property
     def data_source_uid(self):
         expected = {model.__metatable_identifier__: model for model in self.binding_models}
-        rows = MetaTable.filter(identifier__in=list(expected), provisioning_status="active")
+        rows = active_catalog_rows(self.binding_models, source_uid=self.source_uid)
         if (
             len(rows) != len(expected)
             or {row.identifier for row in rows} != set(expected)
@@ -41,25 +37,11 @@ class Store:
         return self.source_uid
 
     def _matches_binding(self, row, model):
-        expected_namespaces = {OWNER_NAMESPACE, *getattr(model, "__metatable_namespaces__", ())}
-        revisions = {
-            IntakeReceipt: {"0004", "0005", "0006", "0007"},
-            ConnectorRegistryRevision: {"0003", "0004", "0005", "0006", "0007"},
-            IntegrationActivationChange: {"0002", "0003", "0004", "0005", "0006", "0007"},
-            **{catalog_model: {"0006", "0007"} for catalog_model in CATALOG_MODELS},
-            ConnectorDeployment: {"0007"},
-        }.get(model, {"0001", "0002", "0003", "0004", "0005", "0006", "0007"})
-        # Revision 0008 adds connector API metadata without changing existing columns.
-        revisions = {"0009"} if model is ConnectorDeployment else revisions | {"0008", "0009"}
         return (
-            row.physical_table_name == model.__tablename__
-            and row.physical_schema in (None, "", "public")
-            and row.management_mode == "platform_managed"
-            and row.schema_management_mode == "alembic_managed"
+            matches_model(row, model)
             and row.migration_namespace == OWNER_NAMESPACE
-            and expected_namespaces <= {namespace.name for namespace in row.namespaces}
             and row.migration_provider_key == f"src.erp.user_preferences:{OWNER_NAMESPACE}"
-            and row.alembic_revision in revisions
+            and row.alembic_revision == "ns0001"
             and str(row.data_source_uid) == str(self.source_uid)
         )
 

@@ -40,7 +40,7 @@ from src.erp.projects.schemas import (
     VoidTime,
 )
 from src.erp.projects.service import Service
-from src.erp.projects.store import Store
+from src.erp.projects.store import SCHEMA_REVISION, Store
 
 from .identity import actor_and_capabilities
 
@@ -176,7 +176,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 "status": "ready",
                 "module": "projects",
                 "local": local,
-                "schema_revision": "0001",
+                "schema_revision": SCHEMA_REVISION,
                 "data_source_uid": svc.store.data_source_uid,
                 "dependencies": svc.dependencies.ready(),
                 "capabilities": sorted(svc.capabilities),

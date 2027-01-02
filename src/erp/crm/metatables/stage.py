@@ -19,23 +19,24 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base
 
 
 class Stage(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "stage")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "stage"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__stage"
-    __metatable_description__ = "One ordered stage in a CRM pipeline."
-    __metatable_labels__ = ["crm", "stage"]
+    __metatable_description__ = "One row per step in a sales pipeline. The CRM team determines the order in which the steps appear."
+    __metatable_concept_name__ = "Sales Stage"
+    __metatable_labels__ = ["sales", "opportunities"]
     __table_args__ = (
         UniqueConstraint("pipeline_uid", "key", name="uq_mainsequence_crm__stage_pipeline_uid_key"),
         UniqueConstraint("pipeline_uid", "uid", name="uq_mainsequence_crm__stage_pipeline_uid_uid"),
         ForeignKeyConstraint(
             ["pipeline_uid"],
-            ["mainsequence_crm__pipeline.uid"],
+            ["mainsequence_crm.pipeline.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__stage_pipeline_uid",
         ),

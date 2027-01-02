@@ -15,19 +15,18 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base
 
 
 class EntityRedirect(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "entity_redirect")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "entity_redirect"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__entity_redirect"
-    __metatable_description__ = (
-        "One retired public identity pointing to a surviving entity after a merge."
-    )
-    __metatable_labels__ = ["crm", "entity-redirect"]
+    __metatable_description__ = "One row per identity retired by a CRM merge. The sales workspace resolves old references to the surviving record."
+    __metatable_concept_name__ = "Merged CRM Identity"
+    __metatable_labels__ = ["sales", "identity-resolution"]
     __table_args__ = (
         UniqueConstraint(
             "entity_type", "from_uid", name="uq_mainsequence_crm__entity_redirect_entity_type_"

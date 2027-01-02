@@ -271,7 +271,7 @@ def test_portable_contact_export_preserves_affiliation_periods(monkeypatch):
 
     def execute(**call):
         if call["operation"] == "select":
-            if f'FROM "{MODELS["contact"].__tablename__}" t' in call["sql"]:
+            if f'FROM {MODELS["contact"].sql_name(dialect="postgresql")} t' in call["sql"]:
                 return {"rows": [{"item": {"uid": str(CONTACT), "company_uid": str(COMPANY)}}]}
             return {
                 "rows": [

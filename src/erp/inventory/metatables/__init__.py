@@ -30,7 +30,7 @@ class Base(DeclarativeBase):
 
 
 class Owned:
-    __metatable_namespace__ = "erp-inventory"
+    __metatable_namespace__ = "erp_inventory"
     __metatable_labels__ = ["erp", "inventory", "work-records"]
     uid: Mapped[UUID] = field(
         "UID", "Permanent inventory record identifier.", Uuid(), primary_key=True
@@ -58,9 +58,12 @@ class Archivable:
 
 
 class Location(Owned, Tracked, Archivable, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_inventory__location"
+    __tablename__ = "location"
+    __metatable_namespace__ = "erp_inventory"
     __metatable_identifier__ = "erp_inventory.location"
-    __metatable_description__ = "One company stock location with internal, supplier, customer, adjustment or virtual production usage; only internal locations hold physical on-hand balances."
+    __metatable_description__ = "One row per location used to track goods for a company. Inventory counts physical stock on hand at internal locations only."
+    __metatable_concept_name__ = "Stock Location"
+    __metatable_labels__ = ["inventory", "locations"]
 
     __table_args__ = (
         UniqueConstraint("operating_company_uid", "code", name="uq_inventory_location_code"),
@@ -88,9 +91,12 @@ class Location(Owned, Tracked, Archivable, PlatformManagedMetaTable, Base):
 
 
 class StockItem(Owned, Tracked, Archivable, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_inventory__stock_item"
+    __tablename__ = "stock_item"
+    __metatable_namespace__ = "erp_inventory"
     __metatable_identifier__ = "erp_inventory.stock_item"
-    __metatable_description__ = "One immutable standard-cost stock policy for a Catalog product in an operating company, with its stock-unit increment and company currency snapshot."
+    __metatable_description__ = "One row per product stocked by an operating company. Inventory records its standard cost, currency and smallest stock increment."
+    __metatable_concept_name__ = "Stock Item"
+    __metatable_labels__ = ["inventory", "products"]
 
     __table_args__ = (
         UniqueConstraint("operating_company_uid", "item_uid", name="uq_inventory_stock_policy"),
@@ -125,9 +131,12 @@ class StockItem(Owned, Tracked, Archivable, PlatformManagedMetaTable, Base):
 
 
 class Balance(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_inventory__balance"
+    __tablename__ = "balance"
+    __metatable_namespace__ = "erp_inventory"
     __metatable_identifier__ = "erp_inventory.balance"
-    __metatable_description__ = "One stock product policy at an internal location, holding nonnegative on-hand and reserved quantities in exact stock-unit ticks; available equals on hand minus reserved."
+    __metatable_description__ = "One row per stocked product at an internal location. Inventory tracks quantities on hand and reserved, with the difference available for use."
+    __metatable_concept_name__ = "Stock Balance"
+    __metatable_labels__ = ["inventory", "balances"]
 
     __table_args__ = (
         UniqueConstraint("stock_item_uid", "location_uid", name="uq_inventory_balance"),
@@ -140,14 +149,14 @@ class Balance(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Stock item",
         "Owning company product stock policy UUID.",
         Uuid(),
-        ForeignKey("erp_inventory__stock_item.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_inventory.stock_item.uid", ondelete="RESTRICT"),
         index=True,
     )
     location_uid: Mapped[UUID] = field(
         "Location",
         "Internal stock location UUID.",
         Uuid(),
-        ForeignKey("erp_inventory__location.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_inventory.location.uid", ondelete="RESTRICT"),
         index=True,
     )
     on_hand_ticks: Mapped[int] = field(
@@ -161,9 +170,12 @@ class Balance(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class Move(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_inventory__move"
+    __tablename__ = "move"
+    __metatable_namespace__ = "erp_inventory"
     __metatable_identifier__ = "erp_inventory.move"
-    __metatable_description__ = "One physical stock receipt, transfer, delivery or adjustment with exact quantity, reservation lifecycle, immutable completed snapshot and optional Sales source or compensating return."
+    __metatable_description__ = "One row per receipt, transfer, delivery, adjustment or return of goods. Inventory records the quantity and progress from reservation to completion."
+    __metatable_concept_name__ = "Stock Movement"
+    __metatable_labels__ = ["inventory", "transactions"]
 
     __table_args__ = (
         CheckConstraint(
@@ -184,21 +196,21 @@ class Move(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Stock item",
         "Company product stock policy UUID.",
         Uuid(),
-        ForeignKey("erp_inventory__stock_item.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_inventory.stock_item.uid", ondelete="RESTRICT"),
         index=True,
     )
     source_uid: Mapped[UUID] = field(
         "Source",
         "Source location UUID.",
         Uuid(),
-        ForeignKey("erp_inventory__location.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_inventory.location.uid", ondelete="RESTRICT"),
         index=True,
     )
     destination_uid: Mapped[UUID] = field(
         "Destination",
         "Destination location UUID.",
         Uuid(),
-        ForeignKey("erp_inventory__location.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_inventory.location.uid", ondelete="RESTRICT"),
         index=True,
     )
     quantity_ticks: Mapped[int] = field(
@@ -260,30 +272,33 @@ class Move(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class Entry(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_inventory__entry"
+    __tablename__ = "entry"
+    __metatable_namespace__ = "erp_inventory"
     __metatable_identifier__ = "erp_inventory.entry"
-    __metatable_description__ = "One immutable signed stock-unit quantity and standard-cost value change at an internal location caused by a completed movement; used to reconcile on-hand balances."
+    __metatable_description__ = "One row per change in quantity and value at an internal location. Inventory records the signed effect of a completed movement at standard cost."
+    __metatable_concept_name__ = "Stock Ledger Entry"
+    __metatable_labels__ = ["inventory", "accounting"]
 
     __table_args__ = (UniqueConstraint("move_uid", "location_uid", name="uq_inventory_entry"),)
     move_uid: Mapped[UUID] = field(
         "Movement",
         "Completed movement UUID.",
         Uuid(),
-        ForeignKey("erp_inventory__move.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_inventory.move.uid", ondelete="RESTRICT"),
         index=True,
     )
     stock_item_uid: Mapped[UUID] = field(
         "Stock item",
         "Company product stock policy UUID.",
         Uuid(),
-        ForeignKey("erp_inventory__stock_item.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_inventory.stock_item.uid", ondelete="RESTRICT"),
         index=True,
     )
     location_uid: Mapped[UUID] = field(
         "Location",
         "Affected internal location UUID.",
         Uuid(),
-        ForeignKey("erp_inventory__location.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_inventory.location.uid", ondelete="RESTRICT"),
         index=True,
     )
     quantity_ticks: Mapped[int] = field(
@@ -298,9 +313,12 @@ class Entry(Owned, PlatformManagedMetaTable, Base):
 
 
 class AuditEvent(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_inventory__audit_event"
+    __tablename__ = "audit_event"
+    __metatable_namespace__ = "erp_inventory"
     __metatable_identifier__ = "erp_inventory.audit_event"
-    __metatable_description__ = "One immutable inventory mutation audit event with actor, resource, version and field names, committed with the owned business operation."
+    __metatable_description__ = "One row per recorded change to inventory records. The history preserves the action, version and affected fields."
+    __metatable_concept_name__ = "Inventory Record Change"
+    __metatable_labels__ = ["inventory", "audit"]
     resource: Mapped[str] = field("Resource", "Inventory resource name.", String(24))
     record_uid: Mapped[UUID] = field("Record", "Changed Inventory record UUID.", Uuid(), index=True)
     action: Mapped[str] = field("Action", "Business command name.", String(32))

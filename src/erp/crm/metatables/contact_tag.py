@@ -14,30 +14,31 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base
 
 
 class ContactTag(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "contact_tag")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "contact_tag"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__contact_tag"
-    __metatable_description__ = "One contact-to-tag association."
-    __metatable_labels__ = ["crm", "contact-tag"]
+    __metatable_description__ = "One row per label assigned to a sales contact. CRM uses these assignments to group contacts for filtering."
+    __metatable_concept_name__ = "Contact Tag Assignment"
+    __metatable_labels__ = ["contacts", "classification"]
     __table_args__ = (
         UniqueConstraint(
             "contact_uid", "tag_uid", name="uq_mainsequence_crm__contact_tag_contact_uid_tag_"
         ),
         ForeignKeyConstraint(
             ["contact_uid"],
-            ["mainsequence_crm__contact.uid"],
+            ["mainsequence_crm.contact.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__contact_tag_contact_uid",
         ),
         ForeignKeyConstraint(
             ["tag_uid"],
-            ["mainsequence_crm__tag.uid"],
+            ["mainsequence_crm.tag.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__contact_tag_tag_uid",
         ),

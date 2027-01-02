@@ -30,7 +30,7 @@ class Base(DeclarativeBase):
 
 
 class Owned:
-    __metatable_namespace__ = "erp-people"
+    __metatable_namespace__ = "erp_people"
     __metatable_labels__ = ["erp", "workforce", "work-records"]
     uid: Mapped[UUID] = field(
         "UID", "Permanent workforce record identifier.", Uuid(), primary_key=True
@@ -50,9 +50,12 @@ class Tracked:
 
 
 class Department(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_people__department"
+    __tablename__ = "department"
+    __metatable_namespace__ = "erp_people"
     __metatable_identifier__ = "erp_people.department"
-    __metatable_description__ = "One flat workforce department within an operating company, with active or archived lifecycle and a name recorded by authorized People staff."
+    __metatable_description__ = "One row per workforce department in an operating company. The people team maintains the department name and whether it is active."
+    __metatable_concept_name__ = "Department"
+    __metatable_labels__ = ["workforce", "organizations"]
     __table_args__ = (
         UniqueConstraint("operating_company_uid", "name", name="uq_people_department_name"),
         CheckConstraint("state IN ('active','archived')", name="ck_people_department_state"),
@@ -76,9 +79,12 @@ class Department(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class Employee(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_people__employee"
+    __tablename__ = "employee"
+    __metatable_namespace__ = "erp_people"
     __metatable_identifier__ = "erp_people.employee"
-    __metatable_description__ = "One employment record for a shared person and operating company, maintained by authorized People staff with department, job title and employment dates; does not create a login or payroll record."
+    __metatable_description__ = "One row per employment relationship between a person and an operating company. The people team maintains job details, department and dates of employment."
+    __metatable_concept_name__ = "Employment"
+    __metatable_labels__ = ["workforce", "employment"]
     __table_args__ = (
         UniqueConstraint(
             "person_uid", "operating_company_uid", name="uq_people_employee_person_company"
@@ -107,7 +113,7 @@ class Employee(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Department",
         "Same-company department identifier; null when unassigned.",
         Uuid(),
-        ForeignKey("erp_people__department.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_people.department.uid", ondelete="RESTRICT"),
         index=True,
     )
     department_name: Mapped[str] = field(
@@ -132,9 +138,12 @@ class Employee(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class AbsenceRequest(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_people__absence_request"
+    __tablename__ = "absence_request"
+    __metatable_namespace__ = "erp_people"
     __metatable_identifier__ = "erp_people.absence_request"
-    __metatable_description__ = "One whole-day employee absence request with inclusive calendar dates and a recorded approval decision; no entitlement balance, working calendar or payroll deduction is calculated."
+    __metatable_description__ = "One row per request for whole days away from work. The people team records the inclusive date range and any approval decision."
+    __metatable_concept_name__ = "Absence Request"
+    __metatable_labels__ = ["workforce", "absences"]
     __table_args__ = (
         CheckConstraint(
             "state IN ('draft','submitted','approved','rejected','cancelled')",
@@ -152,7 +161,7 @@ class AbsenceRequest(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Employee",
         "Owning employment record identifier.",
         Uuid(),
-        ForeignKey("erp_people__employee.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_people.employee.uid", ondelete="RESTRICT"),
         index=True,
     )
     employee_name: Mapped[str] = field(
@@ -182,9 +191,12 @@ class AbsenceRequest(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class AuditEvent(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_people__audit_event"
+    __tablename__ = "audit_event"
+    __metatable_namespace__ = "erp_people"
     __metatable_identifier__ = "erp_people.audit_event"
-    __metatable_description__ = "One immutable actor-attributed workforce mutation with resource, version and changed fields, produced with the business operation."
+    __metatable_description__ = "One row per recorded change to workforce records. The history preserves the action, record version and affected fields."
+    __metatable_concept_name__ = "Workforce Record Change"
+    __metatable_labels__ = ["workforce", "audit"]
     context: Mapped[dict] = field(
         "Context", "Optional public operation lineage identifiers; empty when absent.", JSON()
     )
@@ -204,10 +216,12 @@ class AuditEvent(Owned, PlatformManagedMetaTable, Base):
 
 
 class PrivateRevision(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_people__private_revision"
+    __tablename__ = "private_revision"
+    __metatable_namespace__ = "erp_people"
     __metatable_identifier__ = "erp_people.private_revision"
-    __metatable_description__ = "Restricted, immutable agreement, compensation and payroll access decisions. Never part of the ordinary Employee projection."
-    __metatable_labels__ = ["erp", "people", "restricted"]
+    __metatable_description__ = "One row per restricted decision about employment terms, compensation or payroll access. The people team retains the decision history for authorized review."
+    __metatable_concept_name__ = "Restricted Workforce Decision"
+    __metatable_labels__ = ["workforce", "restricted"]
     __table_args__ = (
         UniqueConstraint(
             "environment_uid", "kind", "subject_uid", "version", name="uq_people_private_version"
@@ -220,7 +234,7 @@ class PrivateRevision(Owned, PlatformManagedMetaTable, Base):
         "Employee",
         "Employment in this company.",
         Uuid(),
-        ForeignKey("erp_people__employee.uid"),
+        ForeignKey("erp_people.employee.uid"),
         index=True,
     )
     subject_uid: Mapped[UUID] = field(

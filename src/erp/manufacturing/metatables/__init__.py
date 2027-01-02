@@ -31,7 +31,7 @@ class Base(DeclarativeBase):
 
 
 class Owned:
-    __metatable_namespace__ = "erp-manufacturing"
+    __metatable_namespace__ = "erp_manufacturing"
     __metatable_labels__ = ["erp", "manufacturing", "production"]
     uid: Mapped[UUID] = field(
         "UID", "Permanent Manufacturing record identifier.", Uuid(), primary_key=True
@@ -49,9 +49,12 @@ class Tracked:
 
 
 class Bom(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_manufacturing__bom"
+    __tablename__ = "bill_of_materials"
+    __metatable_namespace__ = "erp_manufacturing"
     __metatable_identifier__ = "erp_manufacturing.bom"
-    __metatable_description__ = "One single-level manufacturing bill of materials recipe with finished product output quantity, ordered operations and frozen active revision."
+    __metatable_description__ = "One row per manufacturing recipe for a specified quantity of finished product. Manufacturing records the sequence of operations and fixes the recipe when activated."
+    __metatable_concept_name__ = "Bill of Materials"
+    __metatable_labels__ = ["manufacturing", "production"]
     __table_args__ = (
         CheckConstraint(
             "state IN ('draft','active','archived')", name="ck_manufacturing_bom_state"
@@ -85,9 +88,12 @@ class Bom(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class BomLine(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_manufacturing__bom_line"
+    __tablename__ = "bill_of_materials_line"
+    __metatable_namespace__ = "erp_manufacturing"
     __metatable_identifier__ = "erp_manufacturing.bom_line"
-    __metatable_description__ = "One unique physical component and exact quantity per manufacturing bill of materials output batch, using its Catalog default stock unit."
+    __metatable_description__ = "One row per distinct material required for a recipe batch. Manufacturing specifies the quantity in the component's default stock unit."
+    __metatable_concept_name__ = "Bill of Materials Component"
+    __metatable_labels__ = ["manufacturing", "materials"]
     __table_args__ = (
         UniqueConstraint("bom_uid", "item_uid", name="uq_manufacturing_bom_component"),
         UniqueConstraint("bom_uid", "position", name="uq_manufacturing_bom_position"),
@@ -96,7 +102,7 @@ class BomLine(Owned, PlatformManagedMetaTable, Base):
         "Bill of materials",
         "Owning Manufacturing recipe.",
         Uuid(),
-        ForeignKey("erp_manufacturing__bom.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_manufacturing.bill_of_materials.uid", ondelete="RESTRICT"),
         index=True,
     )
     position: Mapped[int] = field("Position", "One-based component display order.", Integer())
@@ -110,9 +116,12 @@ class BomLine(Owned, PlatformManagedMetaTable, Base):
 
 
 class Production(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_manufacturing__production"
+    __tablename__ = "production"
+    __metatable_namespace__ = "erp_manufacturing"
     __metatable_identifier__ = "erp_manufacturing.production"
-    __metatable_description__ = "One full manufacturing production batch with immutable BOM and scaled material quantities, stock location references, sequential work progress and optional Finance valuation handoff."
+    __metatable_description__ = "One row per batch of finished goods planned for manufacture. Production staff track the selected recipe, scaled material requirements and work progress."
+    __metatable_concept_name__ = "Production Batch"
+    __metatable_labels__ = ["manufacturing", "production"]
     __table_args__ = (
         CheckConstraint(
             "state IN ('draft','ready','progress','done','cancelled')",
@@ -133,7 +142,7 @@ class Production(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Bill of materials",
         "Source Manufacturing recipe identifier.",
         Uuid(),
-        ForeignKey("erp_manufacturing__bom.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_manufacturing.bill_of_materials.uid", ondelete="RESTRICT"),
         index=True,
     )
     operating_company_uid: Mapped[UUID] = field(
@@ -167,9 +176,12 @@ class Production(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class WorkStep(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_manufacturing__work_step"
+    __tablename__ = "work_step"
+    __metatable_namespace__ = "erp_manufacturing"
     __metatable_identifier__ = "erp_manufacturing.work_step"
-    __metatable_description__ = "One ordered manufacturing work operation for a production batch, with start/completion actor evidence and explicitly recorded actual minutes."
+    __metatable_description__ = "One row per operation scheduled within a production batch. Manufacturing records when work starts and ends and the actual minutes reported."
+    __metatable_concept_name__ = "Production Step"
+    __metatable_labels__ = ["manufacturing", "operations"]
     __table_args__ = (
         UniqueConstraint("production_uid", "position", name="uq_manufacturing_work_position"),
         CheckConstraint(
@@ -181,7 +193,7 @@ class WorkStep(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Production order",
         "Owning Manufacturing batch.",
         Uuid(),
-        ForeignKey("erp_manufacturing__production.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_manufacturing.production.uid", ondelete="RESTRICT"),
         index=True,
     )
     name: Mapped[str] = field("Operation", "Snapshotted operation name.", String(200))
@@ -206,9 +218,12 @@ class WorkStep(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class AuditEvent(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_manufacturing__audit_event"
+    __tablename__ = "audit_event"
+    __metatable_namespace__ = "erp_manufacturing"
     __metatable_identifier__ = "erp_manufacturing.audit_event"
-    __metatable_description__ = "One immutable manufacturing recipe or production operation audit event with actor, action, resulting aggregate version and changed field names."
+    __metatable_description__ = "One row per recorded change to a recipe or production operation. Manufacturing retains the action and the affected fields."
+    __metatable_concept_name__ = "Manufacturing Record Change"
+    __metatable_labels__ = ["manufacturing", "audit"]
     resource: Mapped[str] = field(
         "Resource", "Affected recipe or production order family.", String(24)
     )

@@ -15,17 +15,18 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base
 
 
 class Tag(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "tag")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "tag"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__tag"
-    __metatable_description__ = "One reusable contact label."
-    __metatable_labels__ = ["crm", "tag"]
+    __metatable_description__ = "One row per reusable label for grouping sales contacts. CRM maintains the available choices."
+    __metatable_concept_name__ = "Contact Tag"
+    __metatable_labels__ = ["contacts", "classification"]
     __table_args__ = (
         UniqueConstraint("normalized_name", name="uq_mainsequence_crm__tag_normalized_name"),
         CheckConstraint("length(trim(name)) > 0", name="ck_mainsequence_crm__tag_1"),

@@ -30,7 +30,7 @@ from src.erp.reporting.schemas import (
 )
 from src.erp.reporting.service import Service, now
 from src.erp.reporting.sources import KINDS, configured_sources
-from src.erp.reporting.store import Store
+from src.erp.reporting.store import SCHEMA_REVISION, Store
 
 from .identity import actor_and_capabilities
 
@@ -163,7 +163,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
             s.require("reporting.read")
             return {
                 "status": "ready",
-                "schema_revision": "0001",
+                "schema_revision": SCHEMA_REVISION,
                 "source_uid": s.store.data_source_uid,
                 "local": local,
                 "capabilities": sorted(s.capabilities),

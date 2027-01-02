@@ -60,14 +60,14 @@ def test_retired_oauth_schema_belongs_only_to_the_migration_provider():
     from src.erp.crm.migrations import migration
 
     historical_tables = {
-        "mainsequence_crm__google_oauth_attempt",
-        "mainsequence_crm__google_oauth_connection",
+        "mainsequence_crm.google_oauth_attempt",
+        "mainsequence_crm.google_oauth_connection",
     }
     runtime_tables = set(Base.metadata.tables)
-    assert runtime_tables == {model.__tablename__ for model in MODELS.values()}
+    assert runtime_tables == {model.__table__.fullname for model in MODELS.values()}
     assert historical_tables.isdisjoint(runtime_tables)
     assert set(migration.target_metadata.tables) == runtime_tables | historical_tables
-    assert {model.__tablename__ for model in migration.metatable_models} == runtime_tables | historical_tables
+    assert {model.__table__.fullname for model in migration.metatable_models} == runtime_tables | historical_tables
 
 
 def test_repository_layout_keeps_http_and_ui_metadata_out_of_persistence():

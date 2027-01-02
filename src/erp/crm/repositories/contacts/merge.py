@@ -157,17 +157,17 @@ class ContactMerge(GovernedGateway):
         return preview
 
     def _merge_context(self, survivor_uid, loser_uid):
-        note = MODELS["note"].__tablename__
-        task = MODELS["task"].__tablename__
-        deal_contact = MODELS["deal_contact"].__tablename__
-        contact_tag = MODELS["contact_tag"].__tablename__
-        source_identity = MODELS["source_identity"].__tablename__
-        affiliation = MODELS["contact_company_affiliation"].__tablename__
-        participant = MODELS["campaign_participant"].__tablename__
+        note = MODELS["note"].sql_name(dialect="postgresql")
+        task = MODELS["task"].sql_name(dialect="postgresql")
+        deal_contact = MODELS["deal_contact"].sql_name(dialect="postgresql")
+        contact_tag = MODELS["contact_tag"].sql_name(dialect="postgresql")
+        source_identity = MODELS["source_identity"].sql_name(dialect="postgresql")
+        affiliation = MODELS["contact_company_affiliation"].sql_name(dialect="postgresql")
+        participant = MODELS["campaign_participant"].sql_name(dialect="postgresql")
         enrolled = self._operation(
             operation="select",
             sql=(
-                f'SELECT count(*) AS enrollments FROM "{participant}" p WHERE p.contact_uid IN '
+                f'SELECT count(*) AS enrollments FROM {participant} p WHERE p.contact_uid IN '
                 "(CAST(%(loser_uid)s AS uuid), CAST(%(survivor_uid)s AS uuid))"
             ),
             parameters={"loser_uid": str(loser_uid), "survivor_uid": str(survivor_uid)},
@@ -180,7 +180,7 @@ class ContactMerge(GovernedGateway):
             raise ResourceConflict("Contacts enrolled in a Campaign cannot be merged")
         leads = self._operation(
             operation="select",
-            sql='SELECT uid, version FROM mainsequence_crm__solution_selling_lead WHERE contact_uid IN (%(loser_uid)s::uuid, %(survivor_uid)s::uuid) ORDER BY uid',
+            sql=f'SELECT uid, version FROM {MODELS["solution_selling_lead"].sql_name(dialect="postgresql")} WHERE contact_uid IN (%(loser_uid)s::uuid, %(survivor_uid)s::uuid) ORDER BY uid',
             parameters={"loser_uid": str(loser_uid), "survivor_uid": str(survivor_uid)},
             parameter_types={}, max_rows=2,
         ).get("rows", [])
@@ -189,17 +189,17 @@ class ContactMerge(GovernedGateway):
         counts_result = self._operation(
             operation="select",
             sql=(
-                f'SELECT (SELECT count(*) FROM "{note}" n WHERE '
+                f'SELECT (SELECT count(*) FROM {note} n WHERE '
                 "n.contact_uid=CAST(%(loser_uid)s AS uuid)) AS notes, "
-                f'(SELECT count(*) FROM "{task}" t WHERE '
+                f'(SELECT count(*) FROM {task} t WHERE '
                 "t.contact_uid=CAST(%(loser_uid)s AS uuid)) AS tasks, "
-                f'(SELECT count(*) FROM "{deal_contact}" d WHERE '
+                f'(SELECT count(*) FROM {deal_contact} d WHERE '
                 "d.contact_uid=CAST(%(loser_uid)s AS uuid)) AS deals, "
-                f'(SELECT count(*) FROM "{contact_tag}" ct WHERE '
+                f'(SELECT count(*) FROM {contact_tag} ct WHERE '
                 "ct.contact_uid=CAST(%(loser_uid)s AS uuid)) AS tags, "
-                f"(SELECT count(*) FROM \"{source_identity}\" si WHERE si.entity_type='contact' "
+                f"(SELECT count(*) FROM {source_identity} si WHERE si.entity_type='contact' "
                 "AND si.target_uid=CAST(%(loser_uid)s AS uuid)) AS source_identities, "
-                f'(SELECT count(*) FROM "{affiliation}" a WHERE '
+                f'(SELECT count(*) FROM {affiliation} a WHERE '
                 "a.contact_uid=CAST(%(loser_uid)s AS uuid)) AS affiliations"
             ),
             parameters={"loser_uid": str(loser_uid)},
@@ -240,17 +240,17 @@ class ContactMerge(GovernedGateway):
             raise ResourceConflict("Contact merge preview is stale")
 
         command_uid = uuid.uuid4()
-        contact = MODELS["contact"].__tablename__
-        contact_tag = MODELS["contact_tag"].__tablename__
-        deal_contact = MODELS["deal_contact"].__tablename__
-        note = MODELS["note"].__tablename__
-        task = MODELS["task"].__tablename__
-        source_identity = MODELS["source_identity"].__tablename__
-        affiliation = MODELS["contact_company_affiliation"].__tablename__
-        interaction = MODELS["interaction"].__tablename__
-        email_thread = MODELS["email_thread"].__tablename__
-        redirect = MODELS["entity_redirect"].__tablename__
-        activity = MODELS["activity_event"].__tablename__
+        contact = MODELS["contact"].sql_name(dialect="postgresql")
+        contact_tag = MODELS["contact_tag"].sql_name(dialect="postgresql")
+        deal_contact = MODELS["deal_contact"].sql_name(dialect="postgresql")
+        note = MODELS["note"].sql_name(dialect="postgresql")
+        task = MODELS["task"].sql_name(dialect="postgresql")
+        source_identity = MODELS["source_identity"].sql_name(dialect="postgresql")
+        affiliation = MODELS["contact_company_affiliation"].sql_name(dialect="postgresql")
+        interaction = MODELS["interaction"].sql_name(dialect="postgresql")
+        email_thread = MODELS["email_thread"].sql_name(dialect="postgresql")
+        redirect = MODELS["entity_redirect"].sql_name(dialect="postgresql")
+        activity = MODELS["activity_event"].sql_name(dialect="postgresql")
         proposed = preview["proposed_contact"]
         persisted_fields = (
             "owner_uid",
@@ -295,37 +295,37 @@ class ContactMerge(GovernedGateway):
             parameter_types[f"merged_{name}"] = parameter_type
             assignments.append(f"{name}={expression.replace(f'%({name})s', f'%(merged_{name})s')}")
         sql = (
-            f'WITH locked_loser AS (SELECT uid FROM "{contact}" l WHERE '
+            f'WITH locked_loser AS (SELECT uid FROM {contact} l WHERE '
             "l.uid=CAST(%(loser_uid)s AS uuid) AND l.archived_at IS NULL "
             "AND l.version=CAST(%(loser_expected_version)s AS bigint) FOR UPDATE), "
-            f'survivor AS (UPDATE "{contact}" c SET {", ".join(assignments)}, '
+            f'survivor AS (UPDATE {contact} c SET {", ".join(assignments)}, '
             "updated_at=NOW(), updated_by_uid=CAST(%(actor_uid)s AS uuid), version=c.version+1 "
             "FROM locked_loser l WHERE c.uid=CAST(%(survivor_uid)s AS uuid) "
             "AND c.archived_at IS NULL AND c.version=CAST(%(expected_version)s AS bigint) "
             "RETURNING c.*), "
-            f'tags_added AS (INSERT INTO "{contact_tag}" '
+            f'tags_added AS (INSERT INTO {contact_tag} '
             "(uid, contact_uid, tag_uid, created_at) SELECT "
             "md5(s.uid::text || ct.tag_uid::text)::uuid, s.uid, ct.tag_uid, NOW() "
-            f'FROM survivor s JOIN "{contact_tag}" ct ON '
+            f'FROM survivor s JOIN {contact_tag} ct ON '
             "ct.contact_uid=CAST(%(loser_uid)s AS uuid) "
             "ON CONFLICT (contact_uid, tag_uid) DO NOTHING RETURNING uid), "
-            f'tags_removed AS (DELETE FROM "{contact_tag}" ct USING survivor s '
+            f'tags_removed AS (DELETE FROM {contact_tag} ct USING survivor s '
             "WHERE ct.contact_uid=CAST(%(loser_uid)s AS uuid) RETURNING ct.uid), "
-            f'deal_links_added AS (INSERT INTO "{deal_contact}" '
+            f'deal_links_added AS (INSERT INTO {deal_contact} '
             "(uid, deal_uid, contact_uid, created_at) SELECT "
             "md5(dc.deal_uid::text || s.uid::text)::uuid, dc.deal_uid, s.uid, NOW() "
-            f'FROM survivor s JOIN "{deal_contact}" dc ON '
+            f'FROM survivor s JOIN {deal_contact} dc ON '
             "dc.contact_uid=CAST(%(loser_uid)s AS uuid) "
             "ON CONFLICT (deal_uid, contact_uid) DO NOTHING RETURNING uid), "
-            f'deal_links_removed AS (DELETE FROM "{deal_contact}" dc USING survivor s '
+            f'deal_links_removed AS (DELETE FROM {deal_contact} dc USING survivor s '
             "WHERE dc.contact_uid=CAST(%(loser_uid)s AS uuid) RETURNING dc.uid), "
-            f'notes_changed AS (UPDATE "{note}" n SET contact_uid=s.uid, updated_at=NOW(), '
+            f'notes_changed AS (UPDATE {note} n SET contact_uid=s.uid, updated_at=NOW(), '
             "updated_by_uid=CAST(%(actor_uid)s AS uuid), version=n.version+1 FROM survivor s "
             "WHERE n.contact_uid=CAST(%(loser_uid)s AS uuid) RETURNING n.uid), "
-            f'tasks_changed AS (UPDATE "{task}" t SET contact_uid=s.uid, updated_at=NOW(), '
+            f'tasks_changed AS (UPDATE {task} t SET contact_uid=s.uid, updated_at=NOW(), '
             "updated_by_uid=CAST(%(actor_uid)s AS uuid), version=t.version+1 FROM survivor s "
             "WHERE t.contact_uid=CAST(%(loser_uid)s AS uuid) RETURNING t.uid), "
-            f'interactions_changed AS (UPDATE "{interaction}" i SET participants=('
+            f'interactions_changed AS (UPDATE {interaction} i SET participants=('
             "SELECT COALESCE(jsonb_agg(CASE WHEN p->>'contact_uid'=%(loser_uid)s::text "
             "THEN jsonb_set(p, '{contact_uid}', to_jsonb(s.uid::text)) ELSE p END ORDER BY ord) "
             "FILTER (WHERE NOT (p->>'contact_uid'=%(loser_uid)s::text AND EXISTS ("
@@ -335,32 +335,32 @@ class ContactMerge(GovernedGateway):
             "updated_at=NOW(), updated_by_uid=%(actor_uid)s::uuid, version=i.version+1 "
             "FROM survivor s WHERE i.participants @> jsonb_build_array(jsonb_build_object("
             "'contact_uid', %(loser_uid)s::text)) RETURNING i.uid), "
-            f'sources_changed AS (UPDATE "{source_identity}" si SET target_uid=s.uid, '
+            f'sources_changed AS (UPDATE {source_identity} si SET target_uid=s.uid, '
             "updated_at=NOW() FROM survivor s WHERE si.entity_type='contact' "
             "AND si.target_uid=CAST(%(loser_uid)s AS uuid) RETURNING si.uid), "
-            f'affiliations_demoted AS (UPDATE "{affiliation}" a SET is_primary=FALSE, '
+            f'affiliations_demoted AS (UPDATE {affiliation} a SET is_primary=FALSE, '
             "version=a.version+1,updated_at=NOW(),updated_by_uid=%(actor_uid)s::uuid "
             "FROM survivor s WHERE a.contact_uid=s.uid "
             "AND a.is_primary AND a.company_uid IS DISTINCT FROM s.company_uid "
             "RETURNING a.uid), "
-            f'affiliations_moved AS (UPDATE "{affiliation}" a SET contact_uid=s.uid, '
+            f'affiliations_moved AS (UPDATE {affiliation} a SET contact_uid=s.uid, '
             "is_primary=(a.is_primary AND a.company_uid=s.company_uid AND NOT EXISTS ("
-            f'SELECT 1 FROM "{affiliation}" own WHERE '
+            f'SELECT 1 FROM {affiliation} own WHERE '
             "own.contact_uid=s.uid AND own.is_primary AND own.archived_at IS NULL "
             "AND own.company_uid=s.company_uid)),version=a.version+1,updated_at=NOW(),"
             "updated_by_uid=%(actor_uid)s::uuid FROM survivor s "
             "CROSS JOIN (SELECT count(*) FROM affiliations_demoted) demoted "
             "WHERE a.contact_uid=CAST(%(loser_uid)s AS uuid) RETURNING a.uid), "
-            f'email_threads_changed AS (UPDATE "{email_thread}" e SET contact_uid=s.uid, updated_at=NOW(), '
+            f'email_threads_changed AS (UPDATE {email_thread} e SET contact_uid=s.uid, updated_at=NOW(), '
             "updated_by_uid=%(actor_uid)s::uuid, version=e.version+1 FROM survivor s "
             "WHERE e.contact_uid=%(loser_uid)s::uuid RETURNING e.uid), "
-            'leads_changed AS (UPDATE mainsequence_crm__solution_selling_lead l SET contact_uid=s.uid, updated_at=NOW(), '
+            f'leads_changed AS (UPDATE {MODELS["solution_selling_lead"].sql_name(dialect="postgresql")} l SET contact_uid=s.uid, updated_at=NOW(), '
             'updated_by_uid=%(actor_uid)s::uuid, version=l.version+1 FROM survivor s '
             'WHERE l.contact_uid=%(loser_uid)s::uuid RETURNING l.uid), '
-            'diagnoses_changed AS (UPDATE mainsequence_crm__solution_selling_diagnosis d SET contact_uid=s.uid, updated_at=NOW(), '
+            f'diagnoses_changed AS (UPDATE {MODELS["solution_selling_diagnosis"].sql_name(dialect="postgresql")} d SET contact_uid=s.uid, updated_at=NOW(), '
             'updated_by_uid=%(actor_uid)s::uuid, version=d.version+1 FROM survivor s '
             'WHERE d.contact_uid=%(loser_uid)s::uuid RETURNING d.uid), '
-            f'retired AS (DELETE FROM "{contact}" l USING survivor s, '
+            f'retired AS (DELETE FROM {contact} l USING survivor s, '
             "(SELECT count(*) FROM affiliations_moved) moved, "
             "(SELECT count(*) FROM interactions_changed) people_moved, "
             "(SELECT count(*) FROM email_threads_changed) email_moved, "
@@ -368,12 +368,12 @@ class ContactMerge(GovernedGateway):
             "(SELECT count(*) FROM diagnoses_changed) diagnoses_moved "
             "WHERE l.uid=CAST(%(loser_uid)s AS uuid) "
             "AND l.version=CAST(%(loser_expected_version)s AS bigint) RETURNING l.uid), "
-            f'redirected AS (INSERT INTO "{redirect}" '
+            f'redirected AS (INSERT INTO {redirect} '
             "(uid, entity_type, from_uid, to_uid, created_at, command_uid) SELECT "
             "CAST(%(redirect_uid)s AS uuid), 'contact', r.uid, "
             "CAST(%(survivor_uid)s AS uuid), NOW(), CAST(%(command_uid)s AS uuid) "
             "FROM retired r RETURNING uid) "
-            f'INSERT INTO "{activity}" '
+            f'INSERT INTO {activity} '
             "(uid, entity_type, entity_uid, kind, occurred_at, recorded_at, "
             "actor_uid, origin, command_uid, summary, changes, source_attribution) SELECT "
             "CAST(%(event_uid)s AS uuid), 'contact', "

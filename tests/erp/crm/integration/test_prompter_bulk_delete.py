@@ -121,7 +121,7 @@ def test_one_governed_statement_locks_selection_and_records_every_deletion():
     sql = calls[0]["sql"]
     assert "FOR UPDATE OF t" in sql and "gate AS" in sql
     assert "r.version=l.version" in sql and "t.version=r.version" in sql
-    assert 'INSERT INTO "mainsequence_crm__activity_event"' in sql
+    assert 'INSERT INTO mainsequence_crm.activity_event' in sql
     assert "archived_at=NOW()" in sql and "version=t.version+1" in sql
 
 

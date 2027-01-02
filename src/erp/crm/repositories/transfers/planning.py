@@ -20,7 +20,7 @@ class ImportPlanning(TransferBase):
         result = self._operation(
             operation="select",
             sql=(
-                f'SELECT uid, entity_type, ordinal, raw_hash, raw_payload FROM "{row_table}" WHERE job_uid=%(job_uid)s::uuid ORDER BY ordinal, uid'
+                f'SELECT uid, entity_type, ordinal, raw_hash, raw_payload FROM {row_table} WHERE job_uid=%(job_uid)s::uuid ORDER BY ordinal, uid'
             ),
             parameters={"job_uid": str(job_uid)},
             parameter_types={"job_uid": "uuid"},
@@ -47,14 +47,14 @@ class ImportPlanning(TransferBase):
         updated = self._operation(
             operation="update",
             sql=(
-                f'WITH gate AS (SELECT j.uid FROM "{job}" AS j WHERE '
+                f'WITH gate AS (SELECT j.uid FROM {job} AS j WHERE '
                 "j.uid=%(job_uid)s::uuid AND j.initiator_uid=%(actor_uid)s::uuid "
                 "AND j.version=%(expected_version)s::bigint FOR UPDATE), "
-                f'changed_rows AS (UPDATE "{row_table}" r SET state=x.state, errors=x.errors, '
+                f'changed_rows AS (UPDATE {row_table} r SET state=x.state, errors=x.errors, '
                 "warnings=x.warnings, updated_at=NOW() FROM gate CROSS JOIN "
                 "jsonb_to_recordset(%(decisions)s::jsonb) AS x(uid text, state text, errors jsonb, warnings jsonb) "
                 "WHERE r.job_uid=gate.uid AND r.uid=x.uid::uuid RETURNING r.uid) "
-                f'UPDATE "{job}" AS j SET status=%(status)s, '
+                f'UPDATE {job} AS j SET status=%(status)s, '
                 "plan_hash=%(plan_hash)s, validation_report=%(report)s::jsonb, "
                 "updated_at=NOW(), updated_by_uid=%(actor_uid)s::uuid, version=version+1 "
                 "FROM gate CROSS JOIN (SELECT count(*) FROM changed_rows) changed_count "

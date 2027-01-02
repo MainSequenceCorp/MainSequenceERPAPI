@@ -18,16 +18,16 @@ class DealBoard(GovernedGateway):
         self.reads = reads
 
     def pipeline_stages(self, pipeline_uid: uuid.UUID) -> dict[str, Any]:
-        pipeline_table = MODELS["pipeline"].__tablename__
-        stage_table = MODELS["stage"].__tablename__
+        pipeline_table = MODELS["pipeline"].sql_name(dialect="postgresql")
+        stage_table = MODELS["stage"].sql_name(dialect="postgresql")
         result = self._operation(
             operation="select",
             sql=(
                 "SELECT p.uid AS pipeline_uid, p.board_version, "
                 "COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.position, s.uid) "
                 "FILTER (WHERE s.uid IS NOT NULL), '[]'::jsonb) AS stages "
-                f'FROM "{pipeline_table}" p LEFT JOIN LATERAL '
-                f'(SELECT * FROM "{stage_table}" WHERE pipeline_uid=p.uid '
+                f'FROM {pipeline_table} p LEFT JOIN LATERAL '
+                f'(SELECT * FROM {stage_table} WHERE pipeline_uid=p.uid '
                 "AND is_active=TRUE ORDER BY position, uid LIMIT 100) s ON TRUE "
                 "WHERE p.uid=CAST(%(pipeline_uid)s AS uuid) "
                 "GROUP BY p.uid, p.board_version"
@@ -80,12 +80,12 @@ class DealBoard(GovernedGateway):
     ) -> dict[str, Any]:
         if page_size < 1 or page_size > 100 or offset < 0:
             raise ValueError("Invalid board page")
-        pipeline_table = MODELS["pipeline"].__tablename__
-        stage_table = MODELS["stage"].__tablename__
+        pipeline_table = MODELS["pipeline"].sql_name(dialect="postgresql")
+        stage_table = MODELS["stage"].sql_name(dialect="postgresql")
         select_sql = self.reads._select_sql("deals")
         sql = (
             "WITH pipeline_state AS (SELECT board_version FROM "
-            f'"{pipeline_table}" WHERE uid=CAST(%(pipeline_uid)s AS uuid)), q AS ('
+            f'{pipeline_table} WHERE uid=CAST(%(pipeline_uid)s AS uuid)), q AS ('
             f"{select_sql} WHERE t.pipeline_uid=CAST(%(pipeline_uid)s AS uuid) "
             "AND t.stage_uid=CAST(%(stage_uid)s AS uuid) AND t.archived_at IS NULL), "
             "paged AS (SELECT q.*, row_number() OVER () AS __row FROM q "
@@ -127,7 +127,7 @@ class DealBoard(GovernedGateway):
             stage_result = self._operation(
                 operation="select",
                 sql=(
-                    f'SELECT * FROM "{stage_table}" WHERE '
+                    f'SELECT * FROM {stage_table} WHERE '
                     "pipeline_uid=CAST(%(pipeline_uid)s AS uuid) "
                     "AND uid=CAST(%(stage_uid)s AS uuid) AND is_active=TRUE LIMIT 1"
                 ),
@@ -174,10 +174,10 @@ class DealBoard(GovernedGateway):
             if command["before_deal_uid"] is not None
             else None
         )
-        pipeline = MODELS["pipeline"].__tablename__
-        stage = MODELS["stage"].__tablename__
-        deal = MODELS["deal"].__tablename__
-        activity = MODELS["activity_event"].__tablename__
+        pipeline = MODELS["pipeline"].sql_name(dialect="postgresql")
+        stage = MODELS["stage"].sql_name(dialect="postgresql")
+        deal = MODELS["deal"].sql_name(dialect="postgresql")
+        activity = MODELS["activity_event"].sql_name(dialect="postgresql")
         parameters = {
             "actor_uid": str(actor_uid),
             "deal_uid": str(deal_uid),
@@ -191,33 +191,33 @@ class DealBoard(GovernedGateway):
         # The pipeline version update is the serialization gate. The mapping
         # covers all active deals in both stages and writes each row at most once.
         sql = (
-            f'WITH moving AS (SELECT d.* FROM "{deal}" d WHERE '
+            f'WITH moving AS (SELECT d.* FROM {deal} d WHERE '
             "d.uid=CAST(%(deal_uid)s AS uuid) AND d.archived_at IS NULL "
             "AND d.version=CAST(%(expected_version)s AS bigint)), "
-            f'valid AS (SELECT m.*, p.board_version FROM moving m JOIN "{pipeline}" p '
+            f'valid AS (SELECT m.*, p.board_version FROM moving m JOIN {pipeline} p '
             "ON p.uid=m.pipeline_uid "
             "AND p.board_version=CAST(%(expected_board_version)s AS bigint) "
-            f'JOIN "{stage}" s ON s.pipeline_uid=m.pipeline_uid '
+            f'JOIN {stage} s ON s.pipeline_uid=m.pipeline_uid '
             "AND s.uid=CAST(%(target_stage_uid)s AS uuid) AND s.is_active=TRUE "
             "WHERE %(before_deal_uid)s IS NULL OR EXISTS (SELECT 1 FROM "
-            f'"{deal}" before_d WHERE before_d.pipeline_uid=m.pipeline_uid '
+            f'{deal} before_d WHERE before_d.pipeline_uid=m.pipeline_uid '
             "AND before_d.stage_uid=CAST(%(target_stage_uid)s AS uuid) "
             "AND before_d.uid=CAST(%(before_deal_uid)s AS uuid) "
             "AND before_d.uid<>m.uid AND before_d.archived_at IS NULL)), "
-            f'gate AS (UPDATE "{pipeline}" p SET board_version=p.board_version+1, '
+            f'gate AS (UPDATE {pipeline} p SET board_version=p.board_version+1, '
             "updated_at=NOW(), updated_by_uid=CAST(%(actor_uid)s AS uuid), version=p.version+1 "
             "FROM valid v WHERE p.uid=v.pipeline_uid "
             "AND p.board_version=CAST(%(expected_board_version)s AS bigint) "
             "RETURNING p.board_version, v.stage_uid AS source_stage_uid), "
             f"source_order AS (SELECT d.uid, d.stage_uid, "
             "row_number() OVER (ORDER BY d.position, d.uid)-1 AS new_position "
-            f'FROM "{deal}" d JOIN valid v ON d.pipeline_uid=v.pipeline_uid '
+            f'FROM {deal} d JOIN valid v ON d.pipeline_uid=v.pipeline_uid '
             "AND d.stage_uid=v.stage_uid "
             "WHERE d.archived_at IS NULL AND d.uid<>v.uid "
             "AND v.stage_uid<>CAST(%(target_stage_uid)s AS uuid)), "
             f"destination_base AS (SELECT d.uid, "
             "row_number() OVER (ORDER BY d.position, d.uid)-1 AS base_position "
-            f'FROM "{deal}" d JOIN valid v ON d.pipeline_uid=v.pipeline_uid '
+            f'FROM {deal} d JOIN valid v ON d.pipeline_uid=v.pipeline_uid '
             "WHERE d.stage_uid=CAST(%(target_stage_uid)s AS uuid) "
             "AND d.archived_at IS NULL AND d.uid<>v.uid), "
             "insert_position AS (SELECT COALESCE("
@@ -230,11 +230,11 @@ class DealBoard(GovernedGateway):
             "ELSE db.base_position END FROM destination_base db CROSS JOIN insert_position ip "
             "UNION ALL SELECT v.uid, CAST(%(target_stage_uid)s AS uuid), ip.value "
             "FROM valid v CROSS JOIN insert_position ip), "
-            f'changed AS (UPDATE "{deal}" d SET stage_uid=m.stage_uid, position=m.new_position, '
+            f'changed AS (UPDATE {deal} d SET stage_uid=m.stage_uid, position=m.new_position, '
             "updated_at=NOW(), updated_by_uid=CAST(%(actor_uid)s AS uuid), version=d.version+1 "
             "FROM mapping m, gate g WHERE d.uid=m.uid "
             "AND (d.stage_uid<>m.stage_uid OR d.position<>m.new_position) RETURNING d.uid), "
-            f'INSERT INTO "{activity}" (uid, entity_type, entity_uid, '
+            f'INSERT INTO {activity} (uid, entity_type, entity_uid, '
             "kind, occurred_at, recorded_at, actor_uid, origin, command_uid, summary, changes, "
             "source_attribution) SELECT CAST(%(event_uid)s AS uuid), "
             "'deal', CAST(%(deal_uid)s AS uuid), 'moved', "

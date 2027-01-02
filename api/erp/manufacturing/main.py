@@ -33,7 +33,7 @@ from src.erp.manufacturing.schemas import (
     VersionInput,
 )
 from src.erp.manufacturing.service import Service
-from src.erp.manufacturing.store import Store
+from src.erp.manufacturing.store import SCHEMA_REVISION, Store
 from src.erp.module_access import module_available
 from src.erp.module_access.http import install_module_admission
 from src.erp.modules import resolve_modules
@@ -162,7 +162,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 "status": "ready",
                 "module": "manufacturing",
                 "local": local,
-                "schema_revision": "0001",
+                "schema_revision": SCHEMA_REVISION,
                 "data_source_uid": s.store.data_source_uid,
                 "dependencies": s.dependencies.ready(),
                 "capabilities": sorted(s.capabilities),

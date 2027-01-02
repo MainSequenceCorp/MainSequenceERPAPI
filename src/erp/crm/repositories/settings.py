@@ -19,8 +19,8 @@ class SettingsRepository(GovernedGateway):
         settings: dict[str, Any],
     ) -> None:
         command_uid = uuid.uuid4()
-        settings_table = MODELS["settings"].__tablename__
-        activity = MODELS["activity_event"].__tablename__
+        settings_table = MODELS["settings"].sql_name(dialect="postgresql")
+        activity = MODELS["activity_event"].sql_name(dialect="postgresql")
         configuration = {
             key: settings[key]
             for key in ("company_sectors", "contact_statuses", "deal_categories", "task_types")
@@ -35,12 +35,12 @@ class SettingsRepository(GovernedGateway):
             "event_uid": str(uuid.uuid5(command_uid, "activity")),
         }
         sql = (
-            f'WITH changed AS (UPDATE "{settings_table}" SET '
+            f'WITH changed AS (UPDATE {settings_table} SET '
             "configuration_version=configuration_version+1, default_currency=%(default_currency)s, "
             "timezone=%(timezone)s, configuration=%(configuration)s::jsonb, updated_at=NOW() "
             "WHERE key='default' "
             "AND configuration_version=CAST(%(expected_version)s AS bigint) RETURNING *) "
-            f'INSERT INTO "{activity}" (uid, entity_type, entity_uid, '
+            f'INSERT INTO {activity} (uid, entity_type, entity_uid, '
             "kind, occurred_at, recorded_at, actor_uid, origin, command_uid, summary, changes, "
             "source_attribution) SELECT CAST(%(event_uid)s AS uuid), 'settings', "
             "changed.uid, 'settings-updated', NOW(), NOW(), "

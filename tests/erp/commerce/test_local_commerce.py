@@ -263,8 +263,8 @@ def test_actual_private_public_http_and_persistence(commerce):
     f = commerce
     token = f["access"]["token"]
     s = f["commerce"]
-    assert upgrade_application("src.erp.commerce.migrations:migration")["revision"] == "0001"
-    assert {m.__metatable_namespace__ for m in MODELS} == {"erp-commerce"}
+    assert upgrade_application("src.erp.commerce.migrations:migration")["revision"] == "ns0001"
+    assert {m.__metatable_namespace__ for m in MODELS} == {"erp_commerce"}
     code = """import sys
 from metatables import configure_local_client
 configure_local_client()

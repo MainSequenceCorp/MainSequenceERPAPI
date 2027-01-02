@@ -9,19 +9,19 @@ from src.erp.crm.migrations.registry import metatable_provider_models
 
 CodeRepositoryAlembicVersion = build_alembic_version_metatable(
     class_name="CodeRepositoryAlembicVersion",
-    namespace="mainsequence-crm",
+    namespace="mainsequence_crm",
     identifier="mainsequence_crm.alembic_version",
     schema=None,
-    table_name="mainsequence_crm__alembic_version",
+    table_name="alembic_version",
 )
 
 models = metatable_provider_models()
 migration = build_metatable_migration_provider(
     # Persisted catalog identity; independent of the provider's import location.
     package="src.crm",
-    migration_namespace="mainsequence-crm",
+    migration_namespace="mainsequence_crm",
     script_location="src.erp.crm.migrations:",
-    version_location_prefix="src.erp.crm.migrations:versions",
+    version_location_prefix="src.erp.crm.migrations:baselines",
     target_metadata=metadata_for_models(models),
     alembic_registry=CodeRepositoryAlembicVersion,
     metatable_models=models,

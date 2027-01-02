@@ -33,7 +33,7 @@ def test_provider_independence_repeat_and_restart(catalog, quantities):
             identifier__in=["erp_base.alembic_version", "mainsequence_crm.alembic_version"]
         )
     }
-    assert upgrade_application("src.erp.catalog.migrations:migration")["revision"] == "0002"
+    assert upgrade_application("src.erp.catalog.migrations:migration")["revision"] == "ns0001"
     assert before == {
         r.identifier: r.alembic_revision for r in MetaTable.filter(identifier__in=list(before))
     }
@@ -305,7 +305,7 @@ def test_real_http_identity_queries_contracts(catalog, quantities):
         create_app(), base_url="http://127.0.0.1", client=("127.0.0.1", 49000)
     ) as client:
         ready = client.get("/api/catalog/v1/ready/")
-        assert ready.status_code == 200 and ready.json()["schema_revision"] == "0002"
+        assert ready.status_code == 200 and ready.json()["schema_revision"] == "ns0001"
         assert ready.json()["data_source_uid"] == os.environ["CATALOG_LOCAL_SOURCE_UID"]
         assert client.get("/api/catalog/v1/items/discovery/").json() == discovery("items")
         for path in [

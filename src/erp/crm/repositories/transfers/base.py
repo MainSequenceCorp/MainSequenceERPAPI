@@ -52,7 +52,7 @@ def _summary(row: dict[str, Any]) -> dict[str, Any]:
 class TransferBase(GovernedGateway):
     @staticmethod
     def _table(name: str) -> str:
-        return MODELS[name].__tablename__
+        return MODELS[name].sql_name(dialect="postgresql")
 
     @staticmethod
     def _changed_row(result: dict[str, Any]) -> dict[str, Any]:
@@ -66,7 +66,7 @@ class TransferBase(GovernedGateway):
         result = self._operation(
             operation="select",
             sql=(
-                f'SELECT * FROM "{job}" WHERE uid=%(job_uid)s::uuid '
+                f'SELECT * FROM {job} WHERE uid=%(job_uid)s::uuid '
                 "AND initiator_uid=%(actor_uid)s::uuid LIMIT 1"
             ),
             parameters={

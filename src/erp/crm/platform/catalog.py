@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from metatables import MetaTable
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
-from src.erp.catalog_bindings import active_catalog_rows
+from src.erp.catalog_bindings import active_catalog_rows, matches_model
 
 from ..metatables import MODELS
 
@@ -37,9 +37,9 @@ class CatalogRegistry:
     @cached_property
     def bindings(self) -> dict[str, CatalogBinding]:
         expected = {
-            model.__metatable_identifier__: model.__tablename__ for model in MODELS.values()
+            model.__metatable_identifier__: model for model in MODELS.values()
         }
-        rows = active_catalog_rows(expected, catalog=self.catalog)
+        rows = active_catalog_rows(expected.values(), catalog=self.catalog)
         bindings: dict[str, CatalogBinding] = {}
         providers: set[str] = set()
         revisions: set[str] = set()
@@ -50,15 +50,13 @@ class CatalogRegistry:
             if identifier not in expected or identifier in seen_identifiers:
                 raise CatalogValidationError("CRM MetaTable catalog has unexpected or duplicate identifiers")
             seen_identifiers.add(identifier)
-            physical = expected[identifier]
+            model = expected[identifier]
+            physical = model.__tablename__
             if (
-                row.physical_table_name != physical
-                or row.physical_schema not in (None, "", "public")
-                or not any(namespace.name == "mainsequence-crm" for namespace in row.namespaces)
-                or row.migration_namespace != "mainsequence-crm"
-                or row.management_mode != "platform_managed"
-                or row.schema_management_mode != "alembic_managed"
-                or row.provisioning_status != "active"
+                not matches_model(row, model)
+                or row.migration_namespace != "mainsequence_crm"
+                or row.migration_provider_key != "src.crm:mainsequence_crm"
+                or row.alembic_revision != "ns0001"
             ):
                 raise CatalogValidationError(f"CRM MetaTable {identifier} has an invalid catalog binding")
             try:

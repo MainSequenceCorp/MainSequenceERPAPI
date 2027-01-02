@@ -35,7 +35,7 @@ from src.erp.purchasing.schemas import (
     VersionInput,
 )
 from src.erp.purchasing.service import Service
-from src.erp.purchasing.store import Store
+from src.erp.purchasing.store import SCHEMA_REVISION, Store
 
 from .identity import actor_and_capabilities
 
@@ -160,7 +160,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 "status": "ready",
                 "module": "purchasing",
                 "local": local,
-                "schema_revision": "0001",
+                "schema_revision": SCHEMA_REVISION,
                 "data_source_uid": current.store.data_source_uid,
                 "dependencies": dependencies,
                 "capabilities": sorted(current.capabilities),

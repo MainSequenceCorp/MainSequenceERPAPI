@@ -1,14 +1,21 @@
 # Persistence and migrations
 
-The CRM requires `mainsequence-metatable>=0.1.51,<0.2`; the lockfile and runtime
-requirements select `0.1.51` with Main Sequence SDK `9.0.33`.
-MetaTables `0.1.51` removed the `ShareableObjectMixin` import that prevented
-`0.1.50` from loading with Main Sequence `9.0.30`. The lock resolves the CRM
-assistant's `ms-tau-sdk` to `2.0.26`.
-Migration execution continues through the public
-`upgrade_application` entry point in the deployment Job, which receives the
-installed package's migration improvements automatically. Updating the client
-does not deploy the shared MetaTables API or apply CRM revisions to hosted data.
+## Namespace baseline on 2 January 2027
+
+The API working tree uses `mainsequence-metatable>=0.1.103,<0.2` with SDK
+`9.0.58`. Its 15 providers each have an independent `ns0001` revision.
+The active CRM revision lives under
+`src/erp/crm/migrations/baselines/mainsequence_crm/`. CRM owns 36 runtime
+tables and two retired OAuth tables that are visible only to the provider.
+The blank baseline installs the default settings, Sales pipeline and six
+stages. The historical revisions in `versions/` are excluded from the active
+chain. Their names and backfills below describe earlier installations.
+
+Use the shared deployment job after the MetaTables service supports namespace
+schemas. Fresh catalog UIDs require a fresh process and verified grants.
+The reset discards previous CRM data. Never stamp the old CRM head as current.
+Shared ERP storage has been removed. The local verification covers SQLite
+and offline PostgreSQL compilation. Hosted execution remains pending.
 
 ## Campaigns (revision 0013)
 
@@ -223,19 +230,18 @@ for local evidence; hosted latency after deployment remains unverified.
 
 ## Migration and runtime boundary
 
-The migration provider is `src.erp.crm.migrations:migration`. It uses namespace
-`mainsequence-crm`, the repository-prefixed Alembic table
-`mainsequence_crm__alembic_version`, and repository-prefixed application
-names. The `metatables` client from `mainsequence-metatable` runs its Alembic
-revisions with the selected environment connection; the MetaTables API
-reserves and finalizes the catalog bindings.
+The migration provider is `src.erp.crm.migrations:migration`. The provider key
+is `src.crm:mainsequence_crm` and the tracker is
+`mainsequence_crm.alembic_version`. PostgreSQL uses schema-qualified names.
+The MetaTables SQLite dialect encodes each schema and name in one file.
+`mainsequence_crm.settings` therefore maps to `mainsequence_crm__settings` locally.
 
-Nothing migrates at HTTP startup. A fresh API process queries the platform catalog
-for the 37 authored identifiers, validates active Alembic-managed bindings,
-membership in `mainsequence-crm`, provider, revision, physical names and one data source, then caches
-the typed bindings in memory. Governed operations select that data source. It
-must not register tables or repair schema during a request. No CRM bindings
-file, finalization hook, or path variable is required by the CLI or API.
+At HTTP startup the service leaves migrations to the job. A fresh request
+resolves all 36 runtime models against active Alembic-managed catalog rows.
+It checks each stable identifier, singular namespace, exact logical relation,
+provider, revision and a single DataSource before caching validated bindings.
+Missing or ambiguous matches fail readiness. Governed operations use this
+DataSource. A request never registers or repairs tables.
 The singleton-settings readiness read uses the public SQLAlchemy compiler to
 take the SQL dialect from the API's current runtime. It requires that runtime
 to match the validated catalog's DataSource, with a two-row limit and a
@@ -280,7 +286,7 @@ hand. The assistant calls the API-owned MCP tools, so its deployment waits
 for the API deployment as well as its own prepared image. All business writes
 continue through the API's governed CRM operations.
 
-The repository locks `mainsequence-metatable` 0.1.51. Before rollout, verify
+The repository locks `mainsequence-metatable` 0.1.103. Before rollout, verify
 the Environment's hosted API and its system migrations against this version.
 The historical 0.1.19 minimum addressed only the removal of runtime-switch
 fields ([MetaTables issue #33](https://github.com/mainsequence-projects/MetaTables/issues/33));
@@ -427,20 +433,12 @@ atomically. Contact merge moves a sole Lead and preserves its association; two
 Lead contexts block merge rather than silently collapsing their statuses or
 next actions. No source grant or message body is copied by a merge.
 
-## Current MetaTables catalog contract (2026-11-17)
+## Historical catalog contract on 17 November 2026
 
-CRM requires `mainsequence-metatable>=0.1.67,<0.2` and the checked lockfile selects
-0.1.67. The current API returns each table's namespace memberships in `namespaces`.
-Catalog validation requires membership in `mainsequence-crm`; extra memberships
-are allowed, and missing membership remains a readiness failure. No singular
-`namespace` response field or legacy parsing fallback is used. SQLAlchemy models
-continue to declare their authored primary namespace through the client contract.
-
-The provider key, table UIDs, physical names and migration revision `0015` are
-unchanged by this SDK upgrade and directory relocation. The migration workflow
-continues through `jobs/erp/crm/migrate.py`, which resolves its CRM-owned implementation
-by file location and does not depend on importing a `jobs` package.
-
+The 0.1.67 client expected a list of namespace memberships and the
+`mainsequence-crm` provider. That contract ended with the move to a single
+namespace per table. Follow the namespace baseline at the top of this page
+for the current working tree.
 
 ## Base identity adoption
 

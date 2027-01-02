@@ -3,20 +3,18 @@
 from sqlalchemy import CheckConstraint, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base, VersionedRecord, column_info
 
 
 class Prompt(VersionedRecord, PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "prompt")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "prompt"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__prompt"
-    __metatable_description__ = (
-        "One row per reusable prompt document authored by a CRM user. Fixed Markdown "
-        "instructions for reading and copying, without variable substitution or automatic execution."
-    )
-    __metatable_labels__ = ["crm", "prompts", "reference-data"]
+    __metatable_description__ = "One row per reusable instruction document authored in CRM. The sales team can read and copy these instructions for later use."
+    __metatable_concept_name__ = "Sales Prompt"
+    __metatable_labels__ = ["sales", "templates"]
     __table_args__ = (
         CheckConstraint("version > 0", name="ck_mainsequence_crm__prompt_version"),
         CheckConstraint(

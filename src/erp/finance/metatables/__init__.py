@@ -34,7 +34,7 @@ class Base(DeclarativeBase):
 
 
 class Owned:
-    __metatable_namespace__ = "erp-finance"
+    __metatable_namespace__ = "erp_finance"
     __metatable_labels__ = ["erp", "finance", "subledger"]
     uid: Mapped[UUID] = field(
         "UID", "Permanent Finance-owned record identifier.", Uuid(), primary_key=True
@@ -122,9 +122,12 @@ def document_checks(prefix):
 
 
 class Invoice(Document, Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__invoice"
+    __tablename__ = "invoice"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.invoice"
-    __metatable_description__ = "One customer invoice or vendor bill with exact net/tax/gross amounts, payment allocation balance, lifecycle, party/company snapshots and optional source Sales or Purchasing order and original vendor invoice file."
+    __metatable_description__ = "One row per customer invoice or supplier bill recorded by Finance. The amounts include taxes and the share already covered by payments."
+    __metatable_concept_name__ = "Invoice"
+    __metatable_labels__ = ["accounting", "billing"]
     __table_args__ = (
         *document_checks("finance_invoice"),
         UniqueConstraint("source_purchase_order_uid", name="uq_finance_invoice_purchase_order"),
@@ -166,11 +169,13 @@ class Invoice(Document, Owned, PlatformManagedMetaTable, Base):
 
 
 class EmployeeExpense(Owned, PlatformManagedMetaTable, Base):
-    accounting: Mapped[dict | None] = field("Assignments", "Reviewed expense account choices for settlement.", JSON(none_as_null=True))
-    __tablename__ = "erp_finance__employee_expense"
+    __tablename__ = "employee_expense"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.employee_expense"
-    __metatable_description__ = "Employee expense supported by an original supplier invoice, retaining printed buyer and optional verified Directory and People links."
-    __metatable_labels__ = ["erp", "finance", "employee-expenses"]
+    __metatable_description__ = "One row per expense claimed for an employee with a supporting supplier invoice. Finance records the printed buyer and any verified employee match."
+    __metatable_concept_name__ = "Employee Expense"
+    __metatable_labels__ = ["expenses", "workforce"]
+    accounting: Mapped[dict | None] = field("Assignments", "Reviewed expense account choices for settlement.", JSON(none_as_null=True))
     __table_args__ = (
         CheckConstraint("state IN ('draft','reimbursable','partial','settled')", name="ck_finance_expense_state"),
         CheckConstraint("version > 0", name="ck_finance_expense_version"),
@@ -233,15 +238,17 @@ class EmployeeExpense(Owned, PlatformManagedMetaTable, Base):
 
 
 class EmployeeExpenseSource(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__employee_expense_source"
+    __tablename__ = "employee_expense_source"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.employee_expense_source"
-    __metatable_description__ = "Receipt for one authorized email import event and its draft expense, including repeated deliveries linked to an existing draft."
-    __metatable_labels__ = ["erp", "finance", "employee-expenses", "audit"]
+    __metatable_description__ = "One row per email import event accepted for expense processing. Finance records which draft expense resulted, including repeated deliveries."
+    __metatable_concept_name__ = "Expense Import Receipt"
+    __metatable_labels__ = ["expenses", "imports"]
     expense_uid: Mapped[UUID] = field(
         "Employee expense",
         "Finance record produced by the import.",
         Uuid(),
-        ForeignKey("erp_finance__employee_expense.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_finance.employee_expense.uid", ondelete="RESTRICT"),
         index=True,
     )
     actor_uid: Mapped[UUID] = field("Actor", "Verified importing mailbox owner.", Uuid())
@@ -251,10 +258,12 @@ class EmployeeExpenseSource(Owned, PlatformManagedMetaTable, Base):
 
 
 class InvoiceDocumentChange(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__invoice_document_change"
+    __tablename__ = "invoice_document_change"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.invoice_document_change"
-    __metatable_description__ = "One retained supporting-document change on a Finance invoice or supplier bill. Tracks the affected file, actor and prior versions through addition, replacement or removal."
-    __metatable_labels__ = ["erp", "finance", "invoice-documents", "audit"]
+    __metatable_description__ = "One row per addition, replacement or removal of supporting evidence for an invoice or supplier bill. Finance retains the history of the affected document."
+    __metatable_concept_name__ = "Invoice Document Change"
+    __metatable_labels__ = ["billing", "documents", "audit"]
     __table_args__ = (
         CheckConstraint(
             "action IN ('add', 'replace', 'remove')", name="ck_finance_invoice_document_action"
@@ -270,7 +279,7 @@ class InvoiceDocumentChange(Owned, PlatformManagedMetaTable, Base):
         "Invoice",
         "Invoice or supplier bill that owns this supporting document.",
         Uuid(),
-        ForeignKey("erp_finance__invoice.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_finance.invoice.uid", ondelete="RESTRICT"),
     )
     document_uid: Mapped[UUID] = field(
         "Document", "Stable supporting-document identity across all revisions.", Uuid()
@@ -293,9 +302,12 @@ class InvoiceDocumentChange(Owned, PlatformManagedMetaTable, Base):
 
 
 class InvoiceLine(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__invoice_line"
+    __tablename__ = "invoice_line"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.invoice_line"
-    __metatable_description__ = "One ordered invoice/bill line with description, priced terms or an observed amount after discount, tax percentage and rounded amounts."
+    __metatable_description__ = "One row per charge on a customer invoice or supplier bill. Finance records the agreed or observed amount, discounts and tax for that line."
+    __metatable_concept_name__ = "Invoice Line"
+    __metatable_labels__ = ["billing", "transactions"]
     __table_args__ = (
         UniqueConstraint("invoice_uid", "position", name="uq_finance_invoice_line_position"),
         CheckConstraint("position >= 1", name="ck_finance_invoice_line_position"),
@@ -308,7 +320,7 @@ class InvoiceLine(Owned, PlatformManagedMetaTable, Base):
         "Invoice",
         "Owning Finance invoice/bill.",
         Uuid(),
-        ForeignKey("erp_finance__invoice.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_finance.invoice.uid", ondelete="RESTRICT"),
         index=True,
     )
     position: Mapped[int] = field("Position", "One-based stable display order.", Integer())
@@ -346,9 +358,12 @@ class InvoiceLine(Owned, PlatformManagedMetaTable, Base):
 
 
 class Payment(Document, Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__payment"
+    __tablename__ = "payment"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.payment"
-    __metatable_description__ = "One manually recorded customer receipt or vendor payment with company/currency, posted subledger effect and remaining unallocated amount; does not execute a bank transfer."
+    __metatable_description__ = "One row per customer receipt or supplier payment recorded manually by Finance. The unallocated amount shows how much remains available to apply to invoices or bills."
+    __metatable_concept_name__ = "Payment"
+    __metatable_labels__ = ["accounting", "payments"]
     __table_args__ = document_checks("finance_payment")
     external_reference: Mapped[str] = field(
         "External reference",
@@ -358,9 +373,12 @@ class Payment(Document, Owned, PlatformManagedMetaTable, Base):
 
 
 class Allocation(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__allocation"
+    __tablename__ = "allocation"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.allocation"
-    __metatable_description__ = "One exact payment amount allocated to a matching posted invoice or bill; retained after reversal, with both aggregate versions fenced atomically."
+    __metatable_description__ = "One row per amount applied from a payment to a posted invoice or bill. Finance retains the original assignment after reversal."
+    __metatable_concept_name__ = "Payment Allocation"
+    __metatable_labels__ = ["billing", "payments"]
     __table_args__ = (
         CheckConstraint("state IN ('active','reversed')", name="ck_finance_allocation_state"),
     )
@@ -368,14 +386,14 @@ class Allocation(Owned, PlatformManagedMetaTable, Base):
         "Invoice",
         "Target Finance invoice or bill.",
         Uuid(),
-        ForeignKey("erp_finance__invoice.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_finance.invoice.uid", ondelete="RESTRICT"),
         index=True,
     )
     payment_uid: Mapped[UUID] = field(
         "Payment",
         "Source Finance receipt or payment.",
         Uuid(),
-        ForeignKey("erp_finance__payment.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_finance.payment.uid", ondelete="RESTRICT"),
         index=True,
     )
     amount: Mapped[str] = field(
@@ -394,10 +412,12 @@ class Allocation(Owned, PlatformManagedMetaTable, Base):
 
 
 class Account(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__account"
+    __tablename__ = "ledger_account"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.account"
-    __metatable_description__ = "One company chart account or non-posting group. Historical references outlive archival."
-    __metatable_labels__ = ["erp", "finance", "accounting"]
+    __metatable_description__ = "One row per posting account or grouping in a company's chart of accounts. Finance retains archived entries for historical reporting."
+    __metatable_concept_name__ = "Ledger Account"
+    __metatable_labels__ = ["accounting", "general-ledger"]
     __table_args__ = (
         UniqueConstraint("company_uid", "code", name="uq_finance_account_code"),
         CheckConstraint("category IN ('Asset','Liability','Equity','Revenue','Expense')", name="ck_finance_category"),
@@ -408,17 +428,19 @@ class Account(Owned, PlatformManagedMetaTable, Base):
     name: Mapped[str] = field("Name", "Human account name.", String(160))
     description: Mapped[str] = field("Description", "Guidance on choosing this account.", String(1000))
     category: Mapped[str] = field("Category", "Financial statement classification.", String(16))
-    parent_uid: Mapped[UUID | None] = field("Group", "Optional active parent in this company.", Uuid(), ForeignKey("erp_finance__account.uid"))
+    parent_uid: Mapped[UUID | None] = field("Group", "Optional active parent in this company.", Uuid(), ForeignKey("erp_finance.ledger_account.uid"))
     posting: Mapped[bool] = field("Posting", "Whether this account accepts lines.", Boolean())
     archived_at: Mapped[datetime | None] = field("Archived", "Time the account was retired.", DateTime(timezone=True))
     version: Mapped[int] = field("Version", "Optimistic concurrency fence.", BigInteger())
 
 
 class AccountingSettings(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__accounting_settings"
+    __tablename__ = "accounting_settings"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.accounting_settings"
-    __metatable_description__ = "One currency, account mappings and inclusive lock per operating company. UID equals company UID."
-    __metatable_labels__ = ["erp", "finance", "accounting"]
+    __metatable_description__ = "One row per operating company's accounting policy. Finance defines its reporting currency, default accounts and the last locked accounting date."
+    __metatable_concept_name__ = "Company Accounting Policy"
+    __metatable_labels__ = ["accounting", "settings"]
     currency_uid: Mapped[UUID] = field("Currency", "Book currency fixed at first use.", Uuid())
     version: Mapped[int] = field("Version", "Chart and mappings revision.", BigInteger())
     defaults: Mapped[dict] = field("Defaults", "Company posting roles mapped to account identifiers.", JSON())
@@ -427,10 +449,12 @@ class AccountingSettings(Owned, PlatformManagedMetaTable, Base):
 
 
 class JournalEntry(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__journal_entry"
+    __tablename__ = "journal_entry"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.journal_entry"
-    __metatable_description__ = "Immutable company journal header with an accounting date and trace to the originating source or reversal."
-    __metatable_labels__ = ["erp", "finance", "accounting"]
+    __metatable_description__ = "One row per accounting entry recorded for a company. Finance preserves the accounting date and the event or reversal that produced it."
+    __metatable_concept_name__ = "Journal Entry"
+    __metatable_labels__ = ["accounting", "general-ledger"]
     __table_args__ = (
         UniqueConstraint("resource", "record_uid", "phase", name="uq_finance_journal_origin"),
         UniqueConstraint("original_uid", name="uq_finance_journal_original"),
@@ -446,24 +470,26 @@ class JournalEntry(Owned, PlatformManagedMetaTable, Base):
     source_uid: Mapped[UUID] = field("Source", "Underlying document, expense, movement or manual entry.", Uuid())
     source_version: Mapped[int] = field("Source version", "Originating revision or zero for historical data.", BigInteger())
     phase: Mapped[str] = field("Phase", "Original or complete reversal.", String(8))
-    original_uid: Mapped[UUID | None] = field("Original", "Entry reversed in full.", Uuid(), ForeignKey("erp_finance__journal_entry.uid"))
+    original_uid: Mapped[UUID | None] = field("Original", "Entry reversed in full.", Uuid(), ForeignKey("erp_finance.journal_entry.uid"))
     actor_uid: Mapped[UUID | None] = field("Actor", "Verified author, unknown for older postings.", Uuid())
     operation_uid: Mapped[UUID] = field("Operation", "Correlation with the owning business operation.", Uuid())
     occurred_at: Mapped[datetime] = field("Recorded", "UTC time of posting.", DateTime(timezone=True))
 
 
 class JournalEntryLine(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__posting"
+    __tablename__ = "journal_entry_line"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.posting"
-    __metatable_description__ = "One ordered and attributed journal debit or credit. The existing posting identity is preserved."
-    __metatable_labels__ = ["erp", "finance", "accounting"]
+    __metatable_description__ = "One row per debit or credit posted to an account within a journal entry. Finance preserves its position and attribution for reconciliation."
+    __metatable_concept_name__ = "Journal Entry Line"
+    __metatable_labels__ = ["accounting", "general-ledger"]
     __table_args__ = (
         UniqueConstraint("entry_uid", "ordinal", name="uq_finance_entry_ordinal"),
         CheckConstraint("phase IN ('post','void')", name="ck_finance_posting_phase"),
     )
-    entry_uid: Mapped[UUID] = field("Entry", "Owning journal entry.", Uuid(), ForeignKey("erp_finance__journal_entry.uid"))
+    entry_uid: Mapped[UUID] = field("Entry", "Owning journal entry.", Uuid(), ForeignKey("erp_finance.journal_entry.uid"))
     ordinal: Mapped[int] = field("Position", "One-based position within this journal.", Integer())
-    account_uid: Mapped[UUID] = field("Account", "Posting account in this company.", Uuid(), ForeignKey("erp_finance__account.uid"))
+    account_uid: Mapped[UUID] = field("Account", "Posting account in this company.", Uuid(), ForeignKey("erp_finance.ledger_account.uid"))
     account_label: Mapped[str] = field("Account label", "Code and name at posting time.", String(220))
     description: Mapped[str] = field("Description", "Saved line explanation.", String(4000))
     party_uid: Mapped[UUID | None] = field("Party", "Optional party attribution.", Uuid())
@@ -489,9 +515,12 @@ class JournalEntryLine(Owned, PlatformManagedMetaTable, Base):
 
 
 class AuditEvent(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__audit_event"
+    __tablename__ = "audit_event"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.audit_event"
-    __metatable_description__ = "One immutable Finance aggregate change, recording actor, action, version and changed field names in the same governed transaction."
+    __metatable_description__ = "One row per recorded change to a financial record. Finance retains the action, record version and affected fields."
+    __metatable_concept_name__ = "Finance Record Change"
+    __metatable_labels__ = ["accounting", "audit"]
     resource: Mapped[str] = field("Resource", "Owning Finance document collection.", String(16))
     record_uid: Mapped[UUID] = field("Record", "Finance document identifier.", Uuid(), index=True)
     action: Mapped[str] = field("Action", "Business operation performed.", String(32))
@@ -510,9 +539,12 @@ def bank_field(label, type_, *args, **kwargs):
 
 
 class BankAccount(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__bank_account"
+    __tablename__ = "bank_account"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.bank_account"
-    __metatable_description__ = "Canonical operating-company account for reconciling movements from any connector."
+    __metatable_description__ = "One row per company account recognized by Finance for bank reconciliation. Several data providers can supply activity for the same account."
+    __metatable_concept_name__ = "Bank Account"
+    __metatable_labels__ = ["banking", "reconciliation"]
     __table_args__ = (UniqueConstraint("environment_uid", "company_uid", "fingerprint", "currency_uid"),)
     environment_uid: Mapped[UUID] = bank_field("Verified ERP Environment", Uuid())
     company_uid: Mapped[UUID] = bank_field(
@@ -527,9 +559,12 @@ class BankAccount(Owned, PlatformManagedMetaTable, Base):
 
 
 class BankSourceAccountMap(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__bank_source_account_map"
+    __tablename__ = "bank_source_account_map"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.bank_source_account_map"
-    __metatable_description__ = "Finance-approved mapping from an ERP-installed connector account to a canonical company bank account."
+    __metatable_description__ = "One row per approved match between an account reported by a connector and a company bank account. Finance maintains these matches for reconciliation."
+    __metatable_concept_name__ = "Bank Account Mapping"
+    __metatable_labels__ = ["banking", "identity-resolution"]
     __table_args__ = (UniqueConstraint("environment_uid", "installation_uid", "source_account_uid"),)
     environment_uid: Mapped[UUID] = bank_field("Verified ERP Environment", Uuid())
     installation_uid: Mapped[UUID] = bank_field("ERP-assigned installation", Uuid())
@@ -541,9 +576,12 @@ class BankSourceAccountMap(Owned, PlatformManagedMetaTable, Base):
 
 
 class BankCounterpartyAlias(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__bank_counterparty_alias"
+    __tablename__ = "bank_counterparty_alias"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.bank_counterparty_alias"
-    __metatable_description__ = "An explicitly confirmed relationship between a counterparty account fingerprint and a Base party in one company."
+    __metatable_description__ = "One row per confirmed match between a counterparty account and a directory party. Finance applies the match within one operating company."
+    __metatable_concept_name__ = "Bank Counterparty Match"
+    __metatable_labels__ = ["banking", "identity-resolution"]
     __table_args__ = (UniqueConstraint("environment_uid", "company_uid", "fingerprint"),)
     environment_uid: Mapped[UUID] = bank_field("Verified ERP Environment", Uuid())
     company_uid: Mapped[UUID] = bank_field("Base operating company", Uuid())
@@ -554,9 +592,12 @@ class BankCounterpartyAlias(Owned, PlatformManagedMetaTable, Base):
 
 
 class BankMovement(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__bank_movement"
+    __tablename__ = "bank_movement"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.bank_movement"
-    __metatable_description__ = "A reviewed booked bank movement with normalized evidence and an optional existing Finance payment."
+    __metatable_description__ = "One row per booked bank transaction reviewed by Finance. Several source reports can support one movement, which may be matched to a recorded payment."
+    __metatable_concept_name__ = "Bank Movement"
+    __metatable_labels__ = ["banking", "reconciliation"]
     __table_args__ = (UniqueConstraint("payment_uid"),)
     bank_account_uid: Mapped[UUID] = bank_field("Canonical bank account", Uuid(), ForeignKey(BankAccount.uid), index=True)
     booking_date: Mapped[date] = bank_field("Calendar date of the bank booking", Date())
@@ -566,7 +607,7 @@ class BankMovement(Owned, PlatformManagedMetaTable, Base):
     evidence_sha256: Mapped[str] = bank_field("Accepted evidence digest", String(64))
     party_uid: Mapped[UUID | None] = bank_field("Explicitly selected Base party", Uuid())
     payment_uid: Mapped[UUID | None] = bank_field("Finance payment link", Uuid(), ForeignKey(Payment.uid))
-    reverses_movement_uid: Mapped[UUID | None] = bank_field("Reviewed original bank movement", Uuid(), ForeignKey("erp_finance__bank_movement.uid"))
+    reverses_movement_uid: Mapped[UUID | None] = bank_field("Reviewed original bank movement", Uuid(), ForeignKey("erp_finance.bank_movement.uid"))
     state: Mapped[str] = bank_field("Needs review, unmatched, reconciled or reversal review", String(24))
     version: Mapped[int] = bank_field("Movement version", BigInteger())
     actor_uid: Mapped[UUID] = bank_field("Accepting person", Uuid())
@@ -574,9 +615,12 @@ class BankMovement(Owned, PlatformManagedMetaTable, Base):
 
 
 class BankMovementSource(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__bank_movement_source"
+    __tablename__ = "bank_movement_source"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.bank_movement_source"
-    __metatable_description__ = "Source identity and provenance for a canonical movement. Several source observations may refer to one movement."
+    __metatable_description__ = "One row per source observation supporting a booked transaction. Finance keeps the origin of each observation when several refer to the same movement."
+    __metatable_concept_name__ = "Bank Movement Observation"
+    __metatable_labels__ = ["banking", "reconciliation"]
     __table_args__ = (UniqueConstraint("environment_uid", "installation_uid", "source_account_uid", "statement_sha256", "row_locator"), UniqueConstraint("environment_uid", "installation_uid", "source_account_uid", "identity_kind", "identity_key", name="uq_finance_bank_movement_identity"),)
     movement_uid: Mapped[UUID] = bank_field("Canonical movement", Uuid(), ForeignKey(BankMovement.uid), index=True)
     environment_uid: Mapped[UUID] = bank_field("Verified ERP Environment", Uuid())
@@ -592,9 +636,12 @@ class BankMovementSource(Owned, PlatformManagedMetaTable, Base):
 
 
 class BankReview(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__bank_review"
+    __tablename__ = "bank_review"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.bank_review"
-    __metatable_description__ = "Expiring, single-use reviewed banking evidence and the Finance state seen by its reviewer."
+    __metatable_description__ = "One row per review of banking evidence prepared for a single decision. Finance records what the reviewer saw and when the review expires."
+    __metatable_concept_name__ = "Bank Evidence Review"
+    __metatable_labels__ = ["banking", "workflow"]
     environment_uid: Mapped[UUID] = bank_field("Verified ERP Environment", Uuid(), index=True)
     actor_uid: Mapped[UUID] = bank_field("Review owner", Uuid())
     context: Mapped[dict] = bank_field("Evidence and workflow scope", JSON())
@@ -604,9 +651,12 @@ class BankReview(Owned, PlatformManagedMetaTable, Base):
 
 
 class BankIntakeOperation(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__bank_intake_operation"
+    __tablename__ = "bank_intake_operation"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.bank_intake_operation"
-    __metatable_description__ = "An idempotent reviewed Finance banking command and its atomic accounting outcome."
+    __metatable_description__ = "One row per reviewed banking action accepted by Finance. The original accounting outcome remains available if the request is repeated."
+    __metatable_concept_name__ = "Bank Intake Decision"
+    __metatable_labels__ = ["banking", "processing"]
     __table_args__ = (UniqueConstraint("environment_uid", "actor_uid", "request_uid"),)
     environment_uid: Mapped[UUID] = bank_field("Verified ERP Environment", Uuid())
     actor_uid: Mapped[UUID] = bank_field("Verified commanding person", Uuid())
@@ -617,9 +667,12 @@ class BankIntakeOperation(Owned, PlatformManagedMetaTable, Base):
 
 
 class BankGrantFence(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__bank_grant_fence"
+    __tablename__ = "bank_grant_fence"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.bank_grant_fence"
-    __metatable_description__ = "Credential-free source grant fence on the same governed DataSource as Finance accounting."
+    __metatable_description__ = "One row per source authorization tracked by Finance. The current state determines whether banking evidence from that source can be accepted."
+    __metatable_concept_name__ = "Banking Source Authorization State"
+    __metatable_labels__ = ["banking", "access"]
     environment_uid: Mapped[UUID] = bank_field("Verified ERP Environment", Uuid(), index=True)
     installation_uid: Mapped[UUID] = bank_field("ERP-assigned installation", Uuid())
     binding_key: Mapped[str] = bank_field("Registered banking workflow key", String(128))
@@ -638,11 +691,12 @@ BANK_MODELS = (
 
 
 class FinanceDecision(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_finance__decision"
-    __metatable_namespace__ = "erp-finance"
+    __tablename__ = "decision"
+    __metatable_namespace__ = "erp_finance"
     __metatable_identifier__ = "erp_finance.decision"
-    __metatable_description__ = "Immutable finance decisions with verified scope, provenance, actor and operation identity."
-    __metatable_labels__ = ["erp", "finance", "audit"]
+    __metatable_description__ = "One row per decision recorded by Finance for a specific business action. The decision history preserves the authorized scope, evidence and result."
+    __metatable_concept_name__ = "Finance Decision"
+    __metatable_labels__ = ["accounting", "audit"]
     __table_args__ = (
         UniqueConstraint("environment_uid", "kind", "subject_uid", "version", name="uq_finance_decision_version"),
         CheckConstraint("version > 0", name="ck_finance_decision_version"),

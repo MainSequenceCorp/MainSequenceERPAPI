@@ -25,8 +25,8 @@ class TaskRepository(GovernedGateway):
     ) -> dict[str, Any]:
         verb = "complete" if completed else "reopen"
         command_uid = uuid.uuid4()
-        task = MODELS["task"].__tablename__
-        activity = MODELS["activity_event"].__tablename__
+        task = MODELS["task"].sql_name(dialect="postgresql")
+        activity = MODELS["activity_event"].sql_name(dialect="postgresql")
         completed_at = "NOW()" if completed else "NULL"
         completed_by = "CAST(%(actor_uid)s AS uuid)" if completed else "NULL"
         parameters = {
@@ -38,7 +38,7 @@ class TaskRepository(GovernedGateway):
             "summary": "Completed task" if completed else "Reopened task",
         }
         types = {key: "uuid" if key.endswith("_uid") else "string" for key in parameters}
-        progress = MODELS["campaign_progress"].__tablename__
+        progress = MODELS["campaign_progress"].sql_name(dialect="postgresql")
         # A core completion never supplies a campaign outcome, and a reopen never
         # replays downstream work: linked progress becomes blocked for reconciliation.
         campaign_guard = (
@@ -46,21 +46,21 @@ class TaskRepository(GovernedGateway):
             if completed
             else "state='blocked', blocked_reason='task_reopened' WHERE g.state='completed'"
         )
-        lead = MODELS["solution_selling_lead"].__tablename__
+        lead = MODELS["solution_selling_lead"].sql_name(dialect="postgresql")
         lead_cte = (
-            f'leads_cleared AS (UPDATE "{lead}" l SET next_task_uid=NULL, version=l.version+1, '
+            f'leads_cleared AS (UPDATE {lead} l SET next_task_uid=NULL, version=l.version+1, '
             "updated_at=NOW(), updated_by_uid=%(actor_uid)s::uuid FROM changed "
             "WHERE l.next_task_uid=changed.uid AND changed.completed_at IS NOT NULL RETURNING l.uid), "
         )
         sql = (
-            f'WITH changed AS (UPDATE "{task}" target SET completed_at={completed_at}, '
+            f'WITH changed AS (UPDATE {task} target SET completed_at={completed_at}, '
             f"completed_by_uid={completed_by}, updated_at=NOW(), "
             "updated_by_uid=CAST(%(actor_uid)s AS uuid), version=target.version+1 "
             "WHERE target.uid=CAST(%(entity_uid)s AS uuid) "
             "AND target.version=CAST(%(expected_version)s AS bigint) RETURNING target.*), "
-            + lead_cte + f'campaign_blocked AS (UPDATE "{progress}" g SET updated_at=NOW(), {campaign_guard} '
+            + lead_cte + f'campaign_blocked AS (UPDATE {progress} g SET updated_at=NOW(), {campaign_guard} '
             "AND g.task_uid=CAST(%(entity_uid)s AS uuid) RETURNING g.uid) "
-            f'INSERT INTO "{activity}" (uid, entity_type, entity_uid, '
+            f'INSERT INTO {activity} (uid, entity_type, entity_uid, '
             "kind, occurred_at, recorded_at, actor_uid, origin, command_uid, summary, changes, "
             "source_attribution) SELECT CAST(%(event_uid)s AS uuid), 'task', "
             f"changed.uid, '{verb}d', NOW(), NOW(), CAST(%(actor_uid)s AS uuid), 'live', "

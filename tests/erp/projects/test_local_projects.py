@@ -275,7 +275,7 @@ def test_migrations_http_contract_and_independent_restart(business):
         "mainsequence_crm.alembic_version",
     ]
     before = {r.identifier: r.alembic_revision for r in MetaTable.filter(identifier__in=ids)}
-    assert upgrade_application("src.erp.projects.migrations:migration")["revision"] == "0001"
+    assert upgrade_application("src.erp.projects.migrations:migration")["revision"] == "ns0001"
     assert before == {
         r.identifier: r.alembic_revision for r in MetaTable.filter(identifier__in=ids)
     }

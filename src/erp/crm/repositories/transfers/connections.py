@@ -13,7 +13,7 @@ class SourceConnections(TransferBase):
         result = self._operation(
             operation="select",
             sql=(
-                f'WITH q AS (SELECT uid, name, adapter_id, source_account_key, version FROM "{table}" '
+                f'WITH q AS (SELECT uid, name, adapter_id, source_account_key, version FROM {table} '
                 "WHERE adapter_id <> 'google-workspace-v1' ORDER BY name, uid), "
                 "paged AS (SELECT *, row_number() OVER () AS __row FROM q "
                 "LIMIT %(page_size)s::integer OFFSET %(page_offset)s::integer) "
@@ -58,7 +58,7 @@ class SourceConnections(TransferBase):
         result = self._operation(
             operation="insert",
             sql=(
-                f'INSERT INTO "{table}" (uid, created_at, updated_at, created_by_uid, '
+                f'INSERT INTO {table} (uid, created_at, updated_at, created_by_uid, '
                 "updated_by_uid, version, name, adapter_id, source_account_key, configuration) "
                 "VALUES (%(uid)s::uuid, NOW(), NOW(), %(actor_uid)s::uuid, "
                 "%(actor_uid)s::uuid, 1, %(name)s, %(adapter_id)s, %(source_account_key)s, '{}'::jsonb "

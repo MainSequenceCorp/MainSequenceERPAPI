@@ -29,7 +29,7 @@ class Base(DeclarativeBase):
 
 
 class Owned:
-    __metatable_namespace__ = "erp-marketing"
+    __metatable_namespace__ = "erp_marketing"
     __metatable_labels__ = ["erp", "marketing", "work-records"]
     uid: Mapped[UUID] = field(
         "UID", "Permanent marketing record identifier.", Uuid(), primary_key=True
@@ -49,9 +49,12 @@ class Tracked:
 
 
 class Subscriber(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_marketing__subscriber"
+    __tablename__ = "subscriber"
+    __metatable_namespace__ = "erp_marketing"
     __metatable_identifier__ = "erp_marketing.subscriber"
-    __metatable_description__ = "One marketing email subscription for a shared Base person, with immutable normalized address, current subscribed or unsubscribed state and recorded evidence; not a CRM Contact."
+    __metatable_description__ = "One row per email subscription recorded for a person by Marketing. The consent history supports the current subscribed or unsubscribed status."
+    __metatable_concept_name__ = "Marketing Subscription"
+    __metatable_labels__ = ["marketing", "consent"]
     __table_args__ = (
         UniqueConstraint("email", name="uq_marketing_subscriber_email"),
         CheckConstraint(
@@ -81,9 +84,12 @@ class Subscriber(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class Mailing(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_marketing__mailing"
+    __tablename__ = "mailing"
+    __metatable_namespace__ = "erp_marketing"
     __metatable_identifier__ = "erp_marketing.mailing"
-    __metatable_description__ = "One bounded marketing mailing wave with reviewed plain-text content, explicit audience, lifecycle and local-capture mode; never a CRM task graph or proof of external delivery."
+    __metatable_description__ = "One row per email outreach wave prepared by Marketing. The campaign team records its approved text, intended audience and processing status, with local capture tracked separately from delivery."
+    __metatable_concept_name__ = "Marketing Mailing"
+    __metatable_labels__ = ["marketing", "outreach"]
     __table_args__ = (
         CheckConstraint(
             "state IN ('draft','queued','completed','cancelled')", name="ck_marketing_mailing_state"
@@ -113,9 +119,12 @@ class Mailing(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class Recipient(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_marketing__recipient"
+    __tablename__ = "recipient"
+    __metatable_namespace__ = "erp_marketing"
     __metatable_identifier__ = "erp_marketing.recipient"
-    __metatable_description__ = "One unique subscriber in a mailing audience, retaining captured address/content, local result and optional existing CRM follow-up reference without owning that task."
+    __metatable_description__ = "One row per subscriber selected for a mailing. Marketing preserves the planned message and its local processing result."
+    __metatable_concept_name__ = "Mailing Recipient"
+    __metatable_labels__ = ["marketing", "outreach"]
     __table_args__ = (
         UniqueConstraint("mailing_uid", "subscriber_uid", name="uq_marketing_recipient"),
         CheckConstraint(
@@ -128,14 +137,14 @@ class Recipient(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Mailing",
         "Owning mailing UUID.",
         Uuid(),
-        ForeignKey("erp_marketing__mailing.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_marketing.mailing.uid", ondelete="RESTRICT"),
         index=True,
     )
     subscriber_uid: Mapped[UUID] = field(
         "Subscriber",
         "Owning marketing subscription UUID.",
         Uuid(),
-        ForeignKey("erp_marketing__subscriber.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_marketing.subscriber.uid", ondelete="RESTRICT"),
         index=True,
     )
     state: Mapped[str] = field(
@@ -161,9 +170,12 @@ class Recipient(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class DeliveryEvent(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_marketing__delivery_event"
+    __tablename__ = "delivery_event"
+    __metatable_namespace__ = "erp_marketing"
     __metatable_identifier__ = "erp_marketing.delivery_event"
-    __metatable_description__ = "One immutable local capture outcome or explicitly simulated engagement event for a mailing recipient, with operator evidence and UTC time; not a provider webhook."
+    __metatable_description__ = "One row per local message capture or simulated response recorded for a mailing recipient. These events describe test activity only."
+    __metatable_concept_name__ = "Simulated Mailing Event"
+    __metatable_labels__ = ["marketing", "simulation"]
     __table_args__ = (
         UniqueConstraint("recipient_uid", "kind", name="uq_marketing_delivery_event"),
         CheckConstraint("mode IN ('local_capture','simulated')", name="ck_marketing_event_mode"),
@@ -172,7 +184,7 @@ class DeliveryEvent(Owned, PlatformManagedMetaTable, Base):
         "Recipient",
         "Owning mailing recipient UUID.",
         Uuid(),
-        ForeignKey("erp_marketing__recipient.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_marketing.recipient.uid", ondelete="RESTRICT"),
         index=True,
     )
     kind: Mapped[str] = field(
@@ -193,9 +205,12 @@ class DeliveryEvent(Owned, PlatformManagedMetaTable, Base):
 
 
 class AuditEvent(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_marketing__audit_event"
+    __tablename__ = "audit_event"
+    __metatable_namespace__ = "erp_marketing"
     __metatable_identifier__ = "erp_marketing.audit_event"
-    __metatable_description__ = "One immutable marketing mutation audit event with actor, resource, version and field names, committed with the owned business operation."
+    __metatable_description__ = "One row per recorded change to marketing records. The history preserves the action and the affected fields."
+    __metatable_concept_name__ = "Marketing Record Change"
+    __metatable_labels__ = ["marketing", "audit"]
     resource: Mapped[str] = field("Resource", "Marketing resource name.", String(24))
     record_uid: Mapped[UUID] = field("Record", "Changed Marketing record UUID.", Uuid(), index=True)
     action: Mapped[str] = field("Action", "Business command name.", String(32))

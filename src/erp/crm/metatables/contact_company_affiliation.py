@@ -18,30 +18,28 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base
 
 
 class ContactCompanyAffiliation(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "contact_company_affiliation")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "contact_company_affiliation"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__contact_company_affiliation"
-    __metatable_description__ = (
-        "One dated or undated period in which a tracked contact was affiliated "
-        "with a company; multiple periods and concurrent current affiliations are allowed."
-    )
-    __metatable_labels__ = ["crm", "contact", "company", "affiliation"]
+    __metatable_description__ = "One row per period of association between a sales contact and an organization. CRM permits overlapping roles and relationships with unknown dates."
+    __metatable_concept_name__ = "Contact Affiliation"
+    __metatable_labels__ = ["contacts", "organizations", "roles"]
     __table_args__ = (
         ForeignKeyConstraint(
             ["contact_uid"],
-            ["mainsequence_crm__contact.uid"],
+            ["mainsequence_crm.contact.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__affiliation_contact",
         ),
         ForeignKeyConstraint(
             ["company_uid"],
-            ["mainsequence_crm__company.uid"],
+            ["mainsequence_crm.company.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__affiliation_company",
         ),

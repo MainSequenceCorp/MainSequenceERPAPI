@@ -31,15 +31,18 @@ class Base(DeclarativeBase):
 
 
 class Owned:
-    __metatable_namespace__ = "erp-sales"
+    __metatable_namespace__ = "erp_sales"
     __metatable_labels__ = ["erp", "commercial", "transactions"]
     uid: Mapped[UUID] = field("UID", "Permanent Sales record identifier.", Uuid(), primary_key=True)
 
 
 class Order(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_sales__order"
+    __tablename__ = "sales_order"
+    __metatable_namespace__ = "erp_sales"
     __metatable_identifier__ = "erp_sales.order"
-    __metatable_description__ = "One customer quotation or confirmed sales order with commercial terms, currency-rounded net amount and historical customer/company snapshots, maintained by Sales."
+    __metatable_description__ = "One row per customer quotation or confirmed order. Sales records the commercial terms and net amount in the order currency, including quotations still awaiting confirmation."
+    __metatable_concept_name__ = "Sales Order"
+    __metatable_labels__ = ["sales", "orders"]
     __table_args__ = (
         CheckConstraint(
             "state IN ('draft','quoted','confirmed','cancelled')", name="ck_sales_order_state"
@@ -134,9 +137,12 @@ class Order(Owned, PlatformManagedMetaTable, Base):
 
 
 class OrderLine(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_sales__order_line"
+    __tablename__ = "sales_order_line"
+    __metatable_namespace__ = "erp_sales"
     __metatable_identifier__ = "erp_sales.order_line"
-    __metatable_description__ = "One ordered product or service line on a sales quotation/order, with quantity, explicit unit price, percentage discount and a historical Catalog snapshot."
+    __metatable_description__ = "One row per product or service on a customer quotation or order. Sales records the quantity, price per unit and percentage discount agreed for that line."
+    __metatable_concept_name__ = "Sales Order Line"
+    __metatable_labels__ = ["sales", "orders"]
     __table_args__ = (
         UniqueConstraint("order_uid", "position", name="uq_sales_line_position"),
         CheckConstraint("position >= 1", name="ck_sales_line_position"),
@@ -145,7 +151,7 @@ class OrderLine(Owned, PlatformManagedMetaTable, Base):
         "Order",
         "Owning sales order identifier.",
         Uuid(),
-        ForeignKey("erp_sales__order.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_sales.sales_order.uid", ondelete="RESTRICT"),
         index=True,
     )
     position: Mapped[int] = field(
@@ -180,9 +186,12 @@ class OrderLine(Owned, PlatformManagedMetaTable, Base):
 
 
 class AuditEvent(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_sales__audit_event"
+    __tablename__ = "audit_event"
+    __metatable_namespace__ = "erp_sales"
     __metatable_identifier__ = "erp_sales.audit_event"
-    __metatable_description__ = "One immutable Sales order change event with action, actor, resulting version and changed field names, recorded atomically with the commercial operation."
+    __metatable_description__ = "One row per recorded change to a quotation or customer order. Sales retains the action, resulting version and affected fields."
+    __metatable_concept_name__ = "Sales Order Change"
+    __metatable_labels__ = ["sales", "audit"]
     record_uid: Mapped[UUID] = field(
         "Record", "Affected Sales order identifier.", Uuid(), index=True
     )

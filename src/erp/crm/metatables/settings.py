@@ -10,17 +10,18 @@ from sqlalchemy import CHAR, BigInteger, CheckConstraint, DateTime, String, Uniq
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base
 
 
 class Settings(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "settings")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "settings"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__settings"
-    __metatable_description__ = "CRM application configuration."
-    __metatable_labels__ = ["crm", "settings"]
+    __metatable_description__ = "One row per set of sales workspace preferences. CRM uses these settings for the default currency, time zone and sales workflow."
+    __metatable_concept_name__ = "CRM Workspace Settings"
+    __metatable_labels__ = ["sales", "settings"]
     __table_args__ = (
         UniqueConstraint("key", name="uq_mainsequence_crm__settings_key"),
         CheckConstraint("key = 'default'", name="ck_mainsequence_crm__settings_key"),

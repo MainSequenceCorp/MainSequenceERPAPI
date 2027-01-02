@@ -14,30 +14,31 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base
 
 
 class DealContact(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "deal_contact")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "deal_contact"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__deal_contact"
-    __metatable_description__ = "One deal-to-contact association."
-    __metatable_labels__ = ["crm", "deal-contact"]
+    __metatable_description__ = "One row per contact associated with a potential sale. CRM uses the association to identify people involved in the opportunity."
+    __metatable_concept_name__ = "Sales Opportunity Participant"
+    __metatable_labels__ = ["contacts", "opportunities"]
     __table_args__ = (
         UniqueConstraint(
             "deal_uid", "contact_uid", name="uq_mainsequence_crm__deal_contact_deal_uid_contac"
         ),
         ForeignKeyConstraint(
             ["deal_uid"],
-            ["mainsequence_crm__deal.uid"],
+            ["mainsequence_crm.deal.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__deal_contact_deal_uid",
         ),
         ForeignKeyConstraint(
             ["contact_uid"],
-            ["mainsequence_crm__contact.uid"],
+            ["mainsequence_crm.contact.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__deal_contact_contact_uid",
         ),

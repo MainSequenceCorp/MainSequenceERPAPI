@@ -12,13 +12,13 @@ CodeRepositoryAlembicVersion = build_alembic_version_metatable(
     namespace=namespace,
     identifier="erp_user_preferences.alembic_version",
     schema=None,
-    table_name="erp_user_preferences__alembic_version",
+    table_name="alembic_version",
 )
 migration = build_metatable_migration_provider(
     package=package,
     migration_namespace=namespace,
     script_location=f"{package}.migrations:",
-    version_location_prefix=f"{package}.migrations:versions",
+    version_location_prefix=f"{package}.migrations:baselines",
     target_metadata=Base.metadata,
     alembic_registry=CodeRepositoryAlembicVersion,
     metatable_models=build_metatable_model_registry(list(MODELS), base=Base),

@@ -1,5 +1,15 @@
 # ERP Base local verification
 
+## Namespace reset on 2 January 2027
+
+With the 0.1.103 client, Base rebuilt 22 tables and one tracker on the verified
+local SQLite DataSource. The second migration run retained their catalog UIDs.
+Base setup populated four countries, five languages and four currencies.
+Directory adoption passed through local CRM, including the Sales company and
+Marketing contact workflows. Hosted grants and execution remain unverified.
+
+## Original Base expansion
+
 Date: 17 November 2026. Expansion step 1 only. Status: locally verified;
 platform deployment and hosted frontend integration await explicit user approval.
 

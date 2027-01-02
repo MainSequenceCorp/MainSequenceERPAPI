@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, String, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base, column_info
 
@@ -16,14 +16,12 @@ def field(type_, label, description, **kwargs):
 
 
 class ConnectorGrantFence(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "connector_grant_fence")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "connector_grant_fence"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__connector_grant_fence"
-    __metatable_description__ = (
-        "Latest admission generation for one approved connector connection. Closed generations "
-        "remain recorded so delayed messages cannot restore the authority to import."
-    )
-    __metatable_labels__ = ["connectors", "contacts", "source-admission"]
+    __metatable_description__ = "One row per approved source connection for CRM imports. The sales workspace records the latest authorization state to reject delayed requests after access ends."
+    __metatable_concept_name__ = "CRM Import Authorization State"
+    __metatable_labels__ = ["access", "imports"]
     __table_args__ = (
         UniqueConstraint(
             "scope_uid", "installation_uid", "binding", "connection_uid",

@@ -17,17 +17,18 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base
 
 
 class Pipeline(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "pipeline")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "pipeline"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__pipeline"
-    __metatable_description__ = "One sales pipeline; v1 creates one default pipeline."
-    __metatable_labels__ = ["crm", "pipeline"]
+    __metatable_description__ = "One row per sales process configured in CRM. Each pipeline groups the stages used to track opportunities."
+    __metatable_concept_name__ = "Sales Pipeline"
+    __metatable_labels__ = ["sales", "opportunities"]
     __table_args__ = (
         CheckConstraint("board_version > 0", name="ck_mainsequence_crm__pipeline_1"),
         CheckConstraint("version > 0", name="ck_mainsequence_crm__pipeline_2"),

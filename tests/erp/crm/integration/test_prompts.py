@@ -15,15 +15,15 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 from referencing import Registry, Resource
-from tests.erp.crm.agent.test_mcp_tools import call, rpc
-from tests.erp.crm.integration.test_resource_collections import SOURCE
-from tests.erp.crm.integration.test_resource_collections import collection_postgres as _pg_fixture
 
 from api.erp.crm.main import create_app
 from metatables import MetaTableCompiledSQLOperation
 from src.erp.crm.metatables import MODELS
 from src.erp.crm.models.prompts import PromptCreate, PromptPatch
 from src.erp.crm.repositories.resources.store import GovernedResourceStore
+from tests.erp.crm.agent.test_mcp_tools import call, rpc
+from tests.erp.crm.integration.test_resource_collections import SOURCE
+from tests.erp.crm.integration.test_resource_collections import collection_postgres as _pg_fixture
 
 collection_postgres = _pg_fixture
 
@@ -170,7 +170,7 @@ def test_fixed_markdown_crud_archive_and_metadata_only_collections(prompts_api, 
     )
     assert client.get(path).json()["content_markdown"].endswith("\nTail\n")
     audit = prompts_db.exec_driver_sql(
-        "SELECT changes FROM mainsequence_crm__activity_event WHERE entity_uid=%s::uuid AND kind='updated'",
+        "SELECT changes FROM mainsequence_crm.activity_event WHERE entity_uid=%s::uuid AND kind='updated'",
         (first["uid"],),
     ).scalar_one()
     assert audit == {"description": "Fixed content only", "content_markdown_changed": True}
@@ -243,7 +243,7 @@ def test_atomic_audit_failure_rolls_back_prompt_update(prompts_api, prompts_db):
     client, _grants, _calls, store, actor = prompts_api
     item = create(client)
     prompts_db.exec_driver_sql(
-        "ALTER TABLE mainsequence_crm__activity_event ADD CONSTRAINT test_prompt_audit CHECK (kind <> 'updated')"
+        "ALTER TABLE mainsequence_crm.activity_event ADD CONSTRAINT test_prompt_audit CHECK (kind <> 'updated')"
     )
     with pytest.raises(sa.exc.IntegrityError), prompts_db.begin_nested():
         store.update("prompts", actor, uuid.UUID(item["uid"]), 1, {"name": "Must roll back"})
@@ -255,7 +255,8 @@ def test_postgres_reader_cannot_write_and_failed_write_keeps_state(prompts_api, 
     item = create(client)
     role = "prompt_reader_" + uuid.uuid4().hex
     prompts_db.exec_driver_sql(f'CREATE ROLE "{role}"')
-    prompts_db.exec_driver_sql(f'GRANT SELECT ON mainsequence_crm__prompt TO "{role}"')
+    prompts_db.exec_driver_sql(f'GRANT USAGE ON SCHEMA mainsequence_crm TO "{role}"')
+    prompts_db.exec_driver_sql(f'GRANT SELECT ON mainsequence_crm.prompt TO "{role}"')
     with prompts_db.begin_nested() as savepoint:
         prompts_db.exec_driver_sql(f'SET LOCAL ROLE "{role}"')
         assert store.detail("prompts", uuid.UUID(item["uid"])) == item

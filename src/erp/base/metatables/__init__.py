@@ -17,7 +17,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable
 from src.erp.display_names import display_label
@@ -46,7 +46,7 @@ class Record:
     archived_at: Mapped[datetime | None] = field(
         "Archived at", "UTC archive instant; null for active records.", DateTime(timezone=True)
     )
-    __metatable_namespace__ = "erp-base"
+    __metatable_namespace__ = "erp_base"
     __metatable_labels__ = ["erp", "reference-data"]
 
     @property
@@ -54,17 +54,14 @@ class Record:
         """Human-readable label. Models can override it using their own fields."""
         return self.name
 
-    @declared_attr
-    def __tablename__(cls):
-        return "erp_base__" + cls.__name__.lower()
-
-    @declared_attr
-    def __metatable_identifier__(cls):
-        return "erp_base." + cls.__name__.lower()
-
 
 class Country(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One country definition with its two-letter code and display name, maintained by ERP administrators."
+    __tablename__ = "country"
+    __metatable_namespace__ = "erp_base"
+    __metatable_identifier__ = "erp_base.country"
+    __metatable_description__ = "One row per country supported by the business directory. Administrators maintain the country name and two-letter code."
+    __metatable_concept_name__ = "Country"
+    __metatable_labels__ = ["geography", "reference-data"]
     __table_args__ = (
         CheckConstraint("length(code) = 2 AND code = upper(code)", name="ck_base_country_code"),
     )
@@ -78,12 +75,17 @@ class Country(Record, PlatformManagedMetaTable, Base):
 
 
 class Subdivision(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One country subdivision, state or province with its country and stable code, maintained by ERP administrators."
+    __tablename__ = "subdivision"
+    __metatable_namespace__ = "erp_base"
+    __metatable_identifier__ = "erp_base.subdivision"
+    __metatable_description__ = "One row per state, province or other region within a country. The business directory maintains the regional name and code."
+    __metatable_concept_name__ = "Country Subdivision"
+    __metatable_labels__ = ["geography", "reference-data"]
     country_uid: Mapped[UUID] = field(
         "Country",
         "Country containing this subdivision.",
         Uuid(),
-        ForeignKey("erp_base__country.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.country.uid", ondelete="RESTRICT"),
     )
     code: Mapped[str] = field(
         "Subdivision code",
@@ -98,7 +100,12 @@ class Subdivision(Record, PlatformManagedMetaTable, Base):
 
 
 class Language(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One supported communication language or regional locale definition, maintained by ERP administrators."
+    __tablename__ = "language"
+    __metatable_namespace__ = "erp_base"
+    __metatable_identifier__ = "erp_base.language"
+    __metatable_description__ = "One row per language or regional variant available for business communication. The directory defines the supported choices."
+    __metatable_concept_name__ = "Language"
+    __metatable_labels__ = ["localization", "reference-data"]
     code: Mapped[str] = field(
         "Language code",
         "Language tag such as en or de-AT; UI translation coverage is separate.",
@@ -112,7 +119,12 @@ class Language(Record, PlatformManagedMetaTable, Base):
 
 
 class Currency(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One currency definition with display symbol and amount rounding precision; excludes exchange rates."
+    __tablename__ = "currency"
+    __metatable_namespace__ = "erp_base"
+    __metatable_identifier__ = "erp_base.currency"
+    __metatable_description__ = "One row per currency supported by the business directory. Administrators specify how to display and round monetary amounts in that currency."
+    __metatable_concept_name__ = "Currency"
+    __metatable_labels__ = ["currencies", "reference-data"]
     __table_args__ = (
         CheckConstraint("minor_units BETWEEN 0 AND 6", name="ck_base_currency_precision"),
         CheckConstraint("rounding IN ('half_even', 'half_up')", name="ck_base_currency_rounding"),
@@ -139,20 +151,24 @@ class Currency(Record, PlatformManagedMetaTable, Base):
 
 
 class Party(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One directory identity for a person or business entity, with contact methods and preferred language."
-    __metatable_labels__ = ["erp", "contacts", "organizations"]
+    __tablename__ = "party"
+    __metatable_namespace__ = "erp_base"
+    __metatable_identifier__ = "erp_base.party"
+    __metatable_description__ = "One row per person or organization in the business directory. A single identity can participate in several business relationships."
+    __metatable_concept_name__ = "Party"
+    __metatable_labels__ = ["contacts", "organizations"]
     __table_args__ = (
         CheckConstraint("kind IN ('person', 'organization')", name="ck_base_party_kind"),
     )
     name: Mapped[str] = field("Name", "Full name of the person or business entity.", String(511))
     identity: Mapped[dict] = field(
-        "Identity details", "Structured identity and contact details for a person or business entity.", JSON(), default=dict
+        "Identity details", "Structured identity and contact details for a person or business entity.", JSON(), default=dict, server_default="{}"
     )
     consumers: Mapped[dict] = field(
-        "Consumers", "Registered module profiles and their active usage claims; managed by adoption commands.", JSON(), default=dict
+        "Consumers", "Registered module profiles and their active usage claims; managed by adoption commands.", JSON(), default=dict, server_default="{}"
     )
     provenance: Mapped[dict] = field(
-        "Provenance", "Original source timestamps and nullable actor identifiers preserved by controlled extraction.", JSON(), default=dict
+        "Provenance", "Original source timestamps and nullable actor identifiers preserved by controlled extraction.", JSON(), default=dict, server_default="{}"
     )
     kind: Mapped[str] = field(
         "Kind", "Person or business entity. The kind stays fixed after creation.", String(20)
@@ -167,7 +183,7 @@ class Party(Record, PlatformManagedMetaTable, Base):
         "Language",
         "Preferred communication language; null means unspecified.",
         Uuid(),
-        ForeignKey("erp_base__language.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.language.uid", ondelete="RESTRICT"),
     )
 
     @property
@@ -177,11 +193,12 @@ class Party(Record, PlatformManagedMetaTable, Base):
 
 
 class PersonEmail(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_base__person_email"
-    __metatable_namespace__ = "erp-base"
+    __tablename__ = "person_email"
+    __metatable_namespace__ = "erp_base"
     __metatable_identifier__ = "erp_base.person_email"
-    __metatable_description__ = "Owns each normalized Business Directory Person email address once in the ERP Environment, including addresses on archived People."
-    __metatable_labels__ = ["erp", "contacts", "identity-resolution"]
+    __metatable_description__ = "One row per normalized email address assigned to a person in the business directory. Addresses remain assigned when a person is archived."
+    __metatable_concept_name__ = "Directory Email Address"
+    __metatable_labels__ = ["contacts", "identity-resolution"]
     __table_args__ = (Index("ix_base_person_email_party", "party_uid"),)
 
     email_key: Mapped[str] = field(
@@ -194,16 +211,17 @@ class PersonEmail(PlatformManagedMetaTable, Base):
         "Person",
         "Directory record that owns this address, whether active or archived.",
         Uuid(),
-        ForeignKey("erp_base__party.uid", ondelete="CASCADE"),
+        ForeignKey("erp_base.party.uid", ondelete="CASCADE"),
     )
 
 
 class PartyMerge(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_base__party_merge"
-    __metatable_namespace__ = "erp-base"
+    __tablename__ = "party_merge"
+    __metatable_namespace__ = "erp_base"
     __metatable_identifier__ = "erp_base.party_merge"
-    __metatable_description__ = "One Business Directory merge per retired business entity. Records its previous name, the entity originally selected to keep, and the current canonical entity for reference resolution and alternate-name search."
-    __metatable_labels__ = ["erp", "organizations", "identity-resolution", "audit"]
+    __metatable_description__ = "One row per organization retired through a directory merge. The directory preserves the former name and the surviving identity for later searches."
+    __metatable_concept_name__ = "Party Merge"
+    __metatable_labels__ = ["organizations", "identity-resolution"]
     __table_args__ = (
         CheckConstraint(
             "source_uid != target_uid AND source_uid != canonical_uid",
@@ -215,20 +233,20 @@ class PartyMerge(PlatformManagedMetaTable, Base):
         "Merged business entity",
         "Retired Directory identity referenced by older records.",
         Uuid(),
-        ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.party.uid", ondelete="RESTRICT"),
         primary_key=True,
     )
     target_uid: Mapped[UUID] = field(
         "Selected business entity",
         "Survivor selected when the merge was confirmed.",
         Uuid(),
-        ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.party.uid", ondelete="RESTRICT"),
     )
     canonical_uid: Mapped[UUID] = field(
         "Canonical business entity",
         "Current survivor, including after any subsequent merge.",
         Uuid(),
-        ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.party.uid", ondelete="RESTRICT"),
     )
     previous_name: Mapped[str] = field(
         "Previous name",
@@ -238,7 +256,12 @@ class PartyMerge(PlatformManagedMetaTable, Base):
 
 
 class Affiliation(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One dated affiliation between a person and a business entity, including the role and participation dates."
+    __tablename__ = "affiliation"
+    __metatable_namespace__ = "erp_base"
+    __metatable_identifier__ = "erp_base.affiliation"
+    __metatable_description__ = "One row per period in which a person holds a role at an organization. The business directory records when the relationship begins and ends."
+    __metatable_concept_name__ = "Party Affiliation"
+    __metatable_labels__ = ["contacts", "organizations", "roles"]
     __table_args__ = (
         CheckConstraint(
             "ends_on IS NULL OR starts_on IS NULL OR ends_on >= starts_on",
@@ -246,23 +269,23 @@ class Affiliation(Record, PlatformManagedMetaTable, Base):
         ),
         CheckConstraint("person_uid != organization_uid", name="ck_base_affiliation_distinct"),
     )
-    status: Mapped[str] = field("Status", "Current, former or unknown relationship status.", String(10), default="unknown")
+    status: Mapped[str] = field("Status", "Current, former or unknown relationship status.", String(10), default="unknown", server_default="unknown")
     started_period: Mapped[str | None] = field("Start period", "Original start date precision: year, month or day.", String(10))
     ended_period: Mapped[str | None] = field("End period", "Original end date precision: year, month or day.", String(10))
     job_title: Mapped[str | None] = field("Job title", "Recorded job title; null means not supplied.", String(255))
-    consumers: Mapped[dict] = field("Consumers", "Registered module relationship projections.", JSON(), default=dict)
-    provenance: Mapped[dict] = field("Provenance", "Source timestamps and nullable actor identifiers.", JSON(), default=dict)
+    consumers: Mapped[dict] = field("Consumers", "Registered module relationship projections.", JSON(), default=dict, server_default="{}")
+    provenance: Mapped[dict] = field("Provenance", "Source timestamps and nullable actor identifiers.", JSON(), default=dict, server_default="{}")
     person_uid: Mapped[UUID] = field(
         "Person",
         "Person participating in the affiliation.",
         Uuid(),
-        ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.party.uid", ondelete="RESTRICT"),
     )
     organization_uid: Mapped[UUID] = field(
         "Business entity",
         "Business entity participating in the affiliation.",
         Uuid(),
-        ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.party.uid", ondelete="RESTRICT"),
     )
     role: Mapped[str] = field("Role", "Business relationship role or job title.", String(150))
     starts_on: Mapped[date | None] = field(
@@ -278,26 +301,29 @@ class Affiliation(Record, PlatformManagedMetaTable, Base):
 
 
 class Address(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = (
-        "One postal address for a person or business entity, with country and optional subdivision."
-    )
+    __tablename__ = "address"
+    __metatable_namespace__ = "erp_base"
+    __metatable_identifier__ = "erp_base.address"
+    __metatable_description__ = "One row per mailing address recorded for a person or organization. The business directory associates it with a country and, when available, a region."
+    __metatable_concept_name__ = "Postal Address"
+    __metatable_labels__ = ["contacts", "geography"]
     party_uid: Mapped[UUID] = field(
         "Party",
         "Person or business entity using this address.",
         Uuid(),
-        ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.party.uid", ondelete="RESTRICT"),
     )
     country_uid: Mapped[UUID] = field(
         "Country",
         "Country of the postal address.",
         Uuid(),
-        ForeignKey("erp_base__country.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.country.uid", ondelete="RESTRICT"),
     )
     subdivision_uid: Mapped[UUID | None] = field(
         "Subdivision",
         "Subdivision within the address country; null when unspecified.",
         Uuid(),
-        ForeignKey("erp_base__subdivision.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.subdivision.uid", ondelete="RESTRICT"),
     )
     street: Mapped[str] = field("Street", "Postal street and building lines.", String(500))
     city: Mapped[str] = field("City", "Postal city or locality.", String(150))
@@ -313,49 +339,59 @@ class Address(Record, PlatformManagedMetaTable, Base):
 
 
 class OperatingCompany(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One operating company linked to a directory business entity, with a default currency and an optional parent company."
+    __tablename__ = "operating_company"
+    __metatable_namespace__ = "erp_base"
+    __metatable_identifier__ = "erp_base.operatingcompany"
+    __metatable_description__ = "One row per company that conducts business in ERP. The business directory identifies its legal entity, default currency and any parent company."
+    __metatable_concept_name__ = "Operating Company"
+    __metatable_labels__ = ["organizations", "reference-data"]
     party_uid: Mapped[UUID] = field(
         "Business entity",
         "Directory business entity representing this operating company.",
         Uuid(),
-        ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.party.uid", ondelete="RESTRICT"),
         unique=True,
     )
     currency_uid: Mapped[UUID] = field(
         "Currency",
         "Default transaction currency; accounting policies belong to Finance.",
         Uuid(),
-        ForeignKey("erp_base__currency.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.currency.uid", ondelete="RESTRICT"),
     )
     parent_uid: Mapped[UUID | None] = field(
         "Parent company",
         "Parent operating entity; null for a root entity.",
         Uuid(),
-        ForeignKey("erp_base__operatingcompany.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.operating_company.uid", ondelete="RESTRICT"),
     )
 
 
 class Settings(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One shared ERP defaults record containing fallback language, currency, operating company and timezone."
+    __tablename__ = "settings"
+    __metatable_namespace__ = "erp_base"
+    __metatable_identifier__ = "erp_base.settings"
+    __metatable_description__ = "One row per set of shared defaults maintained in the business directory. These choices supply the fallback language, currency, company and time zone."
+    __metatable_concept_name__ = "Directory Defaults"
+    __metatable_labels__ = ["localization", "settings"]
     __table_args__ = (CheckConstraint("key = 'default'", name="ck_base_settings_singleton"),)
     key: Mapped[str] = field("Key", "Singleton key, always default.", String(12), unique=True)
     language_uid: Mapped[UUID | None] = field(
         "Language",
         "Fallback language; null when not configured.",
         Uuid(),
-        ForeignKey("erp_base__language.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.language.uid", ondelete="RESTRICT"),
     )
     currency_uid: Mapped[UUID | None] = field(
         "Currency",
         "Fallback currency; null when not configured.",
         Uuid(),
-        ForeignKey("erp_base__currency.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.currency.uid", ondelete="RESTRICT"),
     )
     operating_company_uid: Mapped[UUID | None] = field(
         "Operating company",
         "Default operating entity; null when not configured.",
         Uuid(),
-        ForeignKey("erp_base__operatingcompany.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.operating_company.uid", ondelete="RESTRICT"),
     )
     timezone: Mapped[str] = field(
         "Timezone", "IANA timezone name used as a shared display default.", String(100)
@@ -363,7 +399,12 @@ class Settings(Record, PlatformManagedMetaTable, Base):
 
 
 class Preference(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One platform person's private ERP language and timezone preferences; contains no authentication credentials."
+    __tablename__ = "preference"
+    __metatable_namespace__ = "erp_base"
+    __metatable_identifier__ = "erp_base.preference"
+    __metatable_description__ = "One row per person with saved language and time zone choices. ERP uses these private choices for localization."
+    __metatable_concept_name__ = "Personal Language and Time Zone Preference"
+    __metatable_labels__ = ["localization", "settings"]
     actor_uid: Mapped[UUID] = field(
         "Actor", "Verified platform person UUID owning these preferences.", Uuid(), unique=True
     )
@@ -371,7 +412,7 @@ class Preference(Record, PlatformManagedMetaTable, Base):
         "Language",
         "Preferred language; null uses shared defaults.",
         Uuid(),
-        ForeignKey("erp_base__language.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.language.uid", ondelete="RESTRICT"),
     )
     timezone: Mapped[str] = field(
         "Timezone", "IANA timezone used for this person's display preferences.", String(100)
@@ -379,7 +420,12 @@ class Preference(Record, PlatformManagedMetaTable, Base):
 
 
 class NumberSequence(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One numbered document allocation sequence scoped to an optional operating company; does not guarantee gapless legal issuance."
+    __tablename__ = "number_sequence"
+    __metatable_namespace__ = "erp_base"
+    __metatable_identifier__ = "erp_base.numbersequence"
+    __metatable_description__ = "One row per numbering rule for business documents. The directory can apply a rule to a single operating company or share it across companies."
+    __metatable_concept_name__ = "Document Number Sequence"
+    __metatable_labels__ = ["documents", "numbering"]
     __table_args__ = (
         CheckConstraint(
             "next_number > 0 AND next_number <= 999999999999999", name="ck_base_sequence_counter"
@@ -393,7 +439,7 @@ class NumberSequence(Record, PlatformManagedMetaTable, Base):
         "Operating company",
         "Owning operating entity; null for a shared sequence.",
         Uuid(),
-        ForeignKey("erp_base__operatingcompany.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.operating_company.uid", ondelete="RESTRICT"),
     )
     prefix: Mapped[str] = field(
         "Prefix", "Literal prefix captured in every issued allocation.", String(30)
@@ -413,11 +459,12 @@ class NumberSequence(Record, PlatformManagedMetaTable, Base):
 
 
 class Allocation(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_base__allocation"
-    __metatable_namespace__ = "erp-base"
+    __tablename__ = "allocation"
+    __metatable_namespace__ = "erp_base"
     __metatable_identifier__ = "erp_base.allocation"
-    __metatable_description__ = "One immutable number allocation with a retry request UUID and the rendered value at issuance."
-    __metatable_labels__ = ["erp", "numbering"]
+    __metatable_description__ = "One row per document number issued by the business directory. A repeated request returns the original number."
+    __metatable_concept_name__ = "Document Number Assignment"
+    __metatable_labels__ = ["documents", "numbering"]
     __table_args__ = (UniqueConstraint("sequence_uid", "number", name="uq_base_allocation_number"),)
     uid: Mapped[UUID] = field(
         "Request UID",
@@ -429,7 +476,7 @@ class Allocation(PlatformManagedMetaTable, Base):
         "Sequence",
         "Sequence that issued this number.",
         Uuid(),
-        ForeignKey("erp_base__numbersequence.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.number_sequence.uid", ondelete="RESTRICT"),
     )
     number: Mapped[int] = field("Number", "Allocated positive integer.", BigInteger())
     value: Mapped[str] = field(
@@ -444,11 +491,12 @@ class Allocation(PlatformManagedMetaTable, Base):
 
 
 class AuditEvent(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_base__auditevent"
-    __metatable_namespace__ = "erp-base"
+    __tablename__ = "audit_event"
+    __metatable_namespace__ = "erp_base"
     __metatable_identifier__ = "erp_base.audit_event"
-    __metatable_description__ = "One immutable Base mutation audit event identifying actor, record, resulting version and changed field names."
-    __metatable_labels__ = ["erp", "audit"]
+    __metatable_description__ = "One row per recorded change to a business directory record. The history identifies the action and the affected fields."
+    __metatable_concept_name__ = "Directory Record Change"
+    __metatable_labels__ = ["audit", "organizations"]
     uid: Mapped[UUID] = field("UID", "Stable audit event UUID.", Uuid(), primary_key=True)
     resource: Mapped[str] = field("Resource", "Base resource collection name.", String(40))
     record_uid: Mapped[UUID] = field(
@@ -470,14 +518,12 @@ class AuditEvent(PlatformManagedMetaTable, Base):
 
 
 class WorkspaceDirectoryEnrollment(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_base__workspace_directory_enrollment"
-    __metatable_namespace__ = "erp-base"
+    __tablename__ = "workspace_directory_enrollment"
+    __metatable_namespace__ = "erp_base"
     __metatable_identifier__ = "erp_base.workspace_directory_enrollment"
-    __metatable_description__ = (
-        "One enrollment per Workspace customer and ERP connector installation. "
-        "Records who approved the roster import, its scope and its optional operating company."
-    )
-    __metatable_labels__ = ["erp", "people", "google-workspace"]
+    __metatable_description__ = "One row per approved roster import for a Google Workspace customer and connector installation. The directory records which employees the import may cover."
+    __metatable_concept_name__ = "Workspace Roster Enrollment"
+    __metatable_labels__ = ["google-workspace", "imports"]
     __table_args__ = (
         UniqueConstraint(
             "environment_uid", "installation_uid", "customer_id", name="uq_base_workspace_enrollment"
@@ -498,7 +544,7 @@ class WorkspaceDirectoryEnrollment(PlatformManagedMetaTable, Base):
         "Operating company",
         "Selected ERP operating company, or null when the enrollment has no company context.",
         Uuid(),
-        ForeignKey("erp_base__operatingcompany.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.operating_company.uid", ondelete="RESTRICT"),
     )
     org_unit_path: Mapped[str | None] = field(
         "Organizational unit", "Approved Google organizational unit path, or null for the full roster.", String(1024)
@@ -506,14 +552,12 @@ class WorkspaceDirectoryEnrollment(PlatformManagedMetaTable, Base):
 
 
 class WorkspaceDirectoryUser(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_base__workspace_directory_user"
-    __metatable_namespace__ = "erp-base"
+    __tablename__ = "workspace_directory_user"
+    __metatable_namespace__ = "erp_base"
     __metatable_identifier__ = "erp_base.workspace_directory_user"
-    __metatable_description__ = (
-        "One source link per managed Google Workspace user and ERP Environment. "
-        "Records the Person resolved from the user's latest primary work email and the account's activity state."
-    )
-    __metatable_labels__ = ["erp", "people", "google-workspace"]
+    __metatable_description__ = "One row per managed Google Workspace account in an ERP environment. The latest roster import links the account to a directory person and records its activity status."
+    __metatable_concept_name__ = "Workspace Directory Account"
+    __metatable_labels__ = ["google-workspace", "identity-resolution"]
     __table_args__ = (
         UniqueConstraint(
             "environment_uid", "customer_id", "user_id", name="uq_base_workspace_directory_user"
@@ -529,7 +573,7 @@ class WorkspaceDirectoryUser(PlatformManagedMetaTable, Base):
     user_id: Mapped[str] = field("Workspace user", "Google user ID within the managed directory customer.", String(128))
     person_uid: Mapped[UUID | None] = field(
         "Person", "Person resolved by work email, or null for an inactive source without a prior match.",
-        Uuid(), ForeignKey("erp_base__party.uid", ondelete="RESTRICT"),
+        Uuid(), ForeignKey("erp_base.party.uid", ondelete="RESTRICT"),
     )
     source_state: Mapped[str] = field("Source state", "Current Workspace account state, active or inactive.", String(8))
     org_unit_path: Mapped[str | None] = field(
@@ -543,34 +587,33 @@ class WorkspaceDirectoryUser(PlatformManagedMetaTable, Base):
 
 
 class WorkspaceDirectoryOperation(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_base__workspace_directory_operation"
-    __metatable_namespace__ = "erp-base"
+    __tablename__ = "workspace_directory_operation"
+    __metatable_namespace__ = "erp_base"
     __metatable_identifier__ = "erp_base.workspace_directory_operation"
-    __metatable_description__ = (
-        "One result per processed Workspace user import operation. "
-        "Preserves the original Person and action result when an authorized connector retries the request."
-    )
-    __metatable_labels__ = ["erp", "audit", "google-workspace"]
+    __metatable_description__ = "One row per processed roster import action for a Google Workspace account. The directory retains the original result for repeated requests."
+    __metatable_concept_name__ = "Workspace Roster Import Result"
+    __metatable_labels__ = ["google-workspace", "imports"]
 
     uid: Mapped[UUID] = field("Operation UID", "Connector UUID identifying a retryable roster observation.", Uuid(), primary_key=True)
     enrollment_uid: Mapped[UUID] = field(
         "Enrollment", "Roster enrollment authorizing the operation.", Uuid(),
-        ForeignKey("erp_base__workspace_directory_enrollment.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.workspace_directory_enrollment.uid", ondelete="RESTRICT"),
     )
     source_link_uid: Mapped[UUID] = field(
         "Source link", "Workspace user association addressed by the operation.", Uuid(),
-        ForeignKey("erp_base__workspace_directory_user.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.workspace_directory_user.uid", ondelete="RESTRICT"),
     )
     request_digest: Mapped[str] = field("Request digest", "SHA-256 digest binding the receipt to the exact authorized input.", String(64))
     result: Mapped[dict] = field("Result", "Original outcome, Person UUID when present, and source state returned for this operation.", JSON())
 
 
 class SupplierResolution(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_base__supplier_resolution"
-    __metatable_namespace__ = "erp-base"
+    __tablename__ = "supplier_resolution"
+    __metatable_namespace__ = "erp_base"
     __metatable_identifier__ = "erp_base.supplier_resolution"
-    __metatable_description__ = "Immutable base decisions with verified scope, provenance, actor and operation identity."
-    __metatable_labels__ = ["erp", "base", "audit"]
+    __metatable_description__ = "One row per decision recorded during supplier identification. The directory preserves the evidence and the decision made at that time."
+    __metatable_concept_name__ = "Supplier Resolution Decision"
+    __metatable_labels__ = ["suppliers", "identity-resolution"]
     __table_args__ = (
         UniqueConstraint("environment_uid", "kind", "subject_uid", "version", name="uq_base_decision_version"),
         CheckConstraint("version > 0", name="ck_base_decision_version"),
@@ -587,13 +630,12 @@ class SupplierResolution(PlatformManagedMetaTable, Base):
 
 
 class Document(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_base__document"
-    __metatable_namespace__ = "erp-base"
+    __tablename__ = "document"
+    __metatable_namespace__ = "erp_base"
     __metatable_identifier__ = "erp_base.document"
-    __metatable_description__ = (
-        "Private document identity and current revision in one operating company."
-    )
-    __metatable_labels__ = ["erp", "base", "documents"]
+    __metatable_description__ = "One row per private document registered by an operating company. The document register identifies the current original."
+    __metatable_concept_name__ = "Company Document"
+    __metatable_labels__ = ["documents", "records"]
     __table_args__ = (
         UniqueConstraint(
             "environment_uid", "operating_company_uid", "number", name="uq_base_document_number"
@@ -610,7 +652,7 @@ class Document(PlatformManagedMetaTable, Base):
         "Owning operating company",
         "Owning operating company.",
         Uuid(),
-        ForeignKey("erp_base__operatingcompany.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.operating_company.uid", ondelete="RESTRICT"),
     )
     actor_uid: Mapped[UUID] = field(
         "Verified submitting person",
@@ -630,13 +672,12 @@ class Document(PlatformManagedMetaTable, Base):
 
 
 class DocumentRevision(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_base__document_revision"
-    __metatable_namespace__ = "erp-base"
+    __tablename__ = "document_revision"
+    __metatable_namespace__ = "erp_base"
     __metatable_identifier__ = "erp_base.document_revision"
-    __metatable_description__ = (
-        "Immutable direct original. Private content remains outside operational storage."
-    )
-    __metatable_labels__ = ["erp", "base", "documents"]
+    __metatable_description__ = "One row per original file version accepted for a company document. The document register retains its history and a private reference to the original."
+    __metatable_concept_name__ = "Company Document Revision"
+    __metatable_labels__ = ["documents", "history"]
     __table_args__ = (
         UniqueConstraint("document_uid", "revision", name="uq_base_document_revision"),
         CheckConstraint(
@@ -651,7 +692,7 @@ class DocumentRevision(PlatformManagedMetaTable, Base):
         "Parent document",
         "Parent document.",
         Uuid(),
-        ForeignKey("erp_base__document.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.document.uid", ondelete="RESTRICT"),
     )
     revision: Mapped[int] = field(
         "Source revision",
@@ -706,13 +747,12 @@ class DocumentRevision(PlatformManagedMetaTable, Base):
 
 
 class DocumentOutbox(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_base__document_outbox"
-    __metatable_namespace__ = "erp-base"
+    __tablename__ = "document_outbox"
+    __metatable_namespace__ = "erp_base"
     __metatable_identifier__ = "erp_base.document_outbox"
-    __metatable_description__ = (
-        "One fenced extraction operation per direct original. Contains private references only."
-    )
-    __metatable_labels__ = ["erp", "base", "documents"]
+    __metatable_description__ = "One row per extraction request for an original document version. The document service tracks attempts and the outcome of processing."
+    __metatable_concept_name__ = "Document Extraction Request"
+    __metatable_labels__ = ["documents", "processing"]
     __table_args__ = (
         CheckConstraint("version > 0", name="ck_base_document_fence"),
         CheckConstraint(
@@ -724,7 +764,7 @@ class DocumentOutbox(PlatformManagedMetaTable, Base):
         "Immutable original identity",
         "Immutable original identity.",
         Uuid(),
-        ForeignKey("erp_base__document_revision.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_base.document_revision.uid", ondelete="RESTRICT"),
         primary_key=True,
     )
     version: Mapped[int] = field(

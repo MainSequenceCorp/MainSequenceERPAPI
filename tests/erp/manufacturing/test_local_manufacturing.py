@@ -281,8 +281,8 @@ def test_actual_http_contracts_persistence_and_independent_provider(manufacturin
 
     f = manufacturing
     recipe = f["recipe"]()
-    assert upgrade_application("src.erp.manufacturing.migrations:migration")["revision"] == "0001"
-    assert {m.__metatable_namespace__ for m in MODELS} == {"erp-manufacturing"}
+    assert upgrade_application("src.erp.manufacturing.migrations:migration")["revision"] == "ns0001"
+    assert {m.__metatable_namespace__ for m in MODELS} == {"erp_manufacturing"}
     code = """import sys
 from metatables import configure_local_client
 configure_local_client()

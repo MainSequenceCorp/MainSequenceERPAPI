@@ -1,4 +1,4 @@
-"""Schema contracts for the retired OAuth tables retained by revision 0008."""
+"""Schema contracts for the retired OAuth tables introduced by revision 0008."""
 
 from __future__ import annotations
 
@@ -6,11 +6,11 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, DateTime, Index, String, Text, Uuid, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, Index, String, Text, Uuid, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 from src.erp.crm.metatables.base import column_info
 
 
@@ -19,12 +19,17 @@ class OAuthMigrationBase(DeclarativeBase):
 
 
 class GoogleOAuthAttempt(PlatformManagedMetaTable, OAuthMigrationBase):
-    __tablename__ = schema_table_name("mainsequence_crm", "google_oauth_attempt")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "google_oauth_attempt"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__google_oauth_attempt"
-    __metatable_description__ = "Short-lived, single-use Google OAuth exchange state."
-    __metatable_labels__ = ["crm", "google-oauth", "private"]
+    __metatable_description__ = "One row per temporary Google authorization attempt initiated through CRM. Each attempt can complete once."
+    __metatable_concept_name__ = "CRM Google Authorization Attempt"
+    __metatable_labels__ = ["access", "google-workspace"]
     __table_args__ = (
+        CheckConstraint(
+            "status IN ('started','redeeming','exchanged','completed')",
+            name="ck_mainsequence_crm__google_attempt_status",
+        ),
         Index("ix_mainsequence_crm__google_oauth_attempt_state", "state_hash", unique=True),
         Index("ix_mainsequence_crm__google_oauth_attempt_handle", "completion_hash", unique=True),
         Index("ix_mainsequence_crm__google_oauth_attempt_expiry", "expires_at"),
@@ -45,12 +50,18 @@ class GoogleOAuthAttempt(PlatformManagedMetaTable, OAuthMigrationBase):
 
 
 class GoogleOAuthConnection(PlatformManagedMetaTable, OAuthMigrationBase):
-    __tablename__ = schema_table_name("mainsequence_crm", "google_oauth_connection")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "google_oauth_connection"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__google_oauth_connection"
-    __metatable_description__ = "One actor-owned Google grant; refresh token ciphertext is backend-only."
-    __metatable_labels__ = ["crm", "google-oauth", "private"]
+    __metatable_description__ = "One row per personal Google authorization recorded by CRM. It governs access to the connected account."
+    __metatable_concept_name__ = "CRM Google Authorization"
+    __metatable_labels__ = ["access", "google-workspace"]
     __table_args__ = (
+        CheckConstraint(
+            "status IN ('connected','reauthorization_required','disconnected')",
+            name="ck_mainsequence_crm__google_connection_status",
+        ),
+        CheckConstraint("version > 0", name="ck_mainsequence_crm__google_connection_version"),
         Index("uq_mainsequence_crm__google_connection_actor", "actor_uid", unique=True),
         Index("uq_mainsequence_crm__google_connection_sub_active", "google_sub", unique=True, postgresql_where=text("status <> 'disconnected'")),
     )

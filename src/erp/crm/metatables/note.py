@@ -19,27 +19,28 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base
 
 
 class Note(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "note")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "note"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__note"
-    __metatable_description__ = "One note attached to exactly one contact or deal."
-    __metatable_labels__ = ["crm", "note"]
+    __metatable_description__ = "One row per note a sales team records about a contact or potential sale. Each note concerns exactly one of those subjects."
+    __metatable_concept_name__ = "Sales Note"
+    __metatable_labels__ = ["sales", "notes"]
     __table_args__ = (
         ForeignKeyConstraint(
             ["contact_uid"],
-            ["mainsequence_crm__contact.uid"],
+            ["mainsequence_crm.contact.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__note_contact_uid",
         ),
         ForeignKeyConstraint(
             ["deal_uid"],
-            ["mainsequence_crm__deal.uid"],
+            ["mainsequence_crm.deal.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__note_deal_uid",
         ),

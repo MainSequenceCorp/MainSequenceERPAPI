@@ -22,9 +22,6 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 from alembic import command
-from tests.erp.crm.integration.test_campaigns import ACTOR, AWAIT, DEMO, OFFER, PROMPT_A, PROMPT_B, SEND, dubai_graph
-from tests.erp.crm.integration.test_resource_collections import SOURCE
-from tests.erp.crm.integration.test_resource_collections import collection_postgres as _local_postgres
 
 from metatables import MetaTableCompiledSQLOperation
 from metatables.migrations import alembic_config_for_provider
@@ -36,6 +33,20 @@ from src.erp.crm.repositories.campaigns import CampaignStore
 from src.erp.crm.repositories.errors import ResourceConflict
 from src.erp.crm.repositories.resources.store import GovernedResourceStore
 from src.erp.crm.services.operations import CRMContext
+from tests.erp.crm.integration.test_campaigns import (
+    ACTOR,
+    AWAIT,
+    DEMO,
+    OFFER,
+    PROMPT_A,
+    PROMPT_B,
+    SEND,
+    dubai_graph,
+)
+from tests.erp.crm.integration.test_resource_collections import SOURCE
+from tests.erp.crm.integration.test_resource_collections import (
+    collection_postgres as _local_postgres,
+)
 
 collection_postgres = _local_postgres
 
@@ -67,7 +78,9 @@ def campaign_postgres(request):
                 time.sleep(0.5)
         else:
             raise RuntimeError("Disposable PostgreSQL container did not become ready")
-        Base.metadata.create_all(engine)
+        with engine.begin() as conn:
+            conn.execute(sa.schema.CreateSchema("mainsequence_crm"))
+            Base.metadata.create_all(conn)
         yield engine
         engine.dispose()
     finally:
@@ -201,7 +214,7 @@ def test_two_contacts_follow_different_paths_with_persisted_ab_assignment(world)
     assert len({item["task_uid"] for item in sarah["progress"]} | {item["task_uid"] for item in omar["progress"]}) == 6
 
     tasks = world.db.exec_driver_sql(
-        "SELECT contact_uid, completed_at IS NOT NULL AS done, text FROM mainsequence_crm__task ORDER BY created_at"
+        "SELECT contact_uid, completed_at IS NOT NULL AS done, text FROM mainsequence_crm.task ORDER BY created_at"
     ).mappings().all()
     assert len(tasks) == 6 and all(row["done"] for row in tasks)
     assert tasks[0]["text"].startswith("Send connection request\n\n")
@@ -218,17 +231,17 @@ def test_two_contacts_follow_different_paths_with_persisted_ab_assignment(world)
     }
     # Age the assignment past its 7-day window with the success inside the window...
     world.db.exec_driver_sql(
-        "UPDATE mainsequence_crm__campaign_progress SET prompt_assignment=jsonb_set(prompt_assignment, '{assigned_at}', "
+        "UPDATE mainsequence_crm.campaign_progress SET prompt_assignment=jsonb_set(prompt_assignment, '{assigned_at}', "
         "to_jsonb(to_char(NOW() - interval '8 days', 'YYYY-MM-DD\"T\"HH24:MI:SS.USTZH:TZM'))) WHERE step_uid=%s::uuid", (str(OFFER),),
     )
     world.db.exec_driver_sql(
-        "UPDATE mainsequence_crm__campaign_progress SET completed_at=NOW() - interval '3 days' WHERE step_uid=%s::uuid", (str(DEMO),),
+        "UPDATE mainsequence_crm.campaign_progress SET completed_at=NOW() - interval '3 days' WHERE step_uid=%s::uuid", (str(DEMO),),
     )
     matured = world.ops.get_campaign(uuid.UUID(campaign["uid"]))["comparisons"][0]["variants"][0]
     assert matured["matured"] == 1 and matured["successes"] == 1 and matured["success_rate"] == 1.0
     # ...and then so far back that the same success arrived after the window closed.
     world.db.exec_driver_sql(
-        "UPDATE mainsequence_crm__campaign_progress SET prompt_assignment=jsonb_set(prompt_assignment, '{assigned_at}', "
+        "UPDATE mainsequence_crm.campaign_progress SET prompt_assignment=jsonb_set(prompt_assignment, '{assigned_at}', "
         "to_jsonb(to_char(NOW() - interval '12 days', 'YYYY-MM-DD\"T\"HH24:MI:SS.USTZH:TZM'))) WHERE step_uid=%s::uuid", (str(OFFER),),
     )
     late = world.ops.get_campaign(uuid.UUID(campaign["uid"]))["comparisons"][0]["variants"][0]
@@ -250,7 +263,7 @@ def test_duplicate_advance_delay_and_uncertain_write_recovery(world):
         world.store.advance(ACTOR, uuid.UUID(sarah["uid"]), 1, step_uid=SEND, step_version=step["version"], prompt_assignment=assignment)
     with pytest.raises(ResourceConflict):  # nor with the fresh version: the step already has an instance
         world.store.advance(ACTOR, uuid.UUID(sarah["uid"]), 2, step_uid=SEND, step_version=step["version"], prompt_assignment=assignment)
-    assert world.db.exec_driver_sql("SELECT count(*) FROM mainsequence_crm__task").scalar_one() == 1
+    assert world.db.exec_driver_sql("SELECT count(*) FROM mainsequence_crm.task").scalar_one() == 1
     # The service treats a lost response the same way: read, then return the existing instance.
     again = world.ops.advance({"participant_uid": sarah["uid"], "expected_version": 2})
     assert again["created"] is False and len(again["participant"]["progress"]) == 1
@@ -272,7 +285,7 @@ def test_duplicate_advance_delay_and_uncertain_write_recovery(world):
     # Nothing needs attention while the delay runs; a blocked task shows up immediately.
     attention = world.ops.list_participants(page_index=0, page_size=10, search=None, filters={"attention": True})
     assert attention["pageInfo"]["totalItems"] == 0
-    world.db.exec_driver_sql("UPDATE mainsequence_crm__campaign_participant SET eligible_at=NOW() - interval '1 minute'")
+    world.db.exec_driver_sql("UPDATE mainsequence_crm.campaign_participant SET eligible_at=NOW() - interval '1 minute'")
     attention = world.ops.list_participants(page_index=0, page_size=10, search=None, filters={"attention": True})
     assert attention["pageInfo"]["totalItems"] == 1
     sarah = world.ops.advance({"participant_uid": sarah["uid"], "expected_version": sarah["version"]})["participant"]
@@ -307,7 +320,7 @@ def test_core_task_changes_prompt_archive_and_merge_are_guarded(world):
     world.resources.task_completion(ACTOR, task_uid, 3, False)
     lina = world.ops.get_participant(uuid.UUID(lina["uid"]))
     assert progress_of(lina, SEND)["state"] == "blocked" and progress_of(lina, SEND)["blocked_reason"] == "task_reopened"
-    assert lina["next_step_uid"] == str(AWAIT) and world.db.exec_driver_sql("SELECT count(*) FROM mainsequence_crm__task").scalar_one() == 1
+    assert lina["next_step_uid"] == str(AWAIT) and world.db.exec_driver_sql("SELECT count(*) FROM mainsequence_crm.task").scalar_one() == 1
     # Reassigning a campaign Task to another Contact is rejected; other edits work.
     with pytest.raises(ResourceConflict):
         world.resources.update("tasks", ACTOR, task_uid, 4, {"contact_uid": world.contacts[0]["uid"]})
@@ -331,7 +344,7 @@ def test_core_task_changes_prompt_archive_and_merge_are_guarded(world):
     withdrawn = world.ops.update_participant(uuid.UUID(lina["uid"]), {"expected_version": reopened["version"], "changes": {"status": "withdrawn"}})
     assert withdrawn["status"] == "withdrawn" and progress_of(withdrawn, AWAIT)["state"] == "cancelled"
     archived = world.db.exec_driver_sql(
-        "SELECT archived_at IS NOT NULL, completed_at IS NOT NULL FROM mainsequence_crm__task WHERE uid=%s::uuid",
+        "SELECT archived_at IS NOT NULL, completed_at IS NOT NULL FROM mainsequence_crm.task WHERE uid=%s::uuid",
         (progress_of(withdrawn, AWAIT)["task_uid"],),
     ).one()
     assert tuple(archived) == (True, False)
@@ -361,7 +374,7 @@ def test_live_graph_edits_block_or_cancel_open_work_and_stale_saves_roll_back(wo
     assert world.ops.prepare({"participant_uid": sarah["uid"], "step_uid": str(SEND)})["ready"] is True
 
     # A stale save is rejected whole: no step, transition or activity row changes.
-    before = world.db.exec_driver_sql("SELECT count(*) FROM mainsequence_crm__activity_event").scalar_one()
+    before = world.db.exec_driver_sql("SELECT count(*) FROM mainsequence_crm.activity_event").scalar_one()
     with pytest.raises(ResourceConflict):
         world.ops.update_graph(uuid.UUID(campaign["uid"]), {"expected_version": campaign["version"], "graph": layout_only})
     # A save referencing an unknown prompt fails inside the statement after dependent writes were planned.
@@ -370,9 +383,9 @@ def test_live_graph_edits_block_or_cancel_open_work_and_stale_saves_roll_back(wo
     broken["steps"][1]["title"] = "Changed title"
     with pytest.raises(DomainValidationError):
         world.ops.update_graph(uuid.UUID(campaign["uid"]), {"expected_version": saved["version"], "graph": broken})
-    world.db.exec_driver_sql("UPDATE mainsequence_crm__campaign_step_prompt SET uid=uid")  # keep the transaction live
-    assert world.db.exec_driver_sql("SELECT count(*) FROM mainsequence_crm__activity_event").scalar_one() == before
-    assert world.db.exec_driver_sql("SELECT title FROM mainsequence_crm__campaign_step WHERE uid=%s::uuid", (str(AWAIT),)).scalar_one() == "Await acceptance"
+    world.db.exec_driver_sql("UPDATE mainsequence_crm.campaign_step_prompt SET uid=uid")  # keep the transaction live
+    assert world.db.exec_driver_sql("SELECT count(*) FROM mainsequence_crm.activity_event").scalar_one() == before
+    assert world.db.exec_driver_sql("SELECT title FROM mainsequence_crm.campaign_step WHERE uid=%s::uuid", (str(AWAIT),)).scalar_one() == "Await acceptance"
 
     # A material edit of the open step blocks its work; the campaign version advances.
     edited = json.loads(json.dumps(layout_only))
@@ -408,7 +421,7 @@ def test_live_graph_edits_block_or_cancel_open_work_and_stale_saves_roll_back(wo
     assert len(saved["transitions"]) == 4
     sarah = world.ops.get_participant(uuid.UUID(sarah["uid"]))
     assert progress_of(sarah, AWAIT)["state"] == "cancelled"
-    assert world.db.exec_driver_sql("SELECT archived_at IS NOT NULL FROM mainsequence_crm__task WHERE uid=%s::uuid",
+    assert world.db.exec_driver_sql("SELECT archived_at IS NOT NULL FROM mainsequence_crm.task WHERE uid=%s::uuid",
                                     (progress_of(sarah, AWAIT)["task_uid"],)).scalar_one() is True
     rerouted = world.ops.update_participant(uuid.UUID(sarah["uid"]), {"expected_version": sarah["version"], "changes": {"next_step_uid": str(OFFER)}})
     assert rerouted["next_step_uid"] == str(OFFER)
@@ -441,19 +454,20 @@ def test_campaign_revision_applies_on_postgresql_and_matches_models(campaign_pos
     try:
         config = alembic_config_for_provider(migration, sqlalchemy_url=engine.url.render_as_string(hide_password=False))
         with engine.connect() as connection:
+            connection.execute(sa.schema.CreateSchema("mainsequence_crm"))
             config.attributes["connection"] = connection
             command.upgrade(config, "head")
             connection.commit()
             inspector = sa.inspect(connection)
-            tables = set(inspector.get_table_names())
+            tables = set(inspector.get_table_names(schema="mainsequence_crm"))
             assert {MODELS[name].__tablename__ for name in MODELS} <= tables
-            foreign = {fk["name"] for fk in inspector.get_foreign_keys("mainsequence_crm__campaign")}
+            foreign = {fk["name"] for fk in inspector.get_foreign_keys("campaign", schema="mainsequence_crm")}
             assert "fk_mainsequence_crm__campaign_entry_step" in foreign
-            uniques = {u["name"] for u in inspector.get_unique_constraints("mainsequence_crm__campaign_progress")}
+            uniques = {u["name"] for u in inspector.get_unique_constraints("campaign_progress", schema="mainsequence_crm")}
             assert {"uq_mainsequence_crm__campaign_progress_step", "uq_mainsequence_crm__campaign_progress_task"} <= uniques
-            command.downgrade(config, "0012")
+            command.downgrade(config, "base")
             connection.commit()
-            assert not any("campaign" in name for name in sa.inspect(connection).get_table_names())
+            assert not any("campaign" in name for name in sa.inspect(connection).get_table_names(schema="mainsequence_crm"))
             command.upgrade(config, "head")
             connection.commit()
     finally:

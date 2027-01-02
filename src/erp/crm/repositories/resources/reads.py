@@ -28,7 +28,7 @@ class ResourceReads(GovernedGateway):
         order_key = ordering.removeprefix("-")
         order_expression = ORDER_COLUMNS[resource][order_key]
         direction = "DESC" if descending else "ASC"
-        table = MODELS[definition.logical_table].__tablename__
+        table = MODELS[definition.logical_table].sql_name(dialect="postgresql")
         # Sort the physical amount numerically, not its decimal-string projection.
         base_order_expression = order_expression.replace("q.amount_numeric", "q.amount")
         base_order_expression = base_order_expression.replace("q.", "t.")
@@ -42,7 +42,7 @@ class ResourceReads(GovernedGateway):
         # match. Keep the shared filtered set narrow, then project only page IDs.
         sql = (
             f"WITH filtered AS (SELECT t.uid, {base_order_expression} AS __sort "
-            f'FROM "{table}" t WHERE {where_sql}), '
+            f'FROM {table} t WHERE {where_sql}), '
             "paged AS (SELECT q.uid, q.__sort FROM filtered q "
             f"ORDER BY {page_order} "
             "LIMIT CAST(%(page_size)s AS integer) OFFSET CAST(%(page_offset)s AS integer)) "
@@ -86,14 +86,14 @@ class ResourceReads(GovernedGateway):
         return validate_payload(definition.contract, item)
 
     def _select_sql(self, resource: str, *, collection: bool = False) -> str:
-        table = MODELS[RESOURCE_SPECS[resource].logical_table].__tablename__
+        table = MODELS[RESOURCE_SPECS[resource].logical_table].sql_name(dialect="postgresql")
         if resource == "prompts" and collection:
             fields = ", ".join(
                 f"t.{column.name}"
                 for column in MODELS["prompt"].__table__.columns
                 if column.name != "content_markdown"
             )
-            return f'SELECT {fields} FROM "{table}" t'
+            return f'SELECT {fields} FROM {table} t'
         if resource == "companies":
             return company_projection()
         if resource == "contacts":
@@ -104,14 +104,14 @@ class ResourceReads(GovernedGateway):
             return (
                 "SELECT t.uid, t.entity_type, t.entity_uid, t.kind, t.occurred_at, "
                 "t.recorded_at, t.actor_uid, t.origin, t.summary, t.changes "
-                f'FROM "{table}" t'
+                f'FROM {table} t'
             )
         if resource == "notes":
             # Explicit columns let this API version keep reading notes after
             # a later migration adds fields unknown to its strict response model.
             fields = ", ".join(f"t.{column.name}" for column in MODELS["note"].__table__.columns)
-            return f'SELECT {fields} FROM "{table}" t'
-        return f'SELECT t.* FROM "{table}" t'
+            return f'SELECT {fields} FROM {table} t'
+        return f'SELECT t.* FROM {table} t'
 
     def _where_sql(
         self, resource: str, scope: QueryScope
@@ -173,26 +173,26 @@ class ResourceReads(GovernedGateway):
                 placeholder = f"CAST({placeholder} AS uuid)"
             clauses.append(f"t.{column} = {placeholder}")
         if resource == "contacts" and "tag_uid" in scope.filters:
-            link = MODELS["contact_tag"].__tablename__
+            link = MODELS["contact_tag"].sql_name(dialect="postgresql")
             parameters["filter_tag_uid"] = scope.filters["tag_uid"]
             types["filter_tag_uid"] = "uuid"
             clauses.append(
-                f'EXISTS (SELECT 1 FROM "{link}" ft WHERE ft.contact_uid=t.uid '
+                f'EXISTS (SELECT 1 FROM {link} ft WHERE ft.contact_uid=t.uid '
                 "AND ft.tag_uid=CAST(%(filter_tag_uid)s AS uuid))"
             )
         if resource == "contacts" and "has_open_tasks" in scope.filters:
-            task = MODELS["task"].__tablename__
+            task = MODELS["task"].sql_name(dialect="postgresql")
             exists = "EXISTS" if scope.filters["has_open_tasks"] else "NOT EXISTS"
             clauses.append(
-                f'{exists} (SELECT 1 FROM "{task}" ft WHERE ft.contact_uid=t.uid '
+                f'{exists} (SELECT 1 FROM {task} ft WHERE ft.contact_uid=t.uid '
                 "AND ft.completed_at IS NULL AND ft.archived_at IS NULL)"
             )
         if resource == "deals" and "contact_uid" in scope.filters:
-            link = MODELS["deal_contact"].__tablename__
+            link = MODELS["deal_contact"].sql_name(dialect="postgresql")
             parameters["filter_contact_uid"] = scope.filters["contact_uid"]
             types["filter_contact_uid"] = "uuid"
             clauses.append(
-                f'EXISTS (SELECT 1 FROM "{link}" ft WHERE ft.deal_uid=t.uid '
+                f'EXISTS (SELECT 1 FROM {link} ft WHERE ft.deal_uid=t.uid '
                 "AND ft.contact_uid=CAST(%(filter_contact_uid)s AS uuid))"
             )
         if resource == "tasks" and "completion" in scope.filters:

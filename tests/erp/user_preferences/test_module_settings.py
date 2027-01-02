@@ -70,27 +70,26 @@ def test_admission_catalog_needs_only_policy_read_and_lock_write_namespaces(monk
             schema_management_mode="alembic_managed",
             migration_namespace=OWNER_NAMESPACE,
             migration_provider_key=f"src.erp.user_preferences:{OWNER_NAMESPACE}",
-            namespaces=[
-                SimpleNamespace(name=namespace)
-                for namespace in (OWNER_NAMESPACE, *model.__metatable_namespaces__)
-            ],
-            alembic_revision="0001",
+            namespace=model.__metatable_namespace__,
+            relation=(model.__metatable_namespace__, model.__tablename__),
+            provisioning_status="active",
+            alembic_revision="ns0001",
             data_source_uid=source,
         )
         for model in ADMISSION_MODELS
     ]
 
-    def catalog_filter(*, identifier__in, provisioning_status):
-        assert provisioning_status == "active"
-        requested.extend(identifier__in)
+    def catalog_filter(*, namespace__in, data_source__uid, provisioning_status, **filters):
+        assert provisioning_status == "active" and data_source__uid == str(source)
+        requested.extend(namespace__in)
         return rows
 
     monkeypatch.setattr(MetaTable, "filter", catalog_filter)
     assert Store(source, policy_only=True).data_source_uid == source
-    assert set(requested) == {model.__metatable_identifier__ for model in ADMISSION_MODELS}
-    assert {row.namespaces[1].name for row in rows} == {"erp-module-policy", "erp-module-admission"}
+    assert set(requested) == {model.__metatable_namespace__ for model in ADMISSION_MODELS}
+    assert {row.namespace for row in rows} == {"erp_module_policy", "erp_module_admission"}
 
-    rows[0].namespaces.pop()
+    rows[0].namespace = OWNER_NAMESPACE
     with pytest.raises(UserPreferencesError, match="catalog bindings"):
         _ = Store(source, policy_only=True).data_source_uid
 
@@ -148,9 +147,11 @@ def test_readiness_batches_module_lookups_and_revalidates_bindings(local_scope, 
     batches = []
     reject_sales_binding = False
 
-    def catalog_filter(*, identifier__in, provisioning_status):
-        batches.append(tuple(identifier__in))
-        rows = original_filter(identifier__in=identifier__in, provisioning_status=provisioning_status)
+    def catalog_filter(**filters):
+        assert filters["data_source__uid"] == str(store.source_uid)
+        assert "identifier__in" not in filters
+        rows = list(original_filter(**filters))
+        batches.append(tuple(r.relation for r in rows))
         if reject_sales_binding:
             return [row for row in rows if row.identifier != "erp_sales.order"]
         return rows

@@ -59,8 +59,8 @@ def test_collection_enriches_only_page_in_one_governed_read_and_keeps_companyles
     call = store.calls[0]
     assert call["operation"] == "select" and call["max_rows"] == 1
     assert call["parameters"] == {"limit": 2, "offset": 2, "f_status": "contacted", "search": "%outreach%"}
-    assert 'FROM paged t LEFT JOIN "mainsequence_crm__contact" c ON c.uid=t.contact_uid' in call["sql"]
-    assert 'LEFT JOIN "mainsequence_crm__company" company ON company.uid=c.company_uid' in call["sql"]
+    assert 'FROM paged t LEFT JOIN mainsequence_crm.contact c ON c.uid=t.contact_uid' in call["sql"]
+    assert 'LEFT JOIN mainsequence_crm.company company ON company.uid=c.company_uid' in call["sql"]
     assert "(SELECT count(*) FROM q) AS total_items" in call["sql"]
     assert result["items"][0]["uid"] == records[0]["uid"]
     assert result["items"][0]["contact_display_name"] == "Maria Silva"

@@ -21,23 +21,22 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base
 
 
 class TransferJob(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "transfer_job")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "transfer_job"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__transfer_job"
-    __metatable_description__ = (
-        "One durable import/export execution and its immutable accepted plan."
-    )
-    __metatable_labels__ = ["crm", "transfer-job"]
+    __metatable_description__ = "One row per import or export requested in CRM. The transfer history preserves the accepted plan and its progress."
+    __metatable_concept_name__ = "CRM Data Transfer"
+    __metatable_labels__ = ["imports", "exports"]
     __table_args__ = (
         ForeignKeyConstraint(
             ["source_connection_uid"],
-            ["mainsequence_crm__source_connection.uid"],
+            ["mainsequence_crm.source_connection.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__transfer_job_source_connecti",
         ),

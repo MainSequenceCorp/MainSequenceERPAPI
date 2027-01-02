@@ -19,22 +19,23 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 from src.erp.display_names import display_label
 
 from .base import Base
 
 
 class Task(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "task")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "task"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__task"
-    __metatable_description__ = "One follow-up belonging to a contact."
-    __metatable_labels__ = ["crm", "task"]
+    __metatable_description__ = "One row per sales action assigned for a contact. CRM tracks follow-up work for the customer relationship."
+    __metatable_concept_name__ = "Contact Follow-up"
+    __metatable_labels__ = ["sales", "contacts", "tasks"]
     __table_args__ = (
         ForeignKeyConstraint(
             ["contact_uid"],
-            ["mainsequence_crm__contact.uid"],
+            ["mainsequence_crm.contact.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__task_contact_uid",
         ),
@@ -119,7 +120,7 @@ class Task(PlatformManagedMetaTable, Base):
     )
 
     source_email_message_uid: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid(), ForeignKey("mainsequence_crm__email_message.uid"),
+        Uuid(), ForeignKey("mainsequence_crm.email_message.uid"),
         info={"label": "Source email", "description": "Optional stored email that prompted this follow-up."},
     )
 

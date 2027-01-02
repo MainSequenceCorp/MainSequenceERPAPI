@@ -31,7 +31,7 @@ class Base(DeclarativeBase):
 
 
 class Owned:
-    __metatable_namespace__ = "erp-purchasing"
+    __metatable_namespace__ = "erp_purchasing"
     __metatable_labels__ = ["erp", "commercial", "transactions"]
     uid: Mapped[UUID] = field(
         "UID", "Permanent Purchasing record identifier.", Uuid(), primary_key=True
@@ -39,9 +39,12 @@ class Owned:
 
 
 class Order(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_purchasing__order"
+    __tablename__ = "purchase_order"
+    __metatable_namespace__ = "erp_purchasing"
     __metatable_identifier__ = "erp_purchasing.order"
-    __metatable_description__ = "One supplier purchase order or confirmed purchasing order with commercial terms, currency-rounded net amount and historical supplier/company snapshots, maintained by Purchasing."
+    __metatable_description__ = "One row per order prepared for a supplier, including orders awaiting confirmation. Purchasing records the agreed terms and net amount in the order currency."
+    __metatable_concept_name__ = "Purchase Order"
+    __metatable_labels__ = ["purchasing", "orders"]
     __table_args__ = (
         CheckConstraint(
             "state IN ('draft','rfq','confirmed','closed','cancelled')",
@@ -130,9 +133,12 @@ class Order(Owned, PlatformManagedMetaTable, Base):
 
 
 class OrderLine(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_purchasing__order_line"
+    __tablename__ = "purchase_order_line"
+    __metatable_namespace__ = "erp_purchasing"
     __metatable_identifier__ = "erp_purchasing.order_line"
-    __metatable_description__ = "One ordered product or service line on a purchasing purchase order/order, with quantity, explicit unit price, percentage discount and a historical Catalog snapshot."
+    __metatable_description__ = "One row per product or service requested on a supplier order. Purchasing records the ordered quantity, price per unit and percentage discount."
+    __metatable_concept_name__ = "Purchase Order Line"
+    __metatable_labels__ = ["purchasing", "orders"]
     __table_args__ = (
         UniqueConstraint("order_uid", "position", name="uq_purchasing_line_position"),
         CheckConstraint("position >= 1", name="ck_purchasing_line_position"),
@@ -141,7 +147,7 @@ class OrderLine(Owned, PlatformManagedMetaTable, Base):
         "Order",
         "Owning purchasing order identifier.",
         Uuid(),
-        ForeignKey("erp_purchasing__order.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_purchasing.purchase_order.uid", ondelete="RESTRICT"),
         index=True,
     )
     position: Mapped[int] = field(
@@ -176,9 +182,12 @@ class OrderLine(Owned, PlatformManagedMetaTable, Base):
 
 
 class AuditEvent(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_purchasing__audit_event"
+    __tablename__ = "audit_event"
+    __metatable_namespace__ = "erp_purchasing"
     __metatable_identifier__ = "erp_purchasing.audit_event"
-    __metatable_description__ = "One immutable Purchasing order change event with action, actor, resulting version and changed field names, recorded atomically with the commercial operation."
+    __metatable_description__ = "One row per recorded change to a supplier order. Purchasing retains the action, resulting version and affected fields."
+    __metatable_concept_name__ = "Purchase Order Change"
+    __metatable_labels__ = ["purchasing", "audit"]
     record_uid: Mapped[UUID] = field(
         "Record", "Affected Purchasing order identifier.", Uuid(), index=True
     )
@@ -198,9 +207,12 @@ class AuditEvent(Owned, PlatformManagedMetaTable, Base):
 
 
 class Receipt(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_purchasing__receipt"
+    __tablename__ = "receipt"
+    __metatable_namespace__ = "erp_purchasing"
     __metatable_identifier__ = "erp_purchasing.receipt"
-    __metatable_description__ = "One retained full purchase-line receipt claim: service acceptance or an Inventory-owned physical movement, with revocation evidence and immutable source linkage."
+    __metatable_description__ = "One row per acknowledgment of a complete supplier order line. Purchasing records acceptance of a service or receipt of goods and retains any subsequent revocation."
+    __metatable_concept_name__ = "Purchase Receipt"
+    __metatable_labels__ = ["purchasing", "receipts"]
     __table_args__ = (
         CheckConstraint("kind IN ('service','product')", name="ck_purchasing_receipt_kind"),
         CheckConstraint(
@@ -211,14 +223,14 @@ class Receipt(Owned, PlatformManagedMetaTable, Base):
         "Order",
         "Owning purchase order.",
         Uuid(),
-        ForeignKey("erp_purchasing__order.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_purchasing.purchase_order.uid", ondelete="RESTRICT"),
         index=True,
     )
     line_uid: Mapped[UUID] = field(
         "Line",
         "Unique full order line receipt, retained after reversal.",
         Uuid(),
-        ForeignKey("erp_purchasing__order_line.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_purchasing.purchase_order_line.uid", ondelete="RESTRICT"),
         unique=True,
     )
     kind: Mapped[str] = field("Kind", "Service acceptance or physical product receipt.", String(16))

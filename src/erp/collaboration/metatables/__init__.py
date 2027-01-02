@@ -28,7 +28,7 @@ class Base(DeclarativeBase):
 
 
 class Owned:
-    __metatable_namespace__ = "erp-collaboration"
+    __metatable_namespace__ = "erp_collaboration"
     __metatable_labels__ = ["erp", "collaboration", "work-records"]
     uid: Mapped[UUID] = field(
         "UID", "Permanent collaboration record identifier.", Uuid(), primary_key=True
@@ -48,9 +48,12 @@ class Tracked:
 
 
 class Discussion(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_collaboration__discussion"
+    __tablename__ = "discussion"
+    __metatable_namespace__ = "erp_collaboration"
     __metatable_identifier__ = "erp_collaboration.discussion"
-    __metatable_description__ = "One internal shared discussion or conversation linked to an authorized delivery project, with immutable audience scope, lifecycle and ordered message counter."
+    __metatable_description__ = "One row per internal conversation about a delivery project. The collaboration service records who may participate and whether the conversation is open."
+    __metatable_concept_name__ = "Project Discussion"
+    __metatable_labels__ = ["collaboration", "projects"]
     __table_args__ = (
         CheckConstraint(
             "state IN ('open','closed','archived')", name="ck_collaboration_discussion_state"
@@ -87,9 +90,12 @@ class Discussion(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class Message(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_collaboration__message"
+    __tablename__ = "message"
+    __metatable_namespace__ = "erp_collaboration"
     __metatable_identifier__ = "erp_collaboration.message"
-    __metatable_description__ = "One actor-authored plain-text discussion message at a stable conversation sequence, retained with a retracted tombstone when withdrawn; never an imported email."
+    __metatable_description__ = "One row per contribution to a project conversation. The collaboration service preserves the position of a withdrawn message."
+    __metatable_concept_name__ = "Discussion Message"
+    __metatable_labels__ = ["collaboration", "messages"]
     __table_args__ = (
         UniqueConstraint("discussion_uid", "sequence", name="uq_collaboration_message_sequence"),
         CheckConstraint("state IN ('active','retracted')", name="ck_collaboration_message_state"),
@@ -104,7 +110,7 @@ class Message(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Discussion",
         "Owning discussion identifier and audience boundary.",
         Uuid(),
-        ForeignKey("erp_collaboration__discussion.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_collaboration.discussion.uid", ondelete="RESTRICT"),
         index=True,
     )
     sequence: Mapped[int] = field(
@@ -122,9 +128,12 @@ class Message(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class MessageRevision(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_collaboration__message_revision"
+    __tablename__ = "message_revision"
+    __metatable_namespace__ = "erp_collaboration"
     __metatable_identifier__ = "erp_collaboration.message_revision"
-    __metatable_description__ = "One immutable initial, edited or retracted version of a discussion message, retained for its author and authorized moderators under the current discussion audience rules."
+    __metatable_description__ = "One row per initial submission, edit or withdrawal of a discussion message. The collaboration service keeps the revision history for authorized review."
+    __metatable_concept_name__ = "Discussion Message Revision"
+    __metatable_labels__ = ["messages", "history"]
     __table_args__ = (
         UniqueConstraint("message_uid", "version", name="uq_collaboration_message_revision"),
         CheckConstraint("version >= 1", name="ck_collaboration_revision_version"),
@@ -138,7 +147,7 @@ class MessageRevision(Owned, PlatformManagedMetaTable, Base):
         "Message",
         "Owning discussion message identifier.",
         Uuid(),
-        ForeignKey("erp_collaboration__message.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_collaboration.message.uid", ondelete="RESTRICT"),
         index=True,
     )
     version: Mapped[int] = field(
@@ -158,9 +167,12 @@ class MessageRevision(Owned, PlatformManagedMetaTable, Base):
 
 
 class AuditEvent(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_collaboration__audit_event"
+    __tablename__ = "audit_event"
+    __metatable_namespace__ = "erp_collaboration"
     __metatable_identifier__ = "erp_collaboration.audit_event"
-    __metatable_description__ = "One immutable actor-attributed discussion mutation with resource, version and changed fields, produced with the business operation."
+    __metatable_description__ = "One row per recorded change to a project conversation or message. The collaboration history identifies the action and affected fields."
+    __metatable_concept_name__ = "Discussion Change"
+    __metatable_labels__ = ["collaboration", "audit"]
     context: Mapped[dict] = field(
         "Context",
         "Message identity and version for content operations; empty for discussion changes.",

@@ -18,19 +18,18 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base
 
 
 class ActivityEvent(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "activity_event")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "activity_event"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__activity_event"
-    __metatable_description__ = (
-        "One immutable successful domain mutation or imported-history observation."
-    )
-    __metatable_labels__ = ["crm", "activity-event"]
+    __metatable_description__ = "One row per successful change or imported historical event in CRM. The sales activity history preserves the origin of each event."
+    __metatable_concept_name__ = "CRM Activity"
+    __metatable_labels__ = ["sales", "audit"]
     __table_args__ = (
         UniqueConstraint(
             "command_uid",

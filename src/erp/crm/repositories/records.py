@@ -124,25 +124,25 @@ REFERENCE_FIELDS = {
 
 def _lead_projection(source: str) -> str:
     """Resolve display labels from the Contact's current primary Company."""
-    contact = MODELS["contact"].__tablename__
-    company = MODELS["company"].__tablename__
+    contact = MODELS["contact"].sql_name(dialect="postgresql")
+    company = MODELS["company"].sql_name(dialect="postgresql")
     return (
         "SELECT t.*, COALESCE(NULLIF(trim(concat_ws(' ', c.first_name, c.last_name)), ''), "
         "c.emails->0->>'email', 'Unnamed contact') AS contact_display_name, "
         "c.company_uid AS company_uid, company.name AS company_name, next_task.text AS next_task_text, next_task.due_at AS next_task_due_at "
-        f'FROM {source} t LEFT JOIN "{contact}" c ON c.uid=t.contact_uid '
-        f'LEFT JOIN "{company}" company ON company.uid=c.company_uid '
-        f'LEFT JOIN "{MODELS["task"].__tablename__}" next_task ON next_task.uid=t.next_task_uid AND next_task.completed_at IS NULL AND next_task.archived_at IS NULL'
+        f'FROM {source} t LEFT JOIN {contact} c ON c.uid=t.contact_uid '
+        f'LEFT JOIN {company} company ON company.uid=c.company_uid '
+        f'LEFT JOIN {MODELS["task"].sql_name(dialect="postgresql")} next_task ON next_task.uid=t.next_task_uid AND next_task.completed_at IS NULL AND next_task.archived_at IS NULL'
     )
 
 
 def _lead_search() -> str:
     """Search the Lead's person and current Company before counting/paging."""
-    contact = MODELS["contact"].__tablename__
-    company = MODELS["company"].__tablename__
+    contact = MODELS["contact"].sql_name(dialect="postgresql")
+    company = MODELS["company"].sql_name(dialect="postgresql")
     return (
-        f'EXISTS (SELECT 1 FROM "{contact}" search_contact '
-        f'LEFT JOIN "{company}" search_company ON search_company.uid=search_contact.company_uid '
+        f'EXISTS (SELECT 1 FROM {contact} search_contact '
+        f'LEFT JOIN {company} search_company ON search_company.uid=search_contact.company_uid '
         "WHERE search_contact.uid=t.contact_uid AND ("
         "lower(concat_ws(' ', search_contact.first_name, search_contact.last_name)) "
         "LIKE %(search)s ESCAPE '\\' "
@@ -178,10 +178,10 @@ class VersionedRecordStore(GovernedGateway):
 
     def preflight_delete_prompters(self, versions: dict[uuid.UUID, int]) -> dict[str, Any]:
         requested, params = self._selected_prompters(versions)
-        table = MODELS["solution_selling_prompter"].__tablename__
+        table = MODELS["solution_selling_prompter"].sql_name(dialect="postgresql")
         result = self._operation(
             operation="select", parameters=params, parameter_types={}, max_rows=1,
-            sql=f'WITH {requested} SELECT count(*) AS matched_count FROM "{table}" t '
+            sql=f'WITH {requested} SELECT count(*) AS matched_count FROM {table} t '
                 'JOIN requested r ON r.uid=t.uid AND r.version=t.version WHERE t.archived_at IS NULL',
         )
         count = int(result["rows"][0]["matched_count"])
@@ -193,8 +193,8 @@ class VersionedRecordStore(GovernedGateway):
 
     def delete_prompters(self, actor_uid: uuid.UUID, versions: dict[uuid.UUID, int]) -> dict[str, Any]:
         requested, params = self._selected_prompters(versions)
-        table = MODELS["solution_selling_prompter"].__tablename__
-        activity = MODELS["activity_event"].__tablename__
+        table = MODELS["solution_selling_prompter"].sql_name(dialect="postgresql")
+        activity = MODELS["activity_event"].sql_name(dialect="postgresql")
         command = uuid.uuid4()
         # Lock the complete selection in deterministic order before checking versions.
         # Missing, deleted or concurrently edited rows cause the shared gate to fail.
@@ -205,14 +205,14 @@ class VersionedRecordStore(GovernedGateway):
         params.update(actor_uid=str(actor_uid), command_uid=str(command), count=len(versions))
         sql = (
             f"WITH {requested}, events(uid, event_uid) AS (VALUES {', '.join(events)}), "
-            f'locked AS MATERIALIZED (SELECT t.uid, t.version, t.archived_at FROM "{table}" t '
+            f'locked AS MATERIALIZED (SELECT t.uid, t.version, t.archived_at FROM {table} t '
             "JOIN requested r ON r.uid=t.uid ORDER BY t.uid FOR UPDATE OF t), "
             "gate AS (SELECT 1 WHERE (SELECT count(*) FROM locked l JOIN requested r "
             "ON r.uid=l.uid AND r.version=l.version WHERE l.archived_at IS NULL)=%(count)s::integer), "
-            f'changed AS (UPDATE "{table}" t SET archived_at=NOW(), updated_at=NOW(), '
+            f'changed AS (UPDATE {table} t SET archived_at=NOW(), updated_at=NOW(), '
             "updated_by_uid=%(actor_uid)s::uuid, version=t.version+1 FROM requested r, gate "
             "WHERE t.uid=r.uid AND t.version=r.version AND t.archived_at IS NULL RETURNING t.uid) "
-            f'INSERT INTO "{activity}" (uid, entity_type, entity_uid, kind, occurred_at, '
+            f'INSERT INTO {activity} (uid, entity_type, entity_uid, kind, occurred_at, '
             "recorded_at, actor_uid, origin, command_uid, summary, changes, source_attribution) "
             "SELECT e.event_uid, 'solution_selling_prompter', c.uid, 'archived', NOW(), NOW(), "
             "%(actor_uid)s::uuid, 'live', %(command_uid)s::uuid, 'Deleted prompter', '{}'::jsonb, NULL "
@@ -240,7 +240,7 @@ class VersionedRecordStore(GovernedGateway):
         if resource == "assessments" or (context is not None and context.local):
             reader = self._local_leads if resource == "leads" else self._standard_records
             return reader(spec, page_index=page_index, page_size=page_size, search=search, filters=filters)
-        table = MODELS[spec.table].__tablename__
+        table = MODELS[spec.table].sql_name(dialect="postgresql")
         conditions = ["t.archived_at IS NULL"]
         params: dict[str, Any] = {"limit": page_size, "offset": page_index * page_size}
         for name, value in filters.items():
@@ -271,7 +271,7 @@ class VersionedRecordStore(GovernedGateway):
         result_table = "projected" if resource == "leads" else "paged"
         rank_order = f"ORDER BY {spec.order} DESC NULLS LAST, uid DESC" if resource == "leads" else ""
         sql = (
-            f'WITH q AS (SELECT t.* FROM "{table}" t WHERE {where}), '
+            f'WITH q AS (SELECT t.* FROM {table} t WHERE {where}), '
             f"paged AS (SELECT q.*, row_number() OVER ({rank_order}) AS __row FROM q "
             f"ORDER BY {spec.order} DESC NULLS LAST, uid DESC "
             f"LIMIT %(limit)s::integer OFFSET %(offset)s::integer){projection} "
@@ -399,13 +399,13 @@ class VersionedRecordStore(GovernedGateway):
             if not rows:
                 raise ResourceNotFound(f"{resource} record not found")
             return spec.read.model_validate(rows[0]).model_dump(mode="json")
-        table = MODELS[spec.table].__tablename__
-        source = f'"{table}"'
+        table = MODELS[spec.table].sql_name(dialect="postgresql")
+        source = f'{table}'
         sql = (
             f"WITH item AS ({_lead_projection(source)} "
             "WHERE t.uid=%(uid)s::uuid AND t.archived_at IS NULL) SELECT to_jsonb(item) AS item FROM item"
             if resource == "leads" else
-            f'SELECT to_jsonb(t) AS item FROM "{table}" t WHERE t.uid=%(uid)s::uuid AND t.archived_at IS NULL'
+            f'SELECT to_jsonb(t) AS item FROM {table} t WHERE t.uid=%(uid)s::uuid AND t.archived_at IS NULL'
         )
         result = self._operation(
             operation="select",
@@ -439,64 +439,64 @@ class VersionedRecordStore(GovernedGateway):
         for field, logical in REFERENCE_FIELDS.get(resource, {}).items():
             if data.get(field) is None:
                 continue
-            table = MODELS[logical].__tablename__
+            table = MODELS[logical].sql_name(dialect="postgresql")
             clauses.append(
-                f'EXISTS (SELECT 1 FROM "{table}" ref WHERE ref.uid=%({field})s::uuid '
+                f'EXISTS (SELECT 1 FROM {table} ref WHERE ref.uid=%({field})s::uuid '
                 "AND ref.archived_at IS NULL)"
             )
         if creating and resource in {"assessments", "leads"}:
             key = "deal_uid" if resource == "assessments" else "contact_uid"
-            table = MODELS[RECORDS[resource].table].__tablename__
+            table = MODELS[RECORDS[resource].table].sql_name(dialect="postgresql")
             clauses.append(
-                f'NOT EXISTS (SELECT 1 FROM "{table}" duplicate '
+                f'NOT EXISTS (SELECT 1 FROM {table} duplicate '
                 f'WHERE duplicate.{key}=%({key})s::uuid)'
             )
         if resource == "assessments" and data.get("key_players"):
-            contact = MODELS["contact"].__tablename__
+            contact = MODELS["contact"].sql_name(dialect="postgresql")
             clauses.append(
                 "NOT EXISTS (SELECT 1 FROM jsonb_array_elements(%(key_players)s::jsonb) p "
-                f"LEFT JOIN \"{contact}\" c ON c.uid=(p->>'contact_uid')::uuid "
+                f"LEFT JOIN {contact} c ON c.uid=(p->>'contact_uid')::uuid "
                 "WHERE c.uid IS NULL OR c.archived_at IS NOT NULL)"
             )
         if resource == "interactions" and data.get("participants"):
-            contact = MODELS["contact"].__tablename__
+            contact = MODELS["contact"].sql_name(dialect="postgresql")
             clauses.append(
                 "NOT EXISTS (SELECT 1 FROM jsonb_array_elements(%(participants)s::jsonb) p "
-                f'LEFT JOIN "{contact}" c ON c.uid=(p->>\'contact_uid\')::uuid '
+                f'LEFT JOIN {contact} c ON c.uid=(p->>\'contact_uid\')::uuid '
                 "WHERE p->>'contact_uid' IS NOT NULL AND (c.uid IS NULL OR c.archived_at IS NOT NULL))"
             )
         if resource == "interactions" and data.get("deal_uid"):
-            deal = MODELS["deal"].__tablename__
-            clauses.append(f'EXISTS (SELECT 1 FROM "{deal}" d WHERE d.uid=%(deal_uid)s::uuid '
+            deal = MODELS["deal"].sql_name(dialect="postgresql")
+            clauses.append(f'EXISTS (SELECT 1 FROM {deal} d WHERE d.uid=%(deal_uid)s::uuid '
                            "AND d.company_uid=%(company_uid)s::uuid AND d.archived_at IS NULL)")
         if resource == "leads" and data.get("next_task_uid"):
-            task = MODELS["task"].__tablename__
+            task = MODELS["task"].sql_name(dialect="postgresql")
             clauses.append(
-                f'EXISTS (SELECT 1 FROM "{task}" task WHERE task.uid=%(next_task_uid)s::uuid '
+                f'EXISTS (SELECT 1 FROM {task} task WHERE task.uid=%(next_task_uid)s::uuid '
                 "AND task.contact_uid=%(contact_uid)s::uuid AND task.completed_at IS NULL "
                 "AND task.archived_at IS NULL)"
             )
         if resource == "diagnoses" and data.get("solution_selling_uid"):
-            assessment = MODELS["solution_selling"].__tablename__
-            interaction = MODELS["interaction"].__tablename__
+            assessment = MODELS["solution_selling"].sql_name(dialect="postgresql")
+            interaction = MODELS["interaction"].sql_name(dialect="postgresql")
             clauses.append(
-                f'EXISTS (SELECT 1 FROM "{assessment}" s JOIN "{interaction}" i '
+                f'EXISTS (SELECT 1 FROM {assessment} s JOIN {interaction} i '
                 "ON i.company_uid=s.company_uid AND (i.deal_uid IS NULL OR i.deal_uid=s.deal_uid) "
                 "WHERE s.uid=%(solution_selling_uid)s::uuid "
                 "AND i.uid=%(interaction_uid)s::uuid "
                 "AND s.archived_at IS NULL AND i.archived_at IS NULL)"
             )
         if resource == "interactions" and not creating:
-            threads = MODELS["email_thread"].__tablename__
+            threads = MODELS["email_thread"].sql_name(dialect="postgresql")
             clauses.append(
-                f'NOT EXISTS (SELECT 1 FROM "{threads}" e WHERE e.interaction_uid=%(uid)s::uuid '
+                f'NOT EXISTS (SELECT 1 FROM {threads} e WHERE e.interaction_uid=%(uid)s::uuid '
                 "AND (%(kind)s <> 'email' OR NOT (%(participants)s::jsonb @> "
                 "jsonb_build_array(jsonb_build_object('contact_uid', e.contact_uid::text)))))"
             )
-            diagnosis = MODELS["solution_selling_diagnosis"].__tablename__
-            assessment = MODELS["solution_selling"].__tablename__
+            diagnosis = MODELS["solution_selling_diagnosis"].sql_name(dialect="postgresql")
+            assessment = MODELS["solution_selling"].sql_name(dialect="postgresql")
             clauses.append(
-                f'NOT EXISTS (SELECT 1 FROM "{diagnosis}" d JOIN "{assessment}" s '
+                f'NOT EXISTS (SELECT 1 FROM {diagnosis} d JOIN {assessment} s '
                 "ON s.uid=d.solution_selling_uid WHERE d.interaction_uid=%(uid)s::uuid "
                 "AND (s.company_uid IS DISTINCT FROM %(company_uid)s::uuid OR "
                 "(%(deal_uid)s::uuid IS NOT NULL AND s.deal_uid IS DISTINCT FROM %(deal_uid)s::uuid)))"
@@ -507,8 +507,8 @@ class VersionedRecordStore(GovernedGateway):
         spec = RECORDS[resource]
         data = payload.model_dump(mode="json")
         uid, command_uid = uuid.uuid4(), uuid.uuid4()
-        table = MODELS[spec.table].__tablename__
-        activity = MODELS["activity_event"].__tablename__
+        table = MODELS[spec.table].sql_name(dialect="postgresql")
+        activity = MODELS["activity_event"].sql_name(dialect="postgresql")
         columns = [
             "uid",
             "created_at",
@@ -541,9 +541,9 @@ class VersionedRecordStore(GovernedGateway):
         predicate = self._predicate(resource, data, creating=True)
         sql = (
             f"WITH gate AS (SELECT 1 WHERE TRUE {predicate}), "
-            f'created AS (INSERT INTO "{table}" ({", ".join(columns)}) '
+            f'created AS (INSERT INTO {table} ({", ".join(columns)}) '
             f"SELECT {', '.join(values)} FROM gate RETURNING uid) "
-            f'INSERT INTO "{activity}" (uid, entity_type, entity_uid, kind, occurred_at, '
+            f'INSERT INTO {activity} (uid, entity_type, entity_uid, kind, occurred_at, '
             "recorded_at, actor_uid, origin, command_uid, summary, changes, source_attribution) "
             "SELECT %(event_uid)s::uuid, %(entity_type)s, created.uid, 'created', NOW(), NOW(), "
             "%(actor_uid)s::uuid, 'live', %(command_uid)s::uuid, 'Created record', '{}'::jsonb, NULL "
@@ -570,8 +570,8 @@ class VersionedRecordStore(GovernedGateway):
         candidate: BaseModel,
     ) -> dict[str, Any]:
         spec = RECORDS[resource]
-        table = MODELS[spec.table].__tablename__
-        activity = MODELS["activity_event"].__tablename__
+        table = MODELS[spec.table].sql_name(dialect="postgresql")
+        activity = MODELS["activity_event"].sql_name(dialect="postgresql")
         complete = candidate.model_dump(mode="json")
         params: dict[str, Any] = {
             "uid": str(uid),
@@ -593,11 +593,11 @@ class VersionedRecordStore(GovernedGateway):
         predicate = self._predicate(resource, complete, creating=False)
         sql = (
             f"WITH gate AS (SELECT 1 WHERE TRUE {predicate}), "
-            f'changed AS (UPDATE "{table}" t SET {", ".join(assignments)}, '
+            f'changed AS (UPDATE {table} t SET {", ".join(assignments)}, '
             "updated_at=NOW(), updated_by_uid=%(actor_uid)s::uuid, version=t.version+1 "
             "FROM gate WHERE t.uid=%(uid)s::uuid AND t.version=%(expected_version)s::bigint "
             "AND t.archived_at IS NULL RETURNING t.uid) "
-            f'INSERT INTO "{activity}" (uid, entity_type, entity_uid, kind, occurred_at, '
+            f'INSERT INTO {activity} (uid, entity_type, entity_uid, kind, occurred_at, '
             "recorded_at, actor_uid, origin, command_uid, summary, changes, source_attribution) "
             "SELECT %(event_uid)s::uuid, %(entity_type)s, changed.uid, 'updated', NOW(), NOW(), "
             "%(actor_uid)s::uuid, 'live', %(command_uid)s::uuid, 'Updated record', "

@@ -16,7 +16,7 @@ from sqlalchemy import (
     Uuid,
     and_,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from metatables import PlatformManagedMetaTable
 from src.erp.display_names import display_label
@@ -31,7 +31,7 @@ class Base(DeclarativeBase):
 
 
 class Record:
-    __metatable_namespace__ = "erp-catalog"
+    __metatable_namespace__ = "erp_catalog"
     __metatable_labels__ = ["erp", "catalog"]
     uid: Mapped[UUID] = field(
         "UID", "Permanent Catalog record identifier.", Uuid(), primary_key=True
@@ -58,36 +58,43 @@ class Record:
         "Archived at", "UTC archive instant; null while active.", DateTime(timezone=True)
     )
 
-    @declared_attr
-    def __tablename__(cls):
-        return "erp_catalog__" + cls.__name__.lower()
-
-    @declared_attr
-    def __metatable_identifier__(cls):
-        return "erp_catalog." + cls.__name__.lower()
-
     @property
     def display_name(self) -> str:
         return display_label(self.name, self.code)
 
 
 class UnitGroup(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One compatible quantity dimension and reference basis, such as time in hours or mass in kilograms, maintained by Catalog administrators."
+    __tablename__ = "unit_group"
+    __metatable_namespace__ = "erp_catalog"
+    __metatable_identifier__ = "erp_catalog.unitgroup"
+    __metatable_description__ = "One row per family of compatible units in the catalog. Each family defines a common basis for conversions, such as hours for time."
+    __metatable_concept_name__ = "Measurement Group"
+    __metatable_labels__ = ["measurement", "reference-data"]
 
 
 class Category(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One product category in a non-recursive parent hierarchy used to organize products and services, maintained by Catalog administrators."
+    __tablename__ = "category"
+    __metatable_namespace__ = "erp_catalog"
+    __metatable_identifier__ = "erp_catalog.category"
+    __metatable_description__ = "One row per classification used to organize products and services. The catalog can place a category under a broader one."
+    __metatable_concept_name__ = "Product Category"
+    __metatable_labels__ = ["products", "reference-data"]
     parent_uid: Mapped[UUID | None] = field(
         "Parent category",
         "Optional parent in the product category hierarchy.",
         Uuid(),
-        ForeignKey("erp_catalog__category.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_catalog.category.uid", ondelete="RESTRICT"),
         index=True,
     )
 
 
 class Unit(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One unit of measure with a compatible quantity group, exact conversion factor and rounding precision, maintained by Catalog administrators."
+    __tablename__ = "unit"
+    __metatable_namespace__ = "erp_catalog"
+    __metatable_identifier__ = "erp_catalog.unit"
+    __metatable_description__ = "One row per measurement unit available for products and services. The catalog defines how to convert and round quantities within the same measurement group."
+    __metatable_concept_name__ = "Unit of Measure"
+    __metatable_labels__ = ["measurement", "reference-data"]
     __table_args__ = (
         CheckConstraint("decimal_places BETWEEN 0 AND 12", name="ck_catalog_unit_precision"),
         CheckConstraint("NOT is_reference OR factor = '1'", name="ck_catalog_reference_factor"),
@@ -96,7 +103,7 @@ class Unit(Record, PlatformManagedMetaTable, Base):
         "Unit group",
         "Compatible quantity dimension for conversion.",
         Uuid(),
-        ForeignKey("erp_catalog__unitgroup.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_catalog.unit_group.uid", ondelete="RESTRICT"),
     )
     factor: Mapped[str] = field(
         "Conversion factor",
@@ -121,7 +128,12 @@ class Unit(Record, PlatformManagedMetaTable, Base):
 
 
 class Item(Record, PlatformManagedMetaTable, Base):
-    __metatable_description__ = "One product or service definition with its default quantity unit and sale or purchase availability; excludes inventory, prices and financial balances."
+    __tablename__ = "item"
+    __metatable_namespace__ = "erp_catalog"
+    __metatable_identifier__ = "erp_catalog.item"
+    __metatable_description__ = "One row per product or service offered for sale or purchase. The catalog defines the default unit and whether the item can be bought or sold."
+    __metatable_concept_name__ = "Catalog Item"
+    __metatable_labels__ = ["products", "services", "reference-data"]
     __table_args__ = (
         CheckConstraint("kind IN ('product', 'service')", name="ck_catalog_item_kind"),
     )
@@ -130,20 +142,20 @@ class Item(Record, PlatformManagedMetaTable, Base):
         "Default unit",
         "Unit for quantities of this product or service.",
         Uuid(),
-        ForeignKey("erp_catalog__unit.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_catalog.unit.uid", ondelete="RESTRICT"),
     )
     category_uid: Mapped[UUID] = field(
         "Product category",
         "Category organizing this product or service.",
         Uuid(),
-        ForeignKey("erp_catalog__category.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_catalog.category.uid", ondelete="RESTRICT"),
         index=True,
     )
     purchase_unit_uid: Mapped[UUID] = field(
         "Purchase unit",
         "Default purchasing quantity unit, in the default unit's group.",
         Uuid(),
-        ForeignKey("erp_catalog__unit.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_catalog.unit.uid", ondelete="RESTRICT"),
         index=True,
     )
     sale_description: Mapped[str] = field(
@@ -165,11 +177,12 @@ class Item(Record, PlatformManagedMetaTable, Base):
 
 
 class AuditEvent(PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_catalog__auditevent"
+    __tablename__ = "audit_event"
+    __metatable_namespace__ = "erp_catalog"
     __metatable_identifier__ = "erp_catalog.auditevent"
-    __metatable_namespace__ = "erp-catalog"
-    __metatable_labels__ = ["erp", "catalog", "audit"]
-    __metatable_description__ = "One successful Catalog record change with actor, time, action and changed field names, produced atomically by Catalog operations."
+    __metatable_description__ = "One row per successful change to a catalog record. The change history identifies the action, its time and the affected fields."
+    __metatable_concept_name__ = "Catalog Record Change"
+    __metatable_labels__ = ["products", "audit"]
     uid: Mapped[UUID] = field("UID", "Unique audit event UUID.", Uuid(), primary_key=True)
     resource: Mapped[str] = field("Resource", "Catalog resource collection changed.", String(40))
     record_uid: Mapped[UUID] = field("Record", "Changed Catalog object UUID.", Uuid(), index=True)

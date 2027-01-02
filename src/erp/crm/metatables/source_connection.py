@@ -16,19 +16,18 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base
 
 
 class SourceConnection(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "source_connection")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "source_connection"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__source_connection"
-    __metatable_description__ = (
-        "One named external CRM/source-account identity, not OAuth credentials."
-    )
-    __metatable_labels__ = ["crm", "source-connection"]
+    __metatable_description__ = "One row per external account registered for CRM data transfers. The sales workspace identifies the source of imported records."
+    __metatable_concept_name__ = "CRM Source Account"
+    __metatable_labels__ = ["imports", "integrations"]
     __table_args__ = (
         UniqueConstraint(
             "adapter_id",

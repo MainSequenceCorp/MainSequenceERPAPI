@@ -20,7 +20,7 @@ from src.erp.collaboration.schemas import (
     VersionInput,
 )
 from src.erp.collaboration.service import Service
-from src.erp.collaboration.store import Store
+from src.erp.collaboration.store import SCHEMA_REVISION, Store
 from src.erp.module_access import module_available
 from src.erp.module_access.http import install_module_admission
 from src.erp.modules import resolve_modules
@@ -136,7 +136,7 @@ def create_app(*, enabled=True, local=False, install_identity=True):
                 "status": "ready",
                 "module": "collaboration",
                 "local": local,
-                "schema_revision": "0001",
+                "schema_revision": SCHEMA_REVISION,
                 "data_source_uid": svc.store.data_source_uid,
                 "capabilities": sorted(svc.capabilities),
                 "actor_uid": str(svc.actor_uid),

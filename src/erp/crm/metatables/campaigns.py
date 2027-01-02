@@ -21,22 +21,23 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base, VersionedRecord
 from .base import column_info as _info
 
 
 class Campaign(VersionedRecord, PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "campaign")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "campaign"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__campaign"
-    __metatable_description__ = "One live campaign graph of prompted task definitions."
-    __metatable_labels__ = ["crm", "campaigns"]
+    __metatable_description__ = "One row per sales outreach sequence defined in CRM. The team specifies which follow-up actions to perform and how outcomes affect the sequence."
+    __metatable_concept_name__ = "Sales Campaign"
+    __metatable_labels__ = ["sales", "outreach"]
     __table_args__ = (
         ForeignKeyConstraint(
             ["entry_step_uid"],
-            ["mainsequence_crm__campaign_step.uid"],
+            ["mainsequence_crm.campaign_step.uid"],
             ondelete="RESTRICT",
             use_alter=True,
             name="fk_mainsequence_crm__campaign_entry_step",
@@ -71,14 +72,15 @@ class Campaign(VersionedRecord, PlatformManagedMetaTable, Base):
 
 
 class CampaignStep(VersionedRecord, PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "campaign_step")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "campaign_step"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__campaign_step"
-    __metatable_description__ = "Reusable task definition inside one campaign graph."
-    __metatable_labels__ = ["crm", "campaigns"]
+    __metatable_description__ = "One row per planned action in a sales outreach sequence. CRM reuses the same instructions for participating contacts."
+    __metatable_concept_name__ = "Campaign Step"
+    __metatable_labels__ = ["sales", "outreach"]
     __table_args__ = (
         ForeignKeyConstraint(
-            ["campaign_uid"], ["mainsequence_crm__campaign.uid"], ondelete="RESTRICT",
+            ["campaign_uid"], ["mainsequence_crm.campaign.uid"], ondelete="RESTRICT",
             name="fk_mainsequence_crm__campaign_step_campaign",
         ),
         CheckConstraint("version > 0", name="ck_mainsequence_crm__campaign_step_version"),
@@ -138,22 +140,23 @@ class CampaignStep(VersionedRecord, PlatformManagedMetaTable, Base):
 
 
 class CampaignTransition(VersionedRecord, PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "campaign_transition")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "campaign_transition"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__campaign_transition"
-    __metatable_description__ = "Outcome connection from one step to the next step or finish."
-    __metatable_labels__ = ["crm", "campaigns"]
+    __metatable_description__ = "One row per outcome that routes an outreach action to another step or ends the sequence. CRM uses the outcome to select what happens next."
+    __metatable_concept_name__ = "Campaign Outcome Route"
+    __metatable_labels__ = ["outreach", "workflow"]
     __table_args__ = (
         ForeignKeyConstraint(
-            ["campaign_uid"], ["mainsequence_crm__campaign.uid"], ondelete="RESTRICT",
+            ["campaign_uid"], ["mainsequence_crm.campaign.uid"], ondelete="RESTRICT",
             name="fk_mainsequence_crm__campaign_transition_campaign",
         ),
         ForeignKeyConstraint(
-            ["from_step_uid"], ["mainsequence_crm__campaign_step.uid"], ondelete="RESTRICT",
+            ["from_step_uid"], ["mainsequence_crm.campaign_step.uid"], ondelete="RESTRICT",
             name="fk_mainsequence_crm__campaign_transition_from",
         ),
         ForeignKeyConstraint(
-            ["to_step_uid"], ["mainsequence_crm__campaign_step.uid"], ondelete="RESTRICT",
+            ["to_step_uid"], ["mainsequence_crm.campaign_step.uid"], ondelete="RESTRICT",
             name="fk_mainsequence_crm__campaign_transition_to",
         ),
         UniqueConstraint(
@@ -184,16 +187,17 @@ class CampaignTransition(VersionedRecord, PlatformManagedMetaTable, Base):
 
 
 class CampaignStepPrompt(PlatformManagedMetaTable, Base):
+    __tablename__ = "campaign_step_prompt"
+    __metatable_namespace__ = "mainsequence_crm"
+    __metatable_identifier__ = "mainsequence_crm__campaign_step_prompt"
+    __metatable_description__ = "One row per instruction configured for an outreach step. CRM records the inputs needed and the results to collect."
+    __metatable_concept_name__ = "Campaign Step Prompt"
+    __metatable_labels__ = ["outreach", "templates"]
     """One-to-one extension sharing the core Prompt's UID, version and audit."""
 
-    __tablename__ = schema_table_name("mainsequence_crm", "campaign_step_prompt")
-    __metatable_namespace__ = "mainsequence-crm"
-    __metatable_identifier__ = "mainsequence_crm__campaign_step_prompt"
-    __metatable_description__ = "Declared inputs and result fields of a campaign step prompt."
-    __metatable_labels__ = ["crm", "campaigns", "prompts"]
     __table_args__ = (
         ForeignKeyConstraint(
-            ["uid"], ["mainsequence_crm__prompt.uid"], ondelete="RESTRICT",
+            ["uid"], ["mainsequence_crm.prompt.uid"], ondelete="RESTRICT",
             name="fk_mainsequence_crm__campaign_step_prompt_prompt",
         ),
         CheckConstraint(
@@ -216,22 +220,23 @@ class CampaignStepPrompt(PlatformManagedMetaTable, Base):
 
 
 class CampaignParticipant(VersionedRecord, PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "campaign_participant")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "campaign_participant"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__campaign_participant"
-    __metatable_description__ = "One Contact's enrollment in one campaign."
-    __metatable_labels__ = ["crm", "campaigns"]
+    __metatable_description__ = "One row per contact enrolled in a sales outreach sequence. CRM maintains separate participation for each campaign."
+    __metatable_concept_name__ = "Campaign Enrollment"
+    __metatable_labels__ = ["contacts", "outreach"]
     __table_args__ = (
         ForeignKeyConstraint(
-            ["campaign_uid"], ["mainsequence_crm__campaign.uid"], ondelete="RESTRICT",
+            ["campaign_uid"], ["mainsequence_crm.campaign.uid"], ondelete="RESTRICT",
             name="fk_mainsequence_crm__campaign_participant_campaign",
         ),
         ForeignKeyConstraint(
-            ["contact_uid"], ["mainsequence_crm__contact.uid"], ondelete="RESTRICT",
+            ["contact_uid"], ["mainsequence_crm.contact.uid"], ondelete="RESTRICT",
             name="fk_mainsequence_crm__campaign_participant_contact",
         ),
         ForeignKeyConstraint(
-            ["next_step_uid"], ["mainsequence_crm__campaign_step.uid"], ondelete="RESTRICT",
+            ["next_step_uid"], ["mainsequence_crm.campaign_step.uid"], ondelete="RESTRICT",
             name="fk_mainsequence_crm__campaign_participant_next_step",
         ),
         UniqueConstraint(
@@ -273,27 +278,28 @@ class CampaignParticipant(VersionedRecord, PlatformManagedMetaTable, Base):
 
 
 class CampaignProgress(PlatformManagedMetaTable, Base):
+    __tablename__ = "campaign_progress"
+    __metatable_namespace__ = "mainsequence_crm"
+    __metatable_identifier__ = "mainsequence_crm__campaign_progress"
+    __metatable_description__ = "One row per outreach step assigned to a participating contact. CRM records the assigned task and the outcome for that step."
+    __metatable_concept_name__ = "Campaign Activity"
+    __metatable_labels__ = ["outreach", "tasks"]
     """Internal association from a participant/step to its actual CRM Task.
 
     Embedded in ``Participant.progress``; it has no API identity of its own.
     """
 
-    __tablename__ = schema_table_name("mainsequence_crm", "campaign_progress")
-    __metatable_namespace__ = "mainsequence-crm"
-    __metatable_identifier__ = "mainsequence_crm__campaign_progress"
-    __metatable_description__ = "Task instance, prompt assignment and result for one participant step."
-    __metatable_labels__ = ["crm", "campaigns"]
     __table_args__ = (
         ForeignKeyConstraint(
-            ["participant_uid"], ["mainsequence_crm__campaign_participant.uid"], ondelete="RESTRICT",
+            ["participant_uid"], ["mainsequence_crm.campaign_participant.uid"], ondelete="RESTRICT",
             name="fk_mainsequence_crm__campaign_progress_participant",
         ),
         ForeignKeyConstraint(
-            ["step_uid"], ["mainsequence_crm__campaign_step.uid"], ondelete="RESTRICT",
+            ["step_uid"], ["mainsequence_crm.campaign_step.uid"], ondelete="RESTRICT",
             name="fk_mainsequence_crm__campaign_progress_step",
         ),
         ForeignKeyConstraint(
-            ["task_uid"], ["mainsequence_crm__task.uid"], ondelete="RESTRICT",
+            ["task_uid"], ["mainsequence_crm.task.uid"], ondelete="RESTRICT",
             name="fk_mainsequence_crm__campaign_progress_task",
         ),
         UniqueConstraint(

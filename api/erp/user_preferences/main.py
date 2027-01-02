@@ -252,10 +252,10 @@ def ready_modules(store, *, local, candidates=None):
     for key in sorted(keys):
         models = import_module(f"src.erp.{key}.metatables").MODELS
         expected[key] = models.values() if isinstance(models, dict) else models
-    catalog = load_active_catalog(
-        model.__metatable_identifier__ for models in expected.values() for model in models
-    )
     policy_source = str(store.data_source_uid)
+    catalog = load_active_catalog(
+        (model for models in expected.values() for model in models), source_uid=policy_source
+    )
     ready = set()
     for key in expected:
         try:

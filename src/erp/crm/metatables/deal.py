@@ -22,35 +22,36 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 from src.erp.display_names import display_label
 
 from .base import Base
 
 
 class Deal(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "deal")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "deal"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__deal"
-    __metatable_description__ = "One sales opportunity in one pipeline stage."
-    __metatable_labels__ = ["crm", "deal"]
+    __metatable_description__ = "One row per potential sale tracked in CRM. The pipeline records its current stage, estimated value and expected closing date."
+    __metatable_concept_name__ = "Sales Opportunity"
+    __metatable_labels__ = ["sales", "opportunities"]
     __table_args__ = (
         UniqueConstraint("uid", "company_uid", name="uq_mainsequence_crm__deal_uid_company_uid"),
         ForeignKeyConstraint(
             ["company_uid"],
-            ["mainsequence_crm__company.uid"],
+            ["mainsequence_crm.company.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__deal_company_uid",
         ),
         ForeignKeyConstraint(
             ["pipeline_uid"],
-            ["mainsequence_crm__pipeline.uid"],
+            ["mainsequence_crm.pipeline.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__deal_pipeline_uid",
         ),
         ForeignKeyConstraint(
             ["pipeline_uid", "stage_uid"],
-            ["mainsequence_crm__stage.pipeline_uid", "mainsequence_crm__stage.uid"],
+            ["mainsequence_crm.stage.pipeline_uid", "mainsequence_crm.stage.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__deal_pipeline_uid_stage_uid",
         ),

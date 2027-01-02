@@ -12,6 +12,7 @@ import pytest
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+
 from tests.erp.crm.agent.test_mcp_tools import call, rpc
 from tests.erp.crm.integration.test_prompts import collection_postgres as _postgres_fixture
 from tests.erp.crm.integration.test_prompts import prompts_api as _api_fixture
@@ -54,7 +55,7 @@ def test_mcp_contact_note_create_edit_and_fresh_rest_reads(prompts_api, signed_c
     assert note["title"] == "Relationship summary"
     writes = [operation for operation in calls[before:] if operation["operation"] != "select"]
     assert len(writes) == 1, "Note and activity must be one governed atomic command"
-    assert "mainsequence_crm__activity_event" in writes[0]["statement"]["sql"]
+    assert "mainsequence_crm.activity_event" in writes[0]["statement"]["sql"]
     path = f"/api/crm/v1/notes/{note['uid']}/"
     assert client.get(path).json() == note
     listing = client.get("/api/crm/v1/notes/", params={"filters": json.dumps({"contact_uid": uid})}).json()
@@ -118,7 +119,7 @@ def test_note_and_activity_rollback_together(prompts_api, prompts_db):
     assert created.status_code == 201, created.text
     note = created.json()
     prompts_db.exec_driver_sql(
-        "ALTER TABLE mainsequence_crm__activity_event ADD CONSTRAINT test_note_audit CHECK (kind <> 'updated')"
+        "ALTER TABLE mainsequence_crm.activity_event ADD CONSTRAINT test_note_audit CHECK (kind <> 'updated')"
     )
     with pytest.raises(sa.exc.IntegrityError), prompts_db.begin_nested():
         store.update("notes", actor, uuid.UUID(note["uid"]), 1, {"title": "Must roll back", "text": "Must roll back", "contact_uid": uid})
@@ -134,7 +135,7 @@ def test_note_title_migration_on_postgresql_and_future_columns(prompts_api, prom
     legacy = created.json()
     # PostgreSQL JSON trims trailing fractional zeros; detail reads normalize them.
     # Pin this owned fixture timestamp so list/detail parity is deterministic.
-    prompts_db.execute(sa.text("UPDATE mainsequence_crm__note SET created_at='2026-10-16T12:32:18.120000Z', updated_at='2026-10-16T12:32:18.120000Z' WHERE uid=:uid"), {"uid": legacy["uid"]})
+    prompts_db.execute(sa.text("UPDATE mainsequence_crm.note SET created_at='2026-10-16T12:32:18.120000Z', updated_at='2026-10-16T12:32:18.120000Z' WHERE uid=:uid"), {"uid": legacy["uid"]})
     legacy = client.get(f"/api/crm/v1/notes/{legacy['uid']}/").json()
     assert legacy["title"] is None
     revision = importlib.import_module("src.erp.crm.migrations.versions.mainsequence_crm.0012_add_note_title")
@@ -146,14 +147,14 @@ def test_note_title_migration_on_postgresql_and_future_columns(prompts_api, prom
     assert client.get(path).json() == legacy, "Migration must preserve old note content, dates and versions"
     for title in (" ", "😀" * 256):
         with pytest.raises((sa.exc.IntegrityError, sa.exc.DataError)), prompts_db.begin_nested():
-            prompts_db.execute(sa.text("UPDATE mainsequence_crm__note SET title=:title"), {"title": title})
+            prompts_db.execute(sa.text("UPDATE mainsequence_crm.note SET title=:title"), {"title": title})
     title = "😀" * 255
     updated = client.patch(path, json={"expected_version": 1, "changes": {"title": title}})
     assert updated.status_code == 200, updated.text
     assert updated.json()["title"] == title
     # An independently deployed later schema must not leak unknown fields into
     # strict Note responses, including the read-back after a successful mutation.
-    prompts_db.exec_driver_sql("ALTER TABLE mainsequence_crm__note ADD COLUMN future_note_field TEXT")
+    prompts_db.exec_driver_sql("ALTER TABLE mainsequence_crm.note ADD COLUMN future_note_field TEXT")
     assert client.get(path).json() == updated.json()
     listing = client.get("/api/crm/v1/notes/", params={"filters": json.dumps({"contact_uid": legacy["contact_uid"]})})
     assert listing.json()["items"] == [updated.json()]

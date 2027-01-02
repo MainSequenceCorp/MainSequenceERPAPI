@@ -9,17 +9,17 @@ from src.erp.catalog.migrations.registry import metatable_provider_models
 
 CodeRepositoryAlembicVersion = build_alembic_version_metatable(
     class_name="CodeRepositoryAlembicVersion",
-    namespace="erp-catalog",
+    namespace="erp_catalog",
     identifier="erp_catalog.alembic_version",
     schema=None,
-    table_name="erp_catalog__alembic_version",
+    table_name="alembic_version",
 )
 
 migration = build_metatable_migration_provider(
     package="src.erp.catalog",
-    migration_namespace="erp-catalog",
+    migration_namespace="erp_catalog",
     script_location="src.erp.catalog.migrations:",
-    version_location_prefix="src.erp.catalog.migrations:versions",
+    version_location_prefix="src.erp.catalog.migrations:baselines",
     target_metadata=Base.metadata,
     alembic_registry=CodeRepositoryAlembicVersion,
     metatable_models=metatable_provider_models(),

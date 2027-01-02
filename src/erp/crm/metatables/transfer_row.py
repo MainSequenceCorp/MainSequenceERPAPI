@@ -22,17 +22,18 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from metatables import PlatformManagedMetaTable, schema_table_name
+from metatables import PlatformManagedMetaTable
 
 from .base import Base
 
 
 class TransferRow(PlatformManagedMetaTable, Base):
-    __tablename__ = schema_table_name("mainsequence_crm", "transfer_row")
-    __metatable_namespace__ = "mainsequence-crm"
+    __tablename__ = "transfer_row"
+    __metatable_namespace__ = "mainsequence_crm"
     __metatable_identifier__ = "mainsequence_crm__transfer_row"
-    __metatable_description__ = "One staged input row or staged export row, with resumable outcome."
-    __metatable_labels__ = ["crm", "transfer-row"]
+    __metatable_description__ = "One row per record prepared for an import or export. CRM retains the processing result so interrupted transfers can resume."
+    __metatable_concept_name__ = "CRM Transfer Item"
+    __metatable_labels__ = ["imports", "exports"]
     __table_args__ = (
         UniqueConstraint(
             "job_uid",
@@ -42,7 +43,7 @@ class TransferRow(PlatformManagedMetaTable, Base):
         ),
         ForeignKeyConstraint(
             ["job_uid"],
-            ["mainsequence_crm__transfer_job.uid"],
+            ["mainsequence_crm.transfer_job.uid"],
             ondelete="RESTRICT",
             name="fk_mainsequence_crm__transfer_row_job_uid",
         ),

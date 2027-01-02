@@ -8,17 +8,17 @@ from src.erp.collaboration.metatables import Base, metatable_provider_models
 
 CodeRepositoryAlembicVersion = build_alembic_version_metatable(
     class_name="CodeRepositoryAlembicVersion",
-    namespace="erp-collaboration",
+    namespace="erp_collaboration",
     identifier="erp_collaboration.alembic_version",
     schema=None,
-    table_name="erp_collaboration__alembic_version",
+    table_name="alembic_version",
 )
 
 migration = build_metatable_migration_provider(
     package="src.erp.collaboration",
-    migration_namespace="erp-collaboration",
+    migration_namespace="erp_collaboration",
     script_location="src.erp.collaboration.migrations:",
-    version_location_prefix="src.erp.collaboration.migrations:versions",
+    version_location_prefix="src.erp.collaboration.migrations:baselines",
     target_metadata=Base.metadata,
     alembic_registry=CodeRepositoryAlembicVersion,
     metatable_models=metatable_provider_models(),

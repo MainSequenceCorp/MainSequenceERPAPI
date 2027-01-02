@@ -34,14 +34,15 @@ def catalog_rows(**overrides):
             "data_source_uid": uuid.UUID("dddddddd-dddd-4ddd-8ddd-dddddddddddd"),
             "identifier": model.__metatable_identifier__,
             "physical_table_name": model.__tablename__,
-            "physical_schema": None,
+            "physical_schema": "mainsequence_crm",
+            "relation": ("mainsequence_crm", model.__tablename__),
             "provisioning_status": "active",
-            "namespaces": [SimpleNamespace(name="mainsequence-crm")],
-            "migration_namespace": "mainsequence-crm",
+            "namespace": "mainsequence_crm",
+            "migration_namespace": "mainsequence_crm",
             "management_mode": "platform_managed",
             "schema_management_mode": "alembic_managed",
-            "migration_provider_key": "crm-provider-test",
-            "alembic_revision": "0004",
+            "migration_provider_key": "src.crm:mainsequence_crm",
+            "alembic_revision": "ns0001",
         }
         if model is next(iter(MODELS.values())):
             values.update(overrides)
@@ -50,7 +51,7 @@ def catalog_rows(**overrides):
 
 
 @pytest.mark.parametrize("dialect", ["postgresql", "sqlite"])
-def test_fresh_registry_queries_public_catalog_and_uses_governed_read(monkeypatch, runtime, dialect):
+def test_fresh_registry_queries_qualified_catalog_and_uses_governed_read(monkeypatch, runtime, dialect):
     runtime(dialect)
     filtered = []
 
@@ -62,12 +63,11 @@ def test_fresh_registry_queries_public_catalog_and_uses_governed_read(monkeypatc
     registry = CatalogRegistry()
     registry.validate()
     assert len(registry.bindings) == len(MODELS)
-    assert filtered == [
-        {
-            "identifier__in": [model.__metatable_identifier__ for model in MODELS.values()],
-            "provisioning_status": "active",
-        }
-    ]
+    (query,) = filtered
+    assert query["namespace"] == "mainsequence_crm"
+    assert query["provisioning_status"] == "active"
+    assert {m.__tablename__ for m in MODELS.values()} <= set(query["physical_table_name__in"])
+    assert "identifier__in" not in query
     observed = []
 
     def fake_execute(operation):
@@ -82,7 +82,8 @@ def test_fresh_registry_queries_public_catalog_and_uses_governed_read(monkeypatc
     assert observed[0]["dialect"] == dialect
     parameters = observed[0]["statement"]["parameters"]
     assert parameters == ([2, 0] if dialect == "sqlite" else {"param_1": 2})
-    assert "mainsequence_crm__settings" in observed[0]["statement"]["sql"]
+    relation = "mainsequence_crm__settings" if dialect == "sqlite" else "mainsequence_crm.settings"
+    assert relation in observed[0]["statement"]["sql"]
     assert observed[0]["limits"]["max_rows"] == 2
     assert observed[0]["limits"]["statement_timeout_ms"] == 5000
     assert len(filtered) == 1
@@ -135,9 +136,10 @@ def test_missing_prompt_names_the_required_migration_job(monkeypatch):
     [
         {"provisioning_status": "reserved"},
         {"migration_namespace": "other"},
-        {"namespaces": []},
-        {"namespaces": [SimpleNamespace(name="other")]},
-        {"physical_table_name": "wrong_table"},
+        {"namespace": None},
+        {"namespace": "other"},
+        {"relation": ("mainsequence_crm", "wrong_table")},
+        {"migration_provider_key": "other:mainsequence_crm"},
         {"schema_management_mode": "external_registered"},
         {"alembic_revision": "0001"},
     ],

@@ -15,7 +15,6 @@ from fastapi.testclient import TestClient
 from api.erp.crm.main import create_app
 from metatables import MetaTableCompiledSQLOperation
 from metatables.compiled_sql.v1 import compile_sqlalchemy_statement
-from src.erp.crm.emails.gmail import BINDING, ConnectorGmail
 from src.erp.crm.intake.connector_intake import fence_uid
 from src.erp.crm.metatables import MODELS, Base
 from src.erp.crm.repositories.errors import ResourceConflict
@@ -47,8 +46,11 @@ def email_postgres():
                 if time.monotonic() > deadline:
                     raise
                 time.sleep(.2)
-        Base.metadata.create_all(engine)
-        EnvironmentModuleActivation.__table__.create(engine)
+        with engine.begin() as conn:
+            conn.execute(sa.schema.CreateSchema("mainsequence_crm"))
+            Base.metadata.create_all(conn)
+            conn.execute(sa.schema.CreateSchema(EnvironmentModuleActivation.__table__.schema))
+            EnvironmentModuleActivation.__table__.create(conn)
         yield engine
         engine.dispose()
     finally:
@@ -89,7 +91,7 @@ class ConnectorFixture:
         return token
 
     def read(self, actor, binding, operation, arguments, *, environment_uid, grant=None):
-        assert binding == BINDING and environment_uid == uuid.UUID(ENVIRONMENT_UID)
+        assert binding == self.binding and environment_uid == uuid.UUID(ENVIRONMENT_UID)
         current = self.grants.get(actor)
         if current is None:
             raise ResourceConflict("Reconnect Gmail")
@@ -148,6 +150,9 @@ class ConnectorFixture:
 
 @pytest.fixture
 def email_api(email_postgres, monkeypatch, signed_caller, config_file):
+    # The historical connector fixture is independent of the provider restart test.
+    from src.erp.crm.emails.gmail import BINDING, ConnectorGmail
+
     def no_network(*args, **kwargs):
         pytest.fail('Email tests must not call platform or external services')
     monkeypatch.setattr('requests.sessions.Session.request', no_network)
@@ -187,6 +192,7 @@ def email_api(email_postgres, monkeypatch, signed_caller, config_file):
         store = GovernedResourceStore(registry)
         source = {"m1": raw_email()}
         connector = ConnectorFixture(source, source_calls)
+        connector.binding = BINDING
         environment = uuid.UUID(ENVIRONMENT_UID)
 
         def set_grant(owner, subject):
@@ -254,14 +260,14 @@ def test_search_preview_and_repeat_import_never_enroll_sync(email_api):
     env = email_api
     searched = env.client.post('/extensions/google/email-search/', json={'query': 'from:eric@example.com', 'time_min': '2026-11-01T00:00:00Z', 'time_max': '2026-11-10T00:00:00Z'})
     assert searched.status_code == 200, searched.text
-    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm__email_thread').scalar_one() == 0
+    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm.email_thread').scalar_one() == 0
     saved, command = import_one(env)
     assert not saved['thread']['sync_enabled'] and saved['provider_message_id'] == 'm1'
     again = env.client.post('/extensions/google/email-imports/', json=command)
     assert again.status_code == 201, again.text
     assert again.json()['uid'] == saved['uid']
-    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm__email_message').scalar_one() == 1
-    audit = env.db.exec_driver_sql("SELECT changes::text FROM mainsequence_crm__activity_event WHERE kind='email_captured'").scalar_one()
+    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm.email_message').scalar_one() == 1
+    audit = env.db.exec_driver_sql("SELECT changes::text FROM mainsequence_crm.activity_event WHERE kind='email_captured'").scalar_one()
     assert 'proposal body' not in audit
     env.source_calls.clear()
     assert env.client.post(f"/extensions/google/email-threads/{saved['thread_uid']}/sync/", json={}).status_code == 409
@@ -279,7 +285,7 @@ def test_sync_only_selected_thread_and_new_messages(email_api):
     for _ in range(2):
         response = env.client.post(f'/extensions/google/email-threads/{tid}/sync/', json={})
         assert response.status_code == 200, response.text
-    assert set(env.db.exec_driver_sql('SELECT provider_message_id FROM mainsequence_crm__email_message').scalars()) == {'m1', 'm2'}
+    assert set(env.db.exec_driver_sql('SELECT provider_message_id FROM mainsequence_crm.email_message').scalars()) == {'m1', 'm2'}
     assert all(arguments["thread_id"] == "th1" for _, arguments in env.source_calls)
     assert [arguments["message_id"] for operation, arguments in env.source_calls if operation == "sync.message"] == ["m2"]
     assert env.client.post(f'/extensions/google/email-threads/{tid}/selection/', json={'expected_version': 1, 'enabled': False}).status_code == 409
@@ -311,13 +317,13 @@ def test_follow_up_reuses_task_and_completion_clears_lead_next_action(email_api)
 def test_audit_failure_rolls_back_conversation_and_message(email_api):
     env = email_api
     uid = contact(env)
-    env.db.exec_driver_sql("ALTER TABLE mainsequence_crm__activity_event ADD CONSTRAINT fixture_email_audit_failure CHECK (kind <> 'email_captured')")
+    env.db.exec_driver_sql("ALTER TABLE mainsequence_crm.activity_event ADD CONSTRAINT fixture_email_audit_failure CHECK (kind <> 'email_captured')")
     savepoint = env.db.begin_nested()
     with pytest.raises(sa.exc.IntegrityError):
         env.client.post('/api/crm/v1/email-messages/', json={'contact_uid': uid, 'sender': {'email': 'eric@example.com'}, 'subject': 'Rollback', 'body_text': 'private body'})
     savepoint.rollback()
     for table in ('email_message', 'email_thread', 'interaction'):
-        assert env.db.exec_driver_sql(f'SELECT count(*) FROM mainsequence_crm__{table}').scalar_one() == 0
+        assert env.db.exec_driver_sql(f'SELECT count(*) FROM mainsequence_crm.{table}').scalar_one() == 0
 
 def test_account_change_permission_revocation_and_commit_selection_fence(email_api):
     env = email_api
@@ -334,10 +340,10 @@ def test_account_change_permission_revocation_and_commit_selection_fence(email_a
     env.source['m2'] = raw_email('m2', timestamp=selection.json()['sync_after_ms'] + 1000)
     def pause_during_read(operation):
         if operation == "sync.message":
-            env.db.exec_driver_sql('UPDATE mainsequence_crm__email_thread SET sync_enabled=false, version=version+1 WHERE uid=%s::uuid', (tid,))
+            env.db.exec_driver_sql('UPDATE mainsequence_crm.email_thread SET sync_enabled=false, version=version+1 WHERE uid=%s::uuid', (tid,))
     env.connector.after_read = pause_during_read
     assert env.client.post(f'/extensions/google/email-threads/{tid}/sync/', json={}).status_code == 409
-    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm__email_message').scalar_one() == 1
+    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm.email_message').scalar_one() == 1
     env.connector.after_read = lambda operation: None
     latest = env.client.get(f"/api/crm/v1/email-messages/{saved['uid']}/").json()['thread']
     assert env.client.post(f'/extensions/google/email-threads/{tid}/selection/', json={'expected_version': latest['version'], 'enabled': True}).status_code == 200
@@ -346,7 +352,7 @@ def test_account_change_permission_revocation_and_commit_selection_fence(email_a
             env.grants.discard("crm.create")
     env.connector.after_read = revoke_during_read
     assert env.client.post(f'/extensions/google/email-threads/{tid}/sync/', json={}).status_code == 403
-    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm__email_message').scalar_one() == 1
+    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm.email_message').scalar_one() == 1
 
 
 def test_reuse_existing_task_preserves_business_fields_and_rejects_wrong_contact(email_api):
@@ -389,10 +395,11 @@ def test_additive_provider_migration_and_email_read_in_fresh_process(email_postg
         try:
             config = alembic_config_for_provider(migration, sqlalchemy_url=engine.url.render_as_string(hide_password=False))
             with engine.connect() as db:
+                db.execute(sa.schema.CreateSchema("mainsequence_crm"))
                 config.attributes['connection'] = db
                 command.upgrade(config, 'head')
                 db.commit()
-                assert db.exec_driver_sql('SELECT version_num FROM mainsequence_crm__alembic_version').scalar_one() == '0017'
+                assert db.exec_driver_sql('SELECT version_num FROM mainsequence_crm.alembic_version').scalar_one() == 'ns0001'
                 stamp = datetime.now(UTC)
                 cid, iid, tid, mid, actor = (uuid.uuid4() for _ in range(5))
                 def version(uid):
@@ -473,7 +480,7 @@ def test_selected_conversation_history_has_explicit_lead_and_shared_reader(email
     assert env.client.get('/api/crm/v1/email-messages/', params={'filters': json.dumps(filters)}).json()['pageInfo']['totalItems'] == 0
     preview = review_conversation(env, context)
     assert len(preview['items']) == 3
-    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm__email_message').scalar_one() == 0
+    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm.email_message').scalar_one() == 0
     command = {**context, 'review_token': preview['review_token'], 'message_ids': ['m1', 'm3'], 'audience': 'shared_crm_readers'}
     result = call(env.client, 'crm_gmail_conversation_import', command, headers=signed_caller(uuid.uuid4(), requester={'sub': str(env.actor), 'is_organization_admin': False}))
     assert not result['isError'], result
@@ -481,9 +488,9 @@ def test_selected_conversation_history_has_explicit_lead_and_shared_reader(email
     assert {r['provider_message_id'] for r in saved['items']} == {'m1', 'm3'}
     assert not saved['sync_enabled']
     assert env.client.post('/extensions/google/email-conversation-imports/', json=command).status_code == 201
-    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm__email_message').scalar_one() == 2
-    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm__email_lead_link').scalar_one() == 1
-    assert env.db.exec_driver_sql('SELECT next_task_uid FROM mainsequence_crm__solution_selling_lead').scalar_one() is None
+    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm.email_message').scalar_one() == 2
+    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm.email_lead_link').scalar_one() == 1
+    assert env.db.exec_driver_sql('SELECT next_task_uid FROM mainsequence_crm.solution_selling_lead').scalar_one() is None
     reader = signed_caller(uuid.uuid4())
     calls = len(env.source_calls)
     read = env.client.get(f"/api/crm/v1/email-messages/{saved['items'][0]['uid']}/", headers=reader)
@@ -515,9 +522,9 @@ def test_conversation_review_fences_selection_context_content_and_audience(email
     assert env.client.post('/extensions/google/email-conversation-imports/', json={**command, 'lead_uid': None, 'expected_lead_version': None}).status_code == 409
     env.source['m1'] = raw_email(text='Changed after review')
     assert env.client.post('/extensions/google/email-conversation-imports/', json=command).status_code == 409
-    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm__email_message').scalar_one() == 0
+    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm.email_message').scalar_one() == 0
     preview = review_conversation(env, context)
-    env.db.exec_driver_sql('UPDATE mainsequence_crm__solution_selling_lead SET version=version+1 WHERE uid=%s::uuid', (context['lead_uid'],))
+    env.db.exec_driver_sql('UPDATE mainsequence_crm.solution_selling_lead SET version=version+1 WHERE uid=%s::uuid', (context['lead_uid'],))
     assert env.client.post('/extensions/google/email-conversation-imports/', json={**command, 'review_token': preview['review_token']}).status_code == 409
 
 
@@ -534,7 +541,7 @@ def test_conversation_review_paging_never_broadens_import(email_api):
     assert env.client.post('/extensions/google/email-conversation-imports/', json=command).status_code == 409
     command['review_token'] = second['review_token']
     assert env.client.post('/extensions/google/email-conversation-imports/', json=command).status_code == 201
-    assert list(env.db.exec_driver_sql('SELECT provider_message_id FROM mainsequence_crm__email_message').scalars()) == [selected]
+    assert list(env.db.exec_driver_sql('SELECT provider_message_id FROM mainsequence_crm.email_message').scalars()) == [selected]
 
 
 def test_conversation_batch_and_lead_link_roll_back_when_audit_fails(email_api):
@@ -542,13 +549,13 @@ def test_conversation_batch_and_lead_link_roll_back_when_audit_fails(email_api):
     env.source['m2'] = raw_email('m2')
     context = conversation_context(env)
     preview = review_conversation(env, context)
-    env.db.exec_driver_sql("ALTER TABLE mainsequence_crm__activity_event ADD CONSTRAINT fixture_conversation_audit_failure CHECK (kind <> 'email_captured')")
+    env.db.exec_driver_sql("ALTER TABLE mainsequence_crm.activity_event ADD CONSTRAINT fixture_conversation_audit_failure CHECK (kind <> 'email_captured')")
     savepoint = env.db.begin_nested()
     with pytest.raises(sa.exc.IntegrityError):
         env.client.post('/extensions/google/email-conversation-imports/', json={**context, 'review_token': preview['review_token'], 'message_ids': ['m1', 'm2'], 'audience': 'shared_crm_readers'})
     savepoint.rollback()
     for table in ('email_message', 'email_thread', 'email_lead_link', 'interaction'):
-        assert env.db.exec_driver_sql(f'SELECT count(*) FROM mainsequence_crm__{table}').scalar_one() == 0
+        assert env.db.exec_driver_sql(f'SELECT count(*) FROM mainsequence_crm.{table}').scalar_one() == 0
 
 
 def test_two_mailbox_owners_keep_separate_sources_and_sync_authority(email_api, signed_caller):
@@ -568,7 +575,7 @@ def test_two_mailbox_owners_keep_separate_sources_and_sync_authority(email_api, 
     second = env.client.post('/extensions/google/email-conversation-imports/', json={**command, 'review_token': response.json()['review_token']}, headers=second_headers)
     assert second.status_code == 201, second.text
     assert second.json()['thread_uid'] != first['thread_uid']
-    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm__email_message').scalar_one() == 2
+    assert env.db.exec_driver_sql('SELECT count(*) FROM mainsequence_crm.email_message').scalar_one() == 2
     read = env.client.get(f"/api/crm/v1/email-messages/{first['items'][0]['uid']}/", headers=second_headers).json()
     assert read['possible_duplicate'] and not read['thread']['can_manage_sync']
     assert env.client.post(f"/extensions/google/email-threads/{first['thread_uid']}/selection/", json={'expected_version': read['thread']['version'], 'enabled': True}, headers=second_headers).status_code == 403

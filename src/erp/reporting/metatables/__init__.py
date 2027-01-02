@@ -30,7 +30,7 @@ class Base(DeclarativeBase):
 
 
 class Owned:
-    __metatable_namespace__ = "erp-reporting"
+    __metatable_namespace__ = "erp_reporting"
     __metatable_labels__ = ["erp", "reporting", "automation"]
     uid: Mapped[UUID] = field(
         "UID", "Permanent reporting record identifier.", Uuid(), primary_key=True
@@ -50,9 +50,12 @@ class Tracked:
 
 
 class Definition(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_reporting__definition"
+    __tablename__ = "definition"
+    __metatable_namespace__ = "erp_reporting"
     __metatable_identifier__ = "erp_reporting.definition"
-    __metatable_description__ = "One private saved cross-module business report definition with an approved commercial reconciliation or operations status kind and source search scope."
+    __metatable_description__ = "One row per private report saved by its creator. Reporting stores the chosen reconciliation or operations view and search scope."
+    __metatable_concept_name__ = "Saved Business Report"
+    __metatable_labels__ = ["reporting", "settings"]
     __table_args__ = (
         UniqueConstraint("created_by_uid", "name", name="uq_reporting_definition_name"),
         CheckConstraint("state IN ('active','archived')", name="ck_reporting_definition_state"),
@@ -76,9 +79,12 @@ class Definition(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class Schedule(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_reporting__schedule"
+    __tablename__ = "schedule"
+    __metatable_namespace__ = "erp_reporting"
     __metatable_identifier__ = "erp_reporting.schedule"
-    __metatable_description__ = "One creator-private report automation schedule with fixed minute interval, UTC next execution time, pause state and last queued run or failure reason."
+    __metatable_description__ = "One row per private schedule for running a report. Reporting tracks the interval in minutes, the next scheduled time in UTC and any pause."
+    __metatable_concept_name__ = "Business Report Schedule"
+    __metatable_labels__ = ["reporting", "automation"]
     __table_args__ = (
         UniqueConstraint("created_by_uid", "name", name="uq_reporting_schedule_name"),
         CheckConstraint("state IN ('active','paused')", name="ck_reporting_schedule_state"),
@@ -94,7 +100,7 @@ class Schedule(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Saved report",
         "Owning saved report identifier.",
         Uuid(),
-        ForeignKey("erp_reporting__definition.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_reporting.definition.uid", ondelete="RESTRICT"),
         index=True,
     )
     state: Mapped[str] = field("Status", "Active due scheduling or paused.", String(16), index=True)
@@ -116,9 +122,12 @@ class Schedule(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class Run(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_reporting__run"
+    __tablename__ = "run"
+    __metatable_namespace__ = "erp_reporting"
     __metatable_identifier__ = "erp_reporting.run"
-    __metatable_description__ = "One durable cross-module report execution with frozen definition, progress, expiring worker lease, final summary and explicit failure or recovery state."
+    __metatable_description__ = "One row per execution of a saved report. Reporting retains the original choices, processing status and final summary or failure details."
+    __metatable_concept_name__ = "Business Report Run"
+    __metatable_labels__ = ["reporting", "processing"]
     __table_args__ = (
         UniqueConstraint("schedule_uid", "scheduled_for", name="uq_reporting_schedule_occurrence"),
         CheckConstraint(
@@ -132,14 +141,14 @@ class Run(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Saved report",
         "Source definition identifier.",
         Uuid(),
-        ForeignKey("erp_reporting__definition.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_reporting.definition.uid", ondelete="RESTRICT"),
         index=True,
     )
     schedule_uid: Mapped[UUID | None] = field(
         "Schedule",
         "Scheduling rule identifier; null for manual execution.",
         Uuid(),
-        ForeignKey("erp_reporting__schedule.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_reporting.schedule.uid", ondelete="RESTRICT"),
         index=True,
     )
     scheduled_for: Mapped[datetime | None] = field(
@@ -182,9 +191,12 @@ class Run(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class RunStep(Owned, Tracked, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_reporting__run_step"
+    __tablename__ = "run_step"
+    __metatable_namespace__ = "erp_reporting"
     __metatable_identifier__ = "erp_reporting.run_step"
-    __metatable_description__ = "One ordered report source capture step with authorized source records and versions, capture time, attempts and durable progress or failure evidence."
+    __metatable_description__ = "One row per source checked in a report execution. Reporting records the authorized results, capture time and progress of each attempt."
+    __metatable_concept_name__ = "Report Source Capture"
+    __metatable_labels__ = ["reporting", "processing"]
     __table_args__ = (
         UniqueConstraint("run_uid", "position", name="uq_reporting_step_position"),
         UniqueConstraint("run_uid", "source", name="uq_reporting_step_source"),
@@ -198,7 +210,7 @@ class RunStep(Owned, Tracked, PlatformManagedMetaTable, Base):
         "Run",
         "Owning report execution identifier.",
         Uuid(),
-        ForeignKey("erp_reporting__run.uid", ondelete="RESTRICT"),
+        ForeignKey("erp_reporting.run.uid", ondelete="RESTRICT"),
         index=True,
     )
     position: Mapped[int] = field("Position", "One-based source execution order.", Integer())
@@ -223,9 +235,12 @@ class RunStep(Owned, Tracked, PlatformManagedMetaTable, Base):
 
 
 class AuditEvent(Owned, PlatformManagedMetaTable, Base):
-    __tablename__ = "erp_reporting__audit_event"
+    __tablename__ = "audit_event"
+    __metatable_namespace__ = "erp_reporting"
     __metatable_identifier__ = "erp_reporting.audit_event"
-    __metatable_description__ = "One reporting or automation audit event recording verified actor, command, changed field names and resulting version without sensitive report values."
+    __metatable_description__ = "One row per recorded change to reports or scheduled runs. The reporting history identifies the action and the affected fields."
+    __metatable_concept_name__ = "Report Change"
+    __metatable_labels__ = ["reporting", "audit"]
     resource: Mapped[str] = field(
         "Resource", "Definitions, runs or schedules.", String(20), index=True
     )

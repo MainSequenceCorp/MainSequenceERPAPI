@@ -4,20 +4,22 @@ import json
 import uuid
 
 from src.erp.collections import page_result
+from src.erp.crm.metatables import MODELS
 from src.erp.crm.repositories.errors import ResourceConflict, ResourceNotFound
 from src.erp.crm.repositories.gateway import GovernedGateway
 from src.erp.module_access import admission
 
 from .models import EmailQuery
 
-THREAD = "mainsequence_crm__email_thread"
-MESSAGE = "mainsequence_crm__email_message"
-CONTACT = "mainsequence_crm__contact"
-INTERACTION = "mainsequence_crm__interaction"
-GRANT = "mainsequence_crm__connector_grant_fence"
-AUDIT = "mainsequence_crm__activity_event"
-LEAD = "mainsequence_crm__solution_selling_lead"
-LEAD_LINK = "mainsequence_crm__email_lead_link"
+THREAD = MODELS["email_thread"].sql_name(dialect="postgresql")
+MESSAGE = MODELS["email_message"].sql_name(dialect="postgresql")
+CONTACT = MODELS["contact"].sql_name(dialect="postgresql")
+INTERACTION = MODELS["interaction"].sql_name(dialect="postgresql")
+GRANT = MODELS["connector_grant_fence"].sql_name(dialect="postgresql")
+AUDIT = MODELS["activity_event"].sql_name(dialect="postgresql")
+LEAD = MODELS["solution_selling_lead"].sql_name(dialect="postgresql")
+LEAD_LINK = MODELS["email_lead_link"].sql_name(dialect="postgresql")
+TASK = MODELS["task"].sql_name(dialect="postgresql")
 
 
 def grant_coordinates(grant, scope=None):
@@ -31,7 +33,7 @@ def grant_condition(grant, params, *, lock, scope=None):
     scope, uid = grant_coordinates(grant, scope)
     params.update(grant_uid=str(uid), grant_generation=grant.generation,
                   grant_key=grant.account_key, grant_scope=str(scope), grant_binding=grant.binding)
-    return (f'EXISTS (SELECT 1 FROM "{GRANT}" g WHERE g.uid=%(grant_uid)s::uuid '
+    return (f'EXISTS (SELECT 1 FROM {GRANT} g WHERE g.uid=%(grant_uid)s::uuid '
             "AND g.actor_uid=%(actor)s::uuid AND g.account_key=%(grant_key)s "
             "AND g.generation=%(grant_generation)s AND g.scope_uid=%(grant_scope)s::uuid "
             "AND g.binding=%(grant_binding)s AND g.state='open'" + (" FOR SHARE)" if lock else ")"))
@@ -46,36 +48,36 @@ class EmailStore(GovernedGateway):
     def context_rows(self, table_name, uid):
         if table_name not in {LEAD, INTERACTION}:
             raise ValueError("Unknown email context")
-        return self.query(f'SELECT * FROM "{table_name}" WHERE uid=%(uid)s::uuid', {"uid": str(uid)})
+        return self.query(f'SELECT * FROM {table_name} WHERE uid=%(uid)s::uuid', {"uid": str(uid)})
 
     def thread(self, uid):
-        rows = self.query(f'SELECT * FROM "{THREAD}" WHERE uid=%(uid)s::uuid', {"uid": str(uid)})
+        rows = self.query(f'SELECT * FROM {THREAD} WHERE uid=%(uid)s::uuid', {"uid": str(uid)})
         if not rows:
             raise ResourceNotFound("Email conversation not found")
         return rows[0]
 
     def source_thread(self, source_key, provider_thread_id):
-        rows = self.query(f'SELECT * FROM "{THREAD}" WHERE source_key=%(key)s AND provider_thread_id=%(id)s',
+        rows = self.query(f'SELECT * FROM {THREAD} WHERE source_key=%(key)s AND provider_thread_id=%(id)s',
                           {"key": source_key, "id": provider_thread_id})
         return rows[0] if rows else None
 
     def source_message(self, source_key, message_id):
-        rows = self.query(f'SELECT uid FROM "{MESSAGE}" WHERE source_key=%(key)s AND provider_message_id=%(id)s',
+        rows = self.query(f'SELECT uid FROM {MESSAGE} WHERE source_key=%(key)s AND provider_message_id=%(id)s',
                           {"key": source_key, "id": message_id})
         return rows[0]["uid"] if rows else None
 
     def detail(self, uid):
         rows = self.query(f'SELECT e.*, t.contact_uid, t.interaction_uid, i.company_uid, i.deal_uid '
-                          f'FROM "{MESSAGE}" e JOIN "{THREAD}" t ON t.uid=e.thread_uid '
-                          f'JOIN "{INTERACTION}" i ON i.uid=t.interaction_uid WHERE e.uid=%(uid)s::uuid', {"uid": str(uid)})
+                          f'FROM {MESSAGE} e JOIN {THREAD} t ON t.uid=e.thread_uid '
+                          f'JOIN {INTERACTION} i ON i.uid=t.interaction_uid WHERE e.uid=%(uid)s::uuid', {"uid": str(uid)})
         if not rows:
             raise ResourceNotFound("Email not found")
         item = rows[0]
         item["lead_uids"] = [str(r["lead_uid"]) for r in self.query(
-            f'SELECT lead_uid FROM "{LEAD_LINK}" WHERE interaction_uid=%(uid)s::uuid AND archived_at IS NULL',
+            f'SELECT lead_uid FROM {LEAD_LINK} WHERE interaction_uid=%(uid)s::uuid AND archived_at IS NULL',
             {"uid": str(item["interaction_uid"])})]
         item["possible_duplicate"] = bool(item.get("rfc_message_id") and self.query(
-            f'SELECT uid FROM "{MESSAGE}" WHERE rfc_message_id=%(rfc)s AND source_key<>%(key)s AND archived_at IS NULL LIMIT 1',
+            f'SELECT uid FROM {MESSAGE} WHERE rfc_message_id=%(rfc)s AND source_key<>%(key)s AND archived_at IS NULL LIMIT 1',
             {"rfc": item["rfc_message_id"], "key": item["source_key"]}))
         return item
 
@@ -84,7 +86,7 @@ class EmailStore(GovernedGateway):
         params = {"limit": query.page_size, "offset": query.page_index * query.page_size}
         for key, value in query.filters.model_dump(exclude_none=True).items():
             if key == "lead_uid":
-                clauses.append(f'EXISTS (SELECT 1 FROM "{LEAD_LINK}" l WHERE l.interaction_uid=t.interaction_uid AND l.lead_uid=%(lead_uid)s::uuid AND l.archived_at IS NULL)')
+                clauses.append(f'EXISTS (SELECT 1 FROM {LEAD_LINK} l WHERE l.interaction_uid=t.interaction_uid AND l.lead_uid=%(lead_uid)s::uuid AND l.archived_at IS NULL)')
                 params[key] = str(value)
                 continue
             alias = "i" if key in {"company_uid", "deal_uid"} else "e" if key == "thread_uid" else "t"
@@ -97,8 +99,8 @@ class EmailStore(GovernedGateway):
         field = query.ordering.removeprefix("-")
         direction = "DESC" if query.ordering.startswith("-") else "ASC"
         projection = "e.uid, e.version, e.thread_uid, e.sender, e.subject, e.sent_at, e.source, e.body_state, e.original_url, e.created_by_uid, t.actor_uid AS mailbox_owner_uid, t.sync_enabled, t.contact_uid, t.interaction_uid, i.company_uid, i.deal_uid"
-        result = self._collection_operation(f'WITH filtered AS (SELECT {projection} FROM "{MESSAGE}" e '
-                          f'JOIN "{THREAD}" t ON t.uid=e.thread_uid JOIN "{INTERACTION}" i ON i.uid=t.interaction_uid '
+        result = self._collection_operation(f'WITH filtered AS (SELECT {projection} FROM {MESSAGE} e '
+                          f'JOIN {THREAD} t ON t.uid=e.thread_uid JOIN {INTERACTION} i ON i.uid=t.interaction_uid '
                           f'WHERE {" AND ".join(clauses)}), paged AS (SELECT * FROM filtered '
                           f'ORDER BY "{field}" {direction} NULLS LAST, uid LIMIT %(limit)s OFFSET %(offset)s) '
                           f'SELECT COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY p."{field}" {direction} NULLS LAST, p.uid) FROM paged p), \'[]\'::jsonb) AS items, '
@@ -124,16 +126,16 @@ class EmailStore(GovernedGateway):
                   "participants": json.dumps([{"contact_uid": str(context["contact_uid"]), "role": "attendee"}]),
                   "command": str(uuid.uuid4()), "event": str(uuid.uuid4()), "origin": "import" if source == "gmail" else "live",
                   "occurred": messages[0].get("sent_at") if messages else None}
-        guard = f'SELECT c.uid FROM "{CONTACT}" c WHERE c.uid=%(contact)s::uuid AND c.archived_at IS NULL AND c.version=%(contact_version)s'
+        guard = f'SELECT c.uid FROM {CONTACT} c WHERE c.uid=%(contact)s::uuid AND c.archived_at IS NULL AND c.version=%(contact_version)s'
         if context.get("lead_uid"):
             params.update(lead=context["lead_uid"], lead_version=context["expected_lead_version"], link=str(uuid.uuid4()))
-            guard += (f' AND EXISTS (SELECT 1 FROM "{LEAD}" l WHERE l.uid=%(lead)s::uuid '
+            guard += (f' AND EXISTS (SELECT 1 FROM {LEAD} l WHERE l.uid=%(lead)s::uuid '
                       'AND l.contact_uid=c.uid AND l.version=%(lead_version)s AND l.archived_at IS NULL FOR SHARE)')
-        for name, table in (("company", "mainsequence_crm__company"), ("deal", "mainsequence_crm__deal")):
+        for name, table in (("company", MODELS["company"].sql_name(dialect="postgresql")), ("deal", MODELS["deal"].sql_name(dialect="postgresql"))):
             if context.get(name + "_uid"):
                 relation = ' AND p.company_uid=%(company)s::uuid' if name == "deal" else ""
                 params[name + "_version"] = context[name + "_version"]
-                guard += (f' AND EXISTS (SELECT 1 FROM "{table}" p WHERE p.uid=%({name})s::uuid '
+                guard += (f' AND EXISTS (SELECT 1 FROM {table} p WHERE p.uid=%({name})s::uuid '
                           f'AND p.version=%({name}_version)s AND p.archived_at IS NULL{relation} FOR SHARE)')
         if source == "gmail":
             if grant is None or grant.account_key != source_key:
@@ -142,12 +144,12 @@ class EmailStore(GovernedGateway):
         if thread:
             params["interaction"] = str(thread["interaction_uid"])
             params["parent_version"] = context.get("interaction_version")
-            guard += (f' AND EXISTS (SELECT 1 FROM "{INTERACTION}" i WHERE i.uid=%(interaction)s::uuid '
+            guard += (f' AND EXISTS (SELECT 1 FROM {INTERACTION} i WHERE i.uid=%(interaction)s::uuid '
                       "AND i.archived_at IS NULL AND i.kind='email' AND i.participants @> jsonb_build_array(jsonb_build_object('contact_uid', %(contact)s::text)) "
                       "AND (%(parent_version)s::bigint IS NULL OR i.version=%(parent_version)s) FOR SHARE)")
             params["thread_version"] = thread["version"]
             select_guard = " AND target.sync_enabled AND target.actor_uid=%(actor)s::uuid" if selected_only else ""
-            changed_thread = (f'changed_thread AS (UPDATE "{THREAD}" target SET version=target.version+1, updated_at=NOW(), '
+            changed_thread = (f'changed_thread AS (UPDATE {THREAD} target SET version=target.version+1, updated_at=NOW(), '
                               "updated_by_uid=%(actor)s::uuid" + (", last_synced_at=NOW()" if selected_only else "") +
                               " FROM gate WHERE target.uid=%(thread)s::uuid AND target.version=%(thread_version)s AND target.archived_at IS NULL" +
                               select_guard + " RETURNING target.uid)")
@@ -157,14 +159,14 @@ class EmailStore(GovernedGateway):
                 interaction_uid = str(context["interaction_uid"])
                 params["interaction"] = interaction_uid
                 params["interaction_version"] = context["interaction_version"]
-                interaction_cte = (f'new_interaction AS (SELECT i.uid FROM "{INTERACTION}" i CROSS JOIN gate WHERE i.uid=%(interaction)s::uuid '
+                interaction_cte = (f'new_interaction AS (SELECT i.uid FROM {INTERACTION} i CROSS JOIN gate WHERE i.uid=%(interaction)s::uuid '
                                    "AND i.version=%(interaction_version)s AND i.kind='email' AND i.archived_at IS NULL FOR SHARE OF i)")
             else:
-                interaction_cte = (f'new_interaction AS (INSERT INTO "{INTERACTION}" (uid, created_at, updated_at, created_by_uid, updated_by_uid, version, '
+                interaction_cte = (f'new_interaction AS (INSERT INTO {INTERACTION} (uid, created_at, updated_at, created_by_uid, updated_by_uid, version, '
                                    "company_uid, deal_uid, participants, subject, kind, status, occurred_at) SELECT %(interaction)s::uuid, NOW(), NOW(), "
                                    "%(actor)s::uuid, %(actor)s::uuid, 1, %(company)s::uuid, %(deal)s::uuid, %(participants)s::jsonb, %(subject)s, 'email', 'completed', %(occurred)s::timestamptz FROM gate RETURNING uid)")
             parent_ctes = (interaction_cte + ", " +
-                           f'changed_thread AS (INSERT INTO "{THREAD}" (uid, created_at, updated_at, created_by_uid, updated_by_uid, version, '
+                           f'changed_thread AS (INSERT INTO {THREAD} (uid, created_at, updated_at, created_by_uid, updated_by_uid, version, '
                            "contact_uid, interaction_uid, actor_uid, source_key, provider_thread_id, sync_enabled) SELECT %(thread)s::uuid, NOW(), NOW(), "
                            "%(actor)s::uuid, %(actor)s::uuid, 1, %(contact)s::uuid, n.uid, %(actor)s::uuid, %(key)s, %(provider_thread)s, false FROM new_interaction n RETURNING uid)")
         eligible = " AND (m->>'internal_date_ms')::bigint >= %(sync_after)s" if selected_only else ""
@@ -172,20 +174,20 @@ class EmailStore(GovernedGateway):
             params["sync_after"] = thread["sync_after_ms"]
         link_cte = ""
         if context.get("lead_uid"):
-            link_cte = (f'linked AS (INSERT INTO "{LEAD_LINK}" (uid, created_at, updated_at, created_by_uid, updated_by_uid, version, interaction_uid, lead_uid) '
+            link_cte = (f'linked AS (INSERT INTO {LEAD_LINK} (uid, created_at, updated_at, created_by_uid, updated_by_uid, version, interaction_uid, lead_uid) '
                         'SELECT %(link)s::uuid, NOW(), NOW(), %(actor)s::uuid, %(actor)s::uuid, 1, %(interaction)s::uuid, %(lead)s::uuid FROM changed_thread '
                         'ON CONFLICT (interaction_uid, lead_uid) DO NOTHING RETURNING uid), ')
         guard += " FOR SHARE OF c"
         sql = (f'WITH gate AS ({guard}), {parent_ctes}, '
                + link_cte +
-               f'added AS (INSERT INTO "{MESSAGE}" (uid, created_at, updated_at, created_by_uid, updated_by_uid, version, thread_uid, source_key, source, '
+               f'added AS (INSERT INTO {MESSAGE} (uid, created_at, updated_at, created_by_uid, updated_by_uid, version, thread_uid, source_key, source, '
                'provider_message_id, rfc_message_id, sender, "to", cc, subject, sent_at, internal_date_ms, body_text, body_state, original_url) '
                "SELECT (m->>'uid')::uuid, NOW(), NOW(), %(actor)s::uuid, %(actor)s::uuid, 1, changed_thread.uid, %(key)s, %(source)s, "
                "m->>'provider_message_id', m->>'rfc_message_id', m->'sender', m->'to', m->'cc', m->>'subject', (m->>'sent_at')::timestamptz, "
                "(m->>'internal_date_ms')::bigint, m->>'body_text', m->>'body_state', m->>'original_url' "
                "FROM changed_thread CROSS JOIN jsonb_array_elements(%(messages)s::jsonb) m WHERE true" + eligible +
                " ON CONFLICT (source_key, provider_message_id) DO NOTHING RETURNING uid) "
-               f'INSERT INTO "{AUDIT}" (uid, entity_type, entity_uid, kind, occurred_at, recorded_at, actor_uid, origin, command_uid, summary, changes) '
+               f'INSERT INTO {AUDIT} (uid, entity_type, entity_uid, kind, occurred_at, recorded_at, actor_uid, origin, command_uid, summary, changes) '
                "SELECT %(event)s::uuid, 'contact', %(contact)s::uuid, 'email_captured', NOW(), NOW(), %(actor)s::uuid, %(origin)s, %(command)s::uuid, "
                "'Saved email history', jsonb_build_object('messages_added', (SELECT count(*) FROM added), 'thread_uid', changed_thread.uid, "
                "'lead_uid', %(audit_lead)s::text, 'audience', 'shared_crm_readers') FROM changed_thread RETURNING entity_uid")
@@ -203,12 +205,12 @@ class EmailStore(GovernedGateway):
             if grant is None or grant.account_key != thread["source_key"]:
                 raise ResourceConflict("The Gmail connection does not own this thread")
             guard = " AND " + grant_condition(grant, params, lock=True)
-        sql = (f'WITH changed AS (UPDATE "{THREAD}" SET sync_enabled=%(enabled)s, '
+        sql = (f'WITH changed AS (UPDATE {THREAD} SET sync_enabled=%(enabled)s, '
                "sync_after_ms=CASE WHEN %(enabled)s AND NOT sync_enabled THEN (extract(epoch FROM NOW()) * 1000)::bigint ELSE sync_after_ms END, "
                "version=version+1, updated_at=NOW(), updated_by_uid=%(actor)s::uuid "
                "WHERE uid=%(uid)s::uuid AND actor_uid=%(actor)s::uuid AND version=%(version)s AND archived_at IS NULL "
                "AND provider_thread_id IS NOT NULL" + guard + " RETURNING uid, contact_uid) "
-               f'INSERT INTO "{AUDIT}" (uid, entity_type, entity_uid, kind, occurred_at, recorded_at, actor_uid, origin, command_uid, summary, changes) '
+               f'INSERT INTO {AUDIT} (uid, entity_type, entity_uid, kind, occurred_at, recorded_at, actor_uid, origin, command_uid, summary, changes) '
                "SELECT %(event)s::uuid, 'contact', contact_uid, 'email_sync_selection', NOW(), NOW(), %(actor)s::uuid, 'live', %(command)s::uuid, "
                "'Changed selected email synchronization', jsonb_build_object('thread_uid', uid, 'enabled', %(enabled)s) FROM changed RETURNING entity_uid")
         if not self.query(sql, params, mutation=True):
@@ -216,7 +218,7 @@ class EmailStore(GovernedGateway):
         return self.thread(thread["uid"])
 
     def selected(self, actor):
-        return self.query(f'SELECT * FROM "{THREAD}" WHERE actor_uid=%(actor)s::uuid AND sync_enabled AND archived_at IS NULL '
+        return self.query(f'SELECT * FROM {THREAD} WHERE actor_uid=%(actor)s::uuid AND sync_enabled AND archived_at IS NULL '
                           'ORDER BY last_synced_at NULLS FIRST, uid LIMIT 5', {"actor": str(actor)})
 
     def validate_selection(self, actor, thread, grant, *, scope=None):
@@ -226,7 +228,7 @@ class EmailStore(GovernedGateway):
             "account": thread["source_key"],
         }
         if grant.account_key != thread["source_key"] or not self.query(
-            f'SELECT t.uid FROM "{THREAD}" t WHERE t.uid=%(thread)s::uuid '
+            f'SELECT t.uid FROM {THREAD} t WHERE t.uid=%(thread)s::uuid '
             'AND t.actor_uid=%(actor)s::uuid AND t.version=%(version)s AND t.sync_enabled '
             'AND t.archived_at IS NULL AND t.provider_thread_id=%(thread_id)s '
             'AND t.sync_after_ms=%(cutoff)s AND t.source_key=%(account)s AND '
@@ -236,10 +238,10 @@ class EmailStore(GovernedGateway):
             raise ResourceConflict("Selected thread or Google connection changed")
 
     def known_message_ids(self, thread_uid):
-        return {r["provider_message_id"] for r in self.query(f'SELECT provider_message_id FROM "{MESSAGE}" WHERE thread_uid=%(uid)s::uuid', {"uid": str(thread_uid)}, max_rows=10000)}
+        return {r["provider_message_id"] for r in self.query(f'SELECT provider_message_id FROM {MESSAGE} WHERE thread_uid=%(uid)s::uuid', {"uid": str(thread_uid)}, max_rows=10000)}
 
     def open_task(self, message_uid):
-        rows = self.query('SELECT uid, version FROM mainsequence_crm__task WHERE source_email_message_uid=%(uid)s::uuid '
+        rows = self.query(f'SELECT uid, version FROM {TASK} WHERE source_email_message_uid=%(uid)s::uuid '
                           'AND completed_at IS NULL AND archived_at IS NULL ORDER BY uid LIMIT 1', {"uid": str(message_uid)})
         return rows[0] if rows else None
 
@@ -250,25 +252,25 @@ class EmailStore(GovernedGateway):
                   "lead_version": command.expected_lead_version, "text": command.text,
                   "due": command.due_at.isoformat() if command.due_at else None,
                   "owner": str(command.owner_uid) if command.owner_uid else None, "event": str(uuid.uuid4()), "command": str(uuid.uuid4())}
-        guard = (f'SELECT e.uid FROM "{MESSAGE}" e JOIN "{THREAD}" t ON t.uid=e.thread_uid JOIN "{CONTACT}" c ON c.uid=t.contact_uid '
+        guard = (f'SELECT e.uid FROM {MESSAGE} e JOIN {THREAD} t ON t.uid=e.thread_uid JOIN {CONTACT} c ON c.uid=t.contact_uid '
                  "WHERE e.uid=%(email)s::uuid AND t.contact_uid=%(contact)s::uuid AND e.archived_at IS NULL AND t.archived_at IS NULL AND c.archived_at IS NULL")
         if command.lead_uid:
-            guard += (' AND EXISTS (SELECT 1 FROM mainsequence_crm__solution_selling_lead l WHERE l.uid=%(lead)s::uuid '
+            guard += (f' AND EXISTS (SELECT 1 FROM {LEAD} l WHERE l.uid=%(lead)s::uuid '
                       'AND l.contact_uid=%(contact)s::uuid AND l.version=%(lead_version)s AND l.archived_at IS NULL FOR UPDATE)')
         guard += " FOR UPDATE OF e"
         if command.existing_task_uid:
-            changed = ('changed AS (UPDATE mainsequence_crm__task t SET source_email_message_uid=%(email)s::uuid, version=t.version+1, '
+            changed = (f'changed AS (UPDATE {TASK} t SET source_email_message_uid=%(email)s::uuid, version=t.version+1, '
                        "updated_at=NOW(), updated_by_uid=%(actor)s::uuid FROM gate WHERE t.uid=%(task)s::uuid AND t.version=%(task_version)s "
                        "AND t.contact_uid=%(contact)s::uuid AND t.completed_at IS NULL AND t.archived_at IS NULL "
                        "AND (t.source_email_message_uid IS NULL OR t.source_email_message_uid=%(email)s::uuid) RETURNING t.uid)")
         else:
-            changed = ('changed AS (INSERT INTO mainsequence_crm__task (uid, created_at, updated_at, created_by_uid, updated_by_uid, version, '
+            changed = (f'changed AS (INSERT INTO {TASK} (uid, created_at, updated_at, created_by_uid, updated_by_uid, version, '
                        'contact_uid, source_email_message_uid, owner_uid, type_key, text, due_at) SELECT %(task)s::uuid, NOW(), NOW(), '
                        "%(actor)s::uuid, %(actor)s::uuid, 1, %(contact)s::uuid, %(email)s::uuid, %(owner)s::uuid, 'follow-up', %(text)s, %(due)s::timestamptz FROM gate RETURNING uid)")
-        lead_cte = (', lead_changed AS (UPDATE mainsequence_crm__solution_selling_lead l SET next_task_uid=changed.uid, version=l.version+1, '
+        lead_cte = (f', lead_changed AS (UPDATE {LEAD} l SET next_task_uid=changed.uid, version=l.version+1, '
                     'updated_at=NOW(), updated_by_uid=%(actor)s::uuid FROM changed WHERE l.uid=%(lead)s::uuid AND l.version=%(lead_version)s RETURNING l.uid)') if command.lead_uid else ''
         sql = (f'WITH gate AS ({guard}), {changed}{lead_cte} '
-               f'INSERT INTO "{AUDIT}" (uid, entity_type, entity_uid, kind, occurred_at, recorded_at, actor_uid, origin, command_uid, summary, changes) '
+               f'INSERT INTO {AUDIT} (uid, entity_type, entity_uid, kind, occurred_at, recorded_at, actor_uid, origin, command_uid, summary, changes) '
                "SELECT %(event)s::uuid, 'task', changed.uid, 'email_follow_up', NOW(), NOW(), %(actor)s::uuid, 'live', %(command)s::uuid, "
                "'Linked email follow-up', jsonb_build_object('email_uid', %(email)s::text) FROM changed RETURNING entity_uid")
         if not self.query(sql, params, mutation=True):

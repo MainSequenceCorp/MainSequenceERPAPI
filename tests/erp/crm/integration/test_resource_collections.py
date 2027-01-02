@@ -130,8 +130,11 @@ def collection_postgres():
             hide_parameters=True,
         )
         try:
-            Base.metadata.create_all(engine)
-            EnvironmentModuleActivation.__table__.create(engine)
+            with engine.begin() as conn:
+                conn.execute(sa.schema.CreateSchema("mainsequence_crm"))
+                Base.metadata.create_all(conn)
+                conn.execute(sa.schema.CreateSchema(EnvironmentModuleActivation.__table__.schema))
+                EnvironmentModuleActivation.__table__.create(conn)
             yield engine
         finally:
             engine.dispose()
