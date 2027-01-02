@@ -447,3 +447,49 @@ Hosted v2 advertisement and intake remain disabled. [Finance verification](../ve
 records the successful 32-case SQLite run, the additional stale-candidate
 and company-isolation case and the read-only browser handoff. The local
 revision and verification status can be tracked on [#31](https://github.com/MainSequenceCorp/MainSequenceERPAPI/issues/31).
+
+## 2 January 2027 · Check the selected Drive company at admission
+
+Local amendment for [ERP API #39](https://github.com/MainSequenceCorp/MainSequenceERPAPI/issues/39)
+and [GoogleConnector #19](https://github.com/MainSequenceCorp/GoogleConnector/issues/19).
+The authenticated local Drive workflow made two ERP calls per selected-company
+check. Admission resolved one person, then the picker resolved the same person
+twice and read every active company and the default. The shared SDK authenticates
+each request independently. Caching a grant across reads would miss revocation.
+
+For a read on the Google Drive binding, add an optional single UUID header
+`X-ERP-Operating-Company-Uid` to the existing `POST admission/`. In
+`api/erp/user_preferences/main.py`, `connector_admission` checks the current
+Environment, modules, installation, workflow, peer, actor, admin gate and
+Finance permissions as before. Use the person returned by `_connector_actor`
+both here and in `document_person`. The latter still checks the installation,
+generation and channel before dispatch, including on replay. The combined
+probe checks Base read access, the shared source and policy version, and
+one scoped company by UUID. Return `operating_company_uid` only if active,
+alongside the normal grant and optional v2 negotiation. Reject duplicate
+or invalid headers and use on another operation or workflow. Missing or
+archived companies fail closed. No grant survives this request.
+
+For example, after selecting A from the existing picker, the connector sends
+A on each protected read and checks the grant for that actor, including binding,
+Environment, installation, generation and company before using the result.
+An otherwise valid legacy peer omitting the field still requires the separate
+picker check. A denial, timeout or mismatched echo stops the read. Retry from
+fresh admission. Revoking the grant or archiving A must deny the next read.
+The budget per successful local probe is one ERP request, one SDK bearer
+verification, one active-person profile check, one binding admission and
+one keyed Base read. The separate policy version check remains intentional.
+
+No schema, migration, business relationship, posting rule or v2 payload
+changes. Two source events with one complete identical bill must retain
+two receipts and one draft after replay. Incomplete evidence must stay
+independently reviewable with no booking. Test denial and recovery on
+isolated SQLite and compare the old and combined operations on the same
+authenticated setup. Roll back by omitting the optional header and checking
+the picker for every protected read. Hosted v2 remains disabled.
+
+Local verification on `8c703e4` plus the scoped changes and concurrent
+MetaTables work passed. Median elapsed time across three authenticated
+samples fell from 3.09 to 1.28 seconds. See [Finance verification](../verification.md)
+for test counts, denial cases, rerun baseline and limits. Real Drive
+and hosted verification remain separate. No release or deployment.

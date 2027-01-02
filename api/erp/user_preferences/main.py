@@ -207,7 +207,7 @@ def _connector_actor(request, actor, scope, binding, *, local, operation):
         ):
             raise UserPreferencesError(403, "forbidden", "Finance permission is required")
         require_workflow_admin(binding, lambda: person)
-        return
+        return person
     if actor_org != organization or (
         person.is_organization_admin is not True
         and not teams & PlatformPolicy.from_environment().writer_team_uids
@@ -524,14 +524,33 @@ def create_app(*, local=False, install_identity=True):
     def connector_admission(
         request: Request, key: str, payload: IntegrationAdmissionInput,
         x_erp_document_contracts: str | None = Header(default=None),
+        x_erp_operating_company_uid: UUID | None = Header(default=None),
     ):
         if request.query_params:
             raise UserPreferencesError(422, "invalid_query", "Admission accepts no query fields")
         scope = scope_for_request(request, local=local)
         policy = require_integration(scope, key, local=local)
         binding = policy["connector_binding"]
-        _connector_actor(request, payload.actor_uid, scope, binding, local=local, operation=payload.operation)
+        person = _connector_actor(
+            request, payload.actor_uid, scope, binding, local=local, operation=payload.operation
+        )
         extra = {}
+        if x_erp_operating_company_uid is not None:
+            from api.erp.user_preferences.mail_import import active_company
+
+            if (
+                key != FINANCE_DRIVE
+                or payload.operation != "read"
+                or len(request.headers.getlist("x-erp-operating-company-uid")) != 1
+            ):
+                raise UserPreferencesError(
+                    422, "invalid_company_probe", "Use one selected company for Drive reads"
+                )
+            document_workflow(binding)
+            extra["operating_company_uid"] = active_company(
+                payload.actor_uid, person, scope, policy["version"],
+                x_erp_operating_company_uid, local=local,
+            )
         if x_erp_document_contracts == "1" and payload.operation == "read":
             from src.erp.finance.delivery_contracts import CONTRACT as V1
             from src.erp.finance.document_media import MEDIA
@@ -661,7 +680,9 @@ def create_app(*, local=False, install_identity=True):
         policy = require_integration(scope, key, local=local)
         binding = policy["connector_binding"]
         workflow = document_workflow(binding)
-        _connector_actor(request, payload.actor_uid, scope, binding, local=local, operation="read")
+        person = _connector_actor(
+            request, payload.actor_uid, scope, binding, local=local, operation="read"
+        )
         if isinstance(payload, ReceiptQueryV2):
             # Hosted delegation and production legacy indexing are separate rollout gates.
             if not local or not workflow.v2 or getattr(payload, "source_channel", workflow.channel) != workflow.channel:
@@ -672,7 +693,6 @@ def create_app(*, local=False, install_identity=True):
             key, payload.installation_uid, payload.binding_generation
         ):
             raise UserPreferencesError(409, "stale_binding", "The document source changed")
-        person = _person(local=True) if local else active_hosted_person(payload.actor_uid)
         if not person or str(person.uid) != str(payload.actor_uid):
             raise UserPreferencesError(403, "forbidden", "Document intake requires an enrolled person")
         return person, scope, policy["version"], binding

@@ -109,6 +109,32 @@ def test_delivery(owner, business):
     assert counts(owner.store) == [before[0] + 1, *before[1:]]
 
 
+@pytest.mark.parametrize("reference", ["D-39", None])
+def test_distinct_drive_events_same_digest_and_replay(owner, business, reference):
+    receiver = Documents(owner.finance, owner.scope)
+    before = counts(owner.store)
+    one = command(business, reference=reference)
+    two = one.model_copy(update={"event_uid": uuid4(), "request_uid": uuid4()})
+    receipts = [receiver.admit(event, **ORIGIN) for event in (one, two)]
+    assert receipts[0].receipt_uid != receipts[1].receipt_uid
+    for event, result in zip((one, two), receipts, strict=True):
+        assert receiver.admit(event, **ORIGIN) == result
+        retry = event.model_copy(update={"request_uid": uuid4()})
+        assert receiver.admit(retry, **ORIGIN) == result
+        assert receiver.detail(result.receipt_uid).version == 1
+    if reference:
+        assert [row.status for row in receipts] == ["created", "existing"]
+        target = receipts[0].target_uid
+        assert target is not None and receipts[1].target_uid == target
+        assert owner.finance.get("invoices", target)["state"] == "draft"
+        history = receiver.history(target_kind="invoice", target_uid=target)
+    else:
+        assert all(row.status == "review" and row.target_uid is None for row in receipts)
+        history = receiver.history(review=True)
+    assert {row.receipt_uid for row in history.items} == {row.receipt_uid for row in receipts}
+    assert counts(owner.store) == [before[0] + int(bool(reference)), *before[1:]]
+
+
 def test_private_receipt(owner, business):
     receiver = Documents(owner.finance, owner.scope)
     before = counts(owner.store)
@@ -141,6 +167,100 @@ def test_private_receipt(owner, business):
         "2026-12-01",
     ):
         assert secret not in saved
+
+
+@pytest.mark.parametrize("integration_environment", [("finance",)], indirect=True)
+def test_drive_company_admission(business, integration_environment, records, monkeypatch):
+    from unittest.mock import Mock
+
+    from fastapi.testclient import TestClient
+    from tests.erp.user_preferences.test_integrations import (
+        GOOGLE_ACTIVATION,
+        SETTINGS,
+        publish,
+        register_local,
+    )
+
+    from api.erp.user_preferences import main
+    from api.erp.user_preferences.local import create_app
+    from src.erp.user_preferences.integrations import LOCAL_TOKEN_HEADER
+
+    _, scope, actor, installation, token, release, _ = integration_environment
+    company = records(
+        "operating-companies",
+        {
+            "name": "Drive probe " + uuid4().hex[:8],
+            "party_uid": business["party"]["uid"],
+            "currency_uid": business["currency"]["uid"],
+        },
+    )
+    before = counts(business["service"].store)
+    root = SETTINGS + FINANCE_DRIVE + "/"
+    url = root + "admission/"
+    body = {"actor_uid": str(actor), "operation": "read"}
+    peer = {LOCAL_TOKEN_HEADER: token, "X-ERP-Document-Contracts": "1"}
+    header = "X-ERP-Operating-Company-Uid"
+    selected = {**peer, header: company["uid"]}
+    with TestClient(
+        create_app(), base_url="http://localhost", client=("127.0.0.1", 49092)
+    ) as client:
+        register_local(client, monkeypatch, "google-workspace")
+        publish(client, "google-workspace", release, ["finance.drive-import"], 0)
+        assert (
+            client.put(
+                GOOGLE_ACTIVATION,
+                json=dict(enabled=True, expected_version=1, request_uid=str(uuid4())),
+            ).status_code
+            == 200
+        )
+        grant = client.post(url, json=body, headers=peer).json()
+        assert "operating_company_uid" not in grant and CONTRACT in grant["document_contracts"]
+        assert grant["environment_uid"] == str(scope)
+        assert grant["installation_uid"] == str(installation) and grant["binding_generation"] == 1
+        with monkeypatch.context() as checks:
+            person = Mock(wraps=main._person)
+            binding = Mock(wraps=main.require_integration)
+            checks.setattr(main, "_person", person)
+            checks.setattr(main, "require_integration", binding)
+            admitted = client.post(url, json=body, headers=selected)
+            assert admitted.json() == {**grant, "operating_company_uid": company["uid"]}
+            person.assert_called_once_with(local=True)
+            binding.assert_called_once_with(scope, FINANCE_DRIVE, local=True)
+            query = dict(
+                actor_uid=str(actor), installation_uid=str(installation), binding_generation=1
+            )
+            assert (
+                client.post(root + "operating-companies/", headers=peer, json=query).status_code
+                == 200
+            )
+            assert person.call_count == binding.call_count == 2
+        assert client.post(url, json=body, headers={header: company["uid"]}).status_code == 403
+        assert (
+            client.post(url, json={**body, "actor_uid": str(uuid4())}, headers=selected).status_code
+            == 403
+        )
+        assert (
+            client.post(url, json={**body, "operation": "configure"}, headers=selected).status_code
+            == 422
+        )
+        assert (
+            client.post(url, json=body, headers={**peer, header: str(uuid4())}).status_code == 404
+        )
+        duplicate = [*selected.items(), (header, business["company"]["uid"])]
+        assert client.post(url, json=body, headers=duplicate).status_code == 422
+        business["base"].archive("operating-companies", company["uid"], company["version"])
+        assert client.post(url, json=body, headers=selected).status_code == 403
+        active = {**peer, header: business["company"]["uid"]}
+        assert client.post(url, json=body, headers=active).status_code == 200
+        assert (
+            client.put(
+                GOOGLE_ACTIVATION,
+                json=dict(enabled=False, expected_version=2, request_uid=str(uuid4())),
+            ).status_code
+            == 200
+        )
+        assert client.post(url, json=body, headers=active).status_code == 403
+        assert counts(business["service"].store) == before
 
 
 @pytest.mark.parametrize("integration_environment", [("finance",)], indirect=True)

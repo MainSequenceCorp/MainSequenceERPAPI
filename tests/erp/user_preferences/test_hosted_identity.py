@@ -95,6 +95,7 @@ def test_hosted_bootstrap_requires_exact_active_human_proof(
 @pytest.mark.parametrize(("module", "path", "team_variable"), [
     ("crm", "/api/erp/v1/integrations/crm.google-contacts/admission/", "CRM_WRITER_TEAM_UIDS"),
     ("base", "/api/erp/v1/integrations/google-workspace.base.people-import/admission/", "BASE_READER_TEAM_UIDS"),
+    ("finance", "/api/erp/v1/integrations/google-workspace.finance.drive-import/admission/", "FINANCE_WRITER_TEAM_UIDS"),
 ])
 def test_hosted_connector_lookup_keeps_workload_and_role_checks(
     monkeypatch, hosted_caller, module, path, team_variable
@@ -113,7 +114,7 @@ def test_hosted_connector_lookup_keeps_workload_and_role_checks(
     )
     registration = SimpleNamespace(
         installation_uid=installation, workload_uid=uuid4(), generation=1,
-        key=path.split("/")[-3], workflow_key="base.people-import" if module == "base" else path.split("/")[-3],
+        key=path.split("/")[-3], workflow_key=path.split("/")[-3].removeprefix("google-workspace."),
         workflow=SimpleNamespace(module=module), admin_only=False,
     )
     monkeypatch.setenv(team_variable, team)
@@ -137,6 +138,13 @@ def test_hosted_connector_lookup_keeps_workload_and_role_checks(
         response = client.post(path, json={"actor_uid": actor})
         assert response.status_code == 200
         assert response.json()["installation_uid"] == str(installation)
+        if module == "finance":
+            person.organization.uid = str(uuid4())
+            assert client.post(path, json={"actor_uid": actor}).status_code == 403
+            person.organization.uid = org
+            person.organization_teams = []
+            assert client.post(path, json={"actor_uid": actor}).status_code == 403
+            person.organization_teams = [team]
         if module == "base":
             command = {"actor_uid": actor, "operation": "configure"}
             assert client.post(path, json=command).status_code == 403

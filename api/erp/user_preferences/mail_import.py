@@ -14,7 +14,7 @@ from src.erp.user_preferences.admission import guard_active
 from src.erp.user_preferences.errors import UserPreferencesError
 
 
-def companies(actor, person, scope, policy_version, *, local):
+def _company_directory(actor, person, scope, policy_version, *, local):
     base = Directory(
         DirectoryStore(local_only=local), actor, directory_permissions(person, local=local)
     )
@@ -25,6 +25,23 @@ def companies(actor, person, scope, policy_version, *, local):
         local=local,
         policy_version=policy_version,
     )
+    return base
+
+
+def active_company(actor, person, scope, policy_version, company_uid, *, local):
+    """Check one selection under the same policy and visibility rules as the picker."""
+    base = _company_directory(actor, person, scope, policy_version, local=local)
+    try:
+        company = base.get("operating-companies", company_uid)
+    except BaseError as error:
+        raise UserPreferencesError(error.status, error.code, error.message) from error
+    if company["archived_at"] is not None:
+        raise UserPreferencesError(403, "inactive_company", "Choose an active operating company")
+    return company["uid"]
+
+
+def companies(actor, person, scope, policy_version, *, local):
+    base = _company_directory(actor, person, scope, policy_version, local=local)
     try:
         items = []
         page_index = 0

@@ -1158,6 +1158,15 @@ workflow, actor, current generation, active Base and Finance, `base.read`,
    `X-ERP-Document-Contracts: 1`. Require v2 in `document_contracts` and check
    `document_media_types`. Without the header the legacy response is unchanged.
    Use `operating-companies/` to select an eligible company.
+   For each subsequent Drive read, include the selected UUID once in
+   `X-ERP-Operating-Company-Uid`. Verify the returned `operating_company_uid`
+   and the grant's Environment, binding, installation and generation against
+   the enrollment. An older API can omit the company field. Only in that case,
+   after a successful grant check, verify the company with a fresh
+   `operating-companies/` request using that actor, installation and generation.
+   Stop on errors, mismatches or an inactive company. Never cache approval
+   between reads. Omit the selection header during configuration and on
+   other workflows. The probe does not authorize later document writes.
 2. POST `document-admission/` with `contract`, `actor_uid`, `installation_uid`,
    `binding_generation`, `request_uid`, `event_uid`, `default_operating_company_uid`,
    `source_channel=cloud_storage`, `segment=1`, `original_sha256`, `evidence` and

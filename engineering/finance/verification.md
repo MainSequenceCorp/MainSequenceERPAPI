@@ -733,3 +733,55 @@ the original bill postings, remaining asset cost of 60, two agreement
 revisions and the restricted component. The runner cleaned up its fixtures.
 The authenticated route tests passed after the shared registration change.
 No external processor, hosted migration or release was exercised.
+
+## 2 January 2027 · Drive admission and replay (#39)
+
+The [ADR 0015 amendment](adr/0015-document-admission-v2.md)
+was exercised against the shared ERP application using TestClient, local
+SDK sign-in and the same verified disposable SQLite DataSource throughout.
+Base, Finance and User Preferences were at ns0001. The working tree on
+`8c703e4` included separate MetaTables 0.1.103 changes and Main Sequence SDK
+9.0.58. These measurements do not establish release performance.
+
+Each sample started after one warm-up grant and checked the same active
+test company under a single Drive binding. The baseline called admission
+then the full picker. The combined read requested the company and v2
+negotiation together. Three consecutive samples per path yielded the
+following timings and counts per selection.
+
+| Check | Before | Combined |
+| --- | --- | --- |
+| Seconds | 3.092, 3.101, 3.065 | 1.319, 1.242, 1.280 |
+| ERP requests and independent bearer checks | 2 | 1 |
+| Active-person lookups in SDK dependency logs | 3 | 1 |
+| Integration permission checks | 2 | 1 |
+| Policy version rechecks against the Base source | 1 | 1 |
+| Company access | All active pages plus default | One scoped lookup |
+
+The middleware verifies the bearer separately on every request. Its
+verification count follows from the shared app's zero-cache configuration.
+The active-person counts above exclude that work. No Google or model
+calls were involved. The isolated rerun database used a different local
+DataSource. Before handoff, authenticated admission and the selected-company
+probe succeeded with zero invoices, expenses, payments, allocations,
+journal entries, journal lines and Finance decisions.
+
+The focused SQLite tests cover legacy admission, scoped selection, forged
+actor, absent peer, archived and missing companies, duplicate headers,
+revocation, stale generation and cross-company denial. Two Drive events
+with identical original and evidence under one installation yielded
+two distinct receipts and one draft bill after replay with both the same
+and fresh operation IDs. Without a document number the pair remained
+independently reviewable with no target. Neither case added payments,
+expenses, allocations or postings. See `test_distinct_drive_events_same_digest_and_replay`
+and `test_drive_company_admission` in `tests/erp/finance/test_document_admission.py`.
+
+The first run passed 25 tests across the v2 file, the Drive-only picker
+and the existing hosted-identity fixtures. The second passed 16 across
+the full v1 delivery suite and hosted-identity fixtures including a new
+Finance role and organization case. Together they cover 31 distinct cases.
+The hosted tests simulate assertions locally. Both runs reported the
+Starlette TestClient deprecation warning. Ruff and both strict MkDocs
+builds passed. The loopback server advertised Finance v2 and the new
+header in OpenAPI. No hosted provider, live delivery or rollout is
+verified by these checks.
